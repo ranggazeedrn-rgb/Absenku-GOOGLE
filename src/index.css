@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #ecfdf5;
+  --color-brand-100: #d1fae5;
+  --color-brand-200: #a7f3d0;
+  --color-brand-300: #6ee7b7;
+  --color-brand-400: #34d399;
+  --color-brand-500: #0d946d;
+  --color-brand-600: #0a7a5a;
+  --color-brand-700: #075e45;
+  --color-brand-800: #064e3b;
+  --color-brand-900: #04392b;
+  --color-brand-950: #022c22;
+}
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+    overflow-x: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-floating-nav {
+  padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.floating-nav-bottom {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+/* One focal institutional gradient: Universitas Mayasari Bakti emerald green */
+.absenku-gradient {
+  background: linear-gradient(135deg, #064e3b 0%, #0a7a5a 55%, #10b981 100%);
+}
+
+.absenku-gradient-soft {
+  background: linear-gradient(160deg, #064e3b 0%, #0a7a5a 48%, #0d946d 82%, #6ee7b7 100%);
+}
+
+.absenku-login-canvas {
+  background: linear-gradient(155deg, #ecfdf5 0%, #d1fae5 48%, #e0f2fe 100%);
+}
+
+.liquid-glass-nav {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(248, 252, 250, 0.76) 100%
+  );
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 14px 36px rgba(6, 78, 59, 0.14),
+    0 2px 8px rgba(15, 23, 42, 0.06),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(10, 122, 90, 0.06);
+}
+
+.liquid-glass-lens {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(236, 253, 245, 0.82) 55%,
+    rgba(209, 250, 229, 0.72) 100%
+  );
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 6px 18px rgba(10, 122, 90, 0.16),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 2px rgba(10, 122, 90, 0.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

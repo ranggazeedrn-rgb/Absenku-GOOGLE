@@ -1,0 +1,6 @@
+{
+  "name": "AbsenKu",
+  "description": "Sistem absensi barcode unit kerja, jurnal kegiatan, dan pengajuan izin PKL Kampus Universitas Mayasari Bakti.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

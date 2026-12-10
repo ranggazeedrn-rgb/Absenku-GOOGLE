@@ -1,0 +1,944 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Building2,
+  CalendarDays,
+  GraduationCap,
+  Pencil,
+  Plus,
+  Power,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import type { Cohort, Holiday, Placement } from '../../types/absenku';
+import { formatIndonesianDate } from '../../utils/attendanceLogic';
+import { TopHeader } from '../../components/layout/TopHeader';
+import { StatusBadge } from '../../components/ui/StatusBadge';
+import { ResponsiveTable } from '../../components/ui/ResponsiveTable';
+import { BottomSheet } from '../../components/ui/BottomSheet';
+import { Dialog } from '../../components/ui/Dialog';
+import { EmptyState } from '../../components/ui/StateViews';
+
+const PAGE_SIZE = 6;
+
+/* ========================= PENEMPATAN ========================= */
+export function AdminPenempatan({
+  onOpenNotifications,
+  onOpenProfile,
+}: {
+  onOpenNotifications: () => void;
+  onOpenProfile: () => void;
+}) {
+  const {
+    placements,
+    users,
+    locations,
+    cohorts,
+    savePlacement,
+    togglePlacementActive,
+    deletePlacement,
+  } = useApp();
+
+  const [query, setQuery] = useState('');
+  const [locFilter, setLocFilter] = useState('all');
+  const [page, setPage] = useState(1);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | undefined>(undefined);
+  const [studentId, setStudentId] = useState('');
+  const [locationId, setLocationId] = useState('');
+  const [pembimbingId, setPembimbingId] = useState('');
+  const [cohortId, setCohortId] = useState('');
+  const [startDate, setStartDate] = useState('2026-09-01');
+  const [endDate, setEndDate] = useState('2027-02-28');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [deleteTarget, setDeleteTarget] = useState<Placement | null>(null);
+
+  const students = useMemo(() => users.filter((u) => u.role === 'siswa'), [users]);
+  const supervisors = useMemo(() => users.filter((u) => u.role === 'pembimbing'), [users]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return placements.filter((p) => {
+      if (locFilter !== 'all' && p.locationId !== locFilter) return false;
+      const stu = users.find((u) => u.id === p.studentId);
+      const loc = locations.find((l) => l.id === p.locationId);
+      if (!q) return true;
+      return (
+        (stu?.name ?? '').toLowerCase().includes(q) ||
+        (stu?.nis ?? '').toLowerCase().includes(q) ||
+        (stu?.schoolOrigin ?? '').toLowerCase().includes(q) ||
+        (loc?.name ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [placements, locFilter, query, users, locations]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paged = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const openAdd = () => {
+    setEditId(undefined);
+    setStudentId(students[0]?.id ?? '');
+    setLocationId(locations[0]?.id ?? '');
+    setPembimbingId(supervisors[0]?.id ?? '');
+    setCohortId(cohorts[0]?.id ?? '');
+    setStartDate('2026-09-01');
+    setEndDate('2027-02-28');
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const openEdit = (p: Placement) => {
+    setEditId(p.id);
+    setStudentId(p.studentId);
+    setLocationId(p.locationId);
+    setPembimbingId(p.pembimbingId);
+    setCohortId(p.cohortId);
+    setStartDate(p.startDate);
+    setEndDate(p.endDate);
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextErr: Record<string, string> = {};
+    if (!studentId) nextErr.studentId = 'Pilih mahasiswa.';
+    if (!locationId) nextErr.locationId = 'Pilih unit kerja.';
+    if (!pembimbingId) nextErr.pembimbingId = 'Pilih pembimbing.';
+    if (!startDate || !endDate || endDate < startDate) {
+      nextErr.date = 'Tanggal selesai harus setelah tanggal mulai.';
+    }
+    if (Object.keys(nextErr).length > 0) {
+      setErrors(nextErr);
+      return;
+    }
+
+    const existing = editId ? placements.find((p) => p.id === editId) : undefined;
+    savePlacement({
+      id: editId,
+      studentId,
+      locationId,
+      pembimbingId,
+      cohortId,
+      startDate,
+      endDate,
+      active: existing?.active ?? true,
+    });
+    setFormOpen(false);
+  };
+
+  return (
+    <div className="min-h-dvh pb-floating-nav">
+      <TopHeader
+        title="Penempatan PKL"
+        subtitle="Hubungkan mahasiswa dengan unit kerja kampus dan dosen pembimbing"
+        onOpenNotifications={onOpenNotifications}
+        onOpenProfile={onOpenProfile}
+      />
+
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                aria-label="Cari penempatan mahasiswa"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Cari siswa, asal sekolah, NIS, atau unit kerja..."
+                className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+              />
+            </div>
+
+            <select
+              aria-label="Filter unit kerja penempatan"
+              value={locFilter}
+              onChange={(e) => {
+                setLocFilter(e.target.value);
+                setPage(1);
+              }}
+              className="min-h-[48px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold"
+            >
+              <option value="all">Semua Unit Kerja</option>
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={openAdd}
+            className="min-h-[48px] px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Penempatan</span>
+          </button>
+        </div>
+
+        {paged.length === 0 ? (
+          <EmptyState
+            icon={Building2}
+            title="Penempatan Kosong"
+            description="Belum ada data penempatan yang sesuai filter."
+            actionLabel="Tambah Penempatan"
+            onAction={openAdd}
+          />
+        ) : (
+          <ResponsiveTable
+            data={paged}
+            keyExtractor={(p) => p.id}
+            columns={[
+              {
+                key: 'siswa',
+                header: 'Siswa PKL & Asal Sekolah',
+                render: (p) => {
+                  const stu = users.find((u) => u.id === p.studentId);
+                  return (
+                    <div>
+                      <div className="font-bold text-slate-900">{stu?.name ?? '-'}</div>
+                      <div className="text-xs font-medium text-brand-700">
+                        {stu?.schoolOrigin ?? 'Sekolah Mitra'}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        NIS {stu?.nis ?? '-'} {stu?.kelas ? `· ${stu.kelas}` : ''}
+                      </div>
+                    </div>
+                  );
+                },
+              },
+              {
+                key: 'lokasi',
+                header: 'Unit Kerja & Pembimbing',
+                render: (p) => {
+                  const loc = locations.find((l) => l.id === p.locationId);
+                  const pem = users.find((u) => u.id === p.pembimbingId);
+                  const stu = users.find((u) => u.id === p.studentId);
+                  return (
+                    <div className="text-xs space-y-0.5 max-w-xs">
+                      <div className="font-semibold text-slate-900">{loc?.name ?? '-'}</div>
+                      <div className="text-slate-500">{pem?.name ?? '-'}</div>
+                      {stu?.studentInfo && (
+                        <div className="text-[11px] text-slate-500 line-clamp-1">
+                          {stu.studentInfo}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
+              },
+              {
+                key: 'status',
+                header: 'Status',
+                render: (p) => (
+                  <StatusBadge status={p.active ? 'aktif' : 'nonaktif'} size="xs" />
+                ),
+              },
+              {
+                key: 'aksi',
+                header: 'Aksi',
+                align: 'right',
+                render: (p) => (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(p)}
+                      aria-label="Edit penempatan"
+                      className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePlacementActive(p.id)}
+                      aria-label="Ubah status penempatan"
+                      className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100"
+                    >
+                      <Power className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(p)}
+                      aria-label="Hapus penempatan"
+                      className="min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-slate-600 hover:bg-rose-50 hover:text-rose-700"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ),
+              },
+            ]}
+            renderMobileCard={(p) => {
+              const stu = users.find((u) => u.id === p.studentId);
+              const loc = locations.find((l) => l.id === p.locationId);
+              const pem = users.find((u) => u.id === p.pembimbingId);
+              return (
+                <div className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 truncate">{stu?.name ?? '-'}</p>
+                      <p className="text-xs font-medium text-brand-700 truncate">
+                        {stu?.schoolOrigin ?? 'Sekolah Mitra'} {stu?.kelas ? `· ${stu.kelas}` : ''}
+                      </p>
+                      <p className="text-xs text-slate-600 truncate">{loc?.name ?? '-'}</p>
+                      <p className="text-xs text-slate-500 truncate">Pembimbing: {pem?.name ?? '-'}</p>
+                    </div>
+                    <StatusBadge status={p.active ? 'aktif' : 'nonaktif'} size="xs" />
+                  </div>
+                  {stu?.studentInfo && (
+                    <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 line-clamp-2">
+                      {stu.studentInfo}
+                    </p>
+                  )}
+                  <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(p)}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePlacementActive(p.id)}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold"
+                    >
+                      {p.active ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(p)}
+                      className="min-h-[44px] px-3 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+              );
+            }}
+          />
+        )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-slate-600 tabular-nums">
+              Halaman {safePage} dari {totalPages}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-xs font-semibold disabled:opacity-40"
+              >
+                Sebelumnya
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-xs font-semibold disabled:opacity-40"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <BottomSheet
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        title={editId ? 'Edit Penempatan PKL' : 'Tambah Penempatan PKL'}
+      >
+        <form onSubmit={handleSave} className="space-y-3.5">
+          <div>
+            <label htmlFor="plc-stu" className="block text-xs font-semibold text-slate-700 mb-1">
+              Mahasiswa
+            </label>
+            <select
+              id="plc-stu"
+              value={studentId}
+              onChange={(e) => setStudentId(e.target.value)}
+              className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+            >
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.nis})
+                </option>
+              ))}
+            </select>
+            {errors.studentId && <p className="text-xs text-rose-600 mt-1">{errors.studentId}</p>}
+          </div>
+
+          <div>
+            <label htmlFor="plc-loc" className="block text-xs font-semibold text-slate-700 mb-1">
+              Unit Kerja
+            </label>
+            <select
+              id="plc-loc"
+              value={locationId}
+              onChange={(e) => setLocationId(e.target.value)}
+              className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+            >
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="plc-pem" className="block text-xs font-semibold text-slate-700 mb-1">
+              Pembimbing
+            </label>
+            <select
+              id="plc-pem"
+              value={pembimbingId}
+              onChange={(e) => setPembimbingId(e.target.value)}
+              className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm bg-white"
+            >
+              {supervisors.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="plc-start" className="block text-xs font-semibold text-slate-700 mb-1">
+                Tanggal Mulai
+              </label>
+              <input
+                id="plc-start"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="plc-end" className="block text-xs font-semibold text-slate-700 mb-1">
+                Tanggal Selesai
+              </label>
+              <input
+                id="plc-end"
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+          </div>
+          {errors.date && <p className="text-xs text-rose-600">{errors.date}</p>}
+
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold"
+          >
+            Simpan Penempatan
+          </button>
+        </form>
+      </BottomSheet>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) deletePlacement(deleteTarget.id);
+        }}
+        title="Hapus Penempatan?"
+        description="Data penempatan mahasiswa pada unit kerja ini akan dihapus."
+        confirmLabel="Ya, Hapus"
+      />
+    </div>
+  );
+}
+
+/* ========================= ANGKATAN ========================= */
+export function AdminAngkatan({
+  onOpenNotifications,
+  onOpenProfile,
+}: {
+  onOpenNotifications: () => void;
+  onOpenProfile: () => void;
+}) {
+  const { cohorts, saveCohort, toggleCohortStatus, deleteCohort } = useApp();
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'aktif' | 'arsip'>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | undefined>(undefined);
+  const [name, setName] = useState('');
+  const [academicYear, setAcademicYear] = useState('2026/2027');
+  const [startDate, setStartDate] = useState('2026-09-01');
+  const [endDate, setEndDate] = useState('2027-02-28');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [deleteTarget, setDeleteTarget] = useState<Cohort | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return cohorts.filter((c) => {
+      if (statusFilter !== 'all' && c.status !== statusFilter) return false;
+      if (!q) return true;
+      return c.name.toLowerCase().includes(q) || c.academicYear.toLowerCase().includes(q);
+    });
+  }, [cohorts, query, statusFilter]);
+
+  const openAdd = () => {
+    setEditId(undefined);
+    setName('');
+    setAcademicYear('2026/2027');
+    setStartDate('2026-09-01');
+    setEndDate('2027-02-28');
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const openEdit = (c: Cohort) => {
+    setEditId(c.id);
+    setName(c.name);
+    setAcademicYear(c.academicYear);
+    setStartDate(c.startDate);
+    setEndDate(c.endDate);
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextErr: Record<string, string> = {};
+    if (name.trim().length < 4) nextErr.name = 'Nama angkatan minimal 4 karakter.';
+    if (!academicYear.trim()) nextErr.academicYear = 'Tahun ajaran wajib diisi.';
+    if (!startDate || !endDate || endDate < startDate) {
+      nextErr.date = 'Tanggal selesai tidak valid.';
+    }
+    if (Object.keys(nextErr).length > 0) {
+      setErrors(nextErr);
+      return;
+    }
+    const existing = editId ? cohorts.find((c) => c.id === editId) : undefined;
+    saveCohort({
+      id: editId,
+      name: name.trim(),
+      academicYear: academicYear.trim(),
+      startDate,
+      endDate,
+      status: existing?.status ?? 'aktif',
+    });
+    setFormOpen(false);
+  };
+
+  return (
+    <div className="min-h-dvh pb-floating-nav">
+      <TopHeader
+        title="Kelola Angkatan"
+        subtitle="Periode pelaksanaan PKL Kampus Universitas Mayasari Bakti"
+        onOpenNotifications={onOpenNotifications}
+        onOpenProfile={onOpenProfile}
+      />
+
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                aria-label="Cari angkatan"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Cari angkatan atau tahun ajaran..."
+                className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-white border border-slate-200 text-sm"
+              />
+            </div>
+            <select
+              aria-label="Filter status angkatan"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | 'aktif' | 'arsip')}
+              className="min-h-[48px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold"
+            >
+              <option value="all">Semua Status</option>
+              <option value="aktif">Aktif</option>
+              <option value="arsip">Arsip</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={openAdd}
+            className="min-h-[48px] px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Angkatan</span>
+          </button>
+        </div>
+
+        {filtered.length === 0 ? (
+          <EmptyState
+            icon={GraduationCap}
+            title="Tidak Ada Angkatan"
+            description="Tambahkan periode angkatan PKL baru."
+            actionLabel="Tambah Angkatan"
+            onAction={openAdd}
+          />
+        ) : (
+          <div className="space-y-3">
+            {filtered.map((c) => (
+              <div
+                key={c.id}
+                className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900">{c.name}</h3>
+                    <StatusBadge status={c.status} size="xs" />
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    Tahun Ajaran {c.academicYear} · {formatIndonesianDate(c.startDate)} –{' '}
+                    {formatIndonesianDate(c.endDate)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(c)}
+                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleCohortStatus(c.id)}
+                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                  >
+                    {c.status === 'aktif' ? 'Arsipkan' : 'Aktifkan'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(c)}
+                    className="min-h-[44px] px-3 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700"
+                  >
+                    Hapus
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      <BottomSheet
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        title={editId ? 'Edit Angkatan' : 'Tambah Angkatan Baru'}
+      >
+        <form onSubmit={handleSave} className="space-y-3.5">
+          <div>
+            <label htmlFor="coh-name" className="block text-xs font-semibold text-slate-700 mb-1">
+              Nama Angkatan / Gelombang
+            </label>
+            <input
+              id="coh-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Contoh: PKL Gelombang 2 — 2026/2027"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+            />
+            {errors.name && <p className="text-xs text-rose-600 mt-1">{errors.name}</p>}
+          </div>
+          <div>
+            <label htmlFor="coh-year" className="block text-xs font-semibold text-slate-700 mb-1">
+              Tahun Ajaran
+            </label>
+            <input
+              id="coh-year"
+              type="text"
+              value={academicYear}
+              onChange={(e) => setAcademicYear(e.target.value)}
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="coh-start" className="block text-xs font-semibold text-slate-700 mb-1">
+                Mulai
+              </label>
+              <input
+                id="coh-start"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="coh-end" className="block text-xs font-semibold text-slate-700 mb-1">
+                Selesai
+              </label>
+              <input
+                id="coh-end"
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+          </div>
+          {errors.date && <p className="text-xs text-rose-600">{errors.date}</p>}
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold"
+          >
+            Simpan Angkatan
+          </button>
+        </form>
+      </BottomSheet>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) deleteCohort(deleteTarget.id);
+        }}
+        title="Hapus Angkatan?"
+        description={`Angkatan ${deleteTarget?.name ?? ''} akan dihapus dari daftar.`}
+        confirmLabel="Ya, Hapus"
+      />
+    </div>
+  );
+}
+
+/* ========================= HARI LIBUR ========================= */
+export function AdminHariLibur({
+  onOpenNotifications,
+  onOpenProfile,
+}: {
+  onOpenNotifications: () => void;
+  onOpenProfile: () => void;
+}) {
+  const { holidays, saveHoliday, deleteHoliday } = useApp();
+  const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | Holiday['type']>('all');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<string | undefined>(undefined);
+  const [date, setDate] = useState('');
+  const [name, setName] = useState('');
+  const [type, setType] = useState<Holiday['type']>('nasional');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [deleteTarget, setDeleteTarget] = useState<Holiday | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return holidays
+      .filter((h) => {
+        if (typeFilter !== 'all' && h.type !== typeFilter) return false;
+        if (!q) return true;
+        return h.name.toLowerCase().includes(q) || h.date.includes(q);
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [holidays, query, typeFilter]);
+
+  const openAdd = () => {
+    setEditId(undefined);
+    setDate('');
+    setName('');
+    setType('nasional');
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const openEdit = (h: Holiday) => {
+    setEditId(h.id);
+    setDate(h.date);
+    setName(h.name);
+    setType(h.type);
+    setErrors({});
+    setFormOpen(true);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextErr: Record<string, string> = {};
+    if (!date) nextErr.date = 'Tanggal wajib dipilih.';
+    if (name.trim().length < 3) nextErr.name = 'Nama hari libur minimal 3 karakter.';
+    if (Object.keys(nextErr).length > 0) {
+      setErrors(nextErr);
+      return;
+    }
+    saveHoliday({ id: editId, date, name: name.trim(), type });
+    setFormOpen(false);
+  };
+
+  return (
+    <div className="min-h-dvh pb-floating-nav">
+      <TopHeader
+        title="Hari Libur"
+        subtitle="Daftar hari libur nasional, kampus, dan unit kerja"
+        onOpenNotifications={onOpenNotifications}
+        onOpenProfile={onOpenProfile}
+      />
+
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                aria-label="Cari hari libur"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Cari keterangan hari libur..."
+                className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-white border border-slate-200 text-sm"
+              />
+            </div>
+            <select
+              aria-label="Filter jenis hari libur"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as 'all' | Holiday['type'])}
+              className="min-h-[48px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-semibold"
+            >
+              <option value="all">Semua Jenis</option>
+              <option value="nasional">Nasional</option>
+              <option value="kampus">Kampus</option>
+              <option value="unit">Unit Kerja</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={openAdd}
+            className="min-h-[48px] px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Hari Libur</span>
+          </button>
+        </div>
+
+        {filtered.length === 0 ? (
+          <EmptyState
+            icon={CalendarDays}
+            title="Belum Ada Hari Libur"
+            description="Tambahkan jadwal libur agar absensi otomatis menyesuaikan kalender PKL."
+            actionLabel="Tambah Hari Libur"
+            onAction={openAdd}
+          />
+        ) : (
+          <div className="space-y-2.5">
+            {filtered.map((h) => (
+              <div
+                key={h.id}
+                className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900">{h.name}</p>
+                  <p className="text-xs text-slate-500 mt-0.5 capitalize">
+                    {formatIndonesianDate(h.date)} · Libur{' '}
+                    {h.type === 'unit' ? 'Unit Kerja' : h.type}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(h)}
+                    aria-label={`Edit ${h.name}`}
+                    className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(h)}
+                    aria-label={`Hapus ${h.name}`}
+                    className="min-w-[44px] min-h-[44px] rounded-xl border border-rose-200 bg-rose-50 flex items-center justify-center text-rose-700"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      <BottomSheet
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        title={editId ? 'Edit Hari Libur' : 'Tambah Hari Libur'}
+      >
+        <form onSubmit={handleSave} className="space-y-3.5">
+          <div>
+            <label htmlFor="hol-date" className="block text-xs font-semibold text-slate-700 mb-1">
+              Tanggal
+            </label>
+            <input
+              id="hol-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+            />
+            {errors.date && <p className="text-xs text-rose-600 mt-1">{errors.date}</p>}
+          </div>
+          <div>
+            <label htmlFor="hol-name" className="block text-xs font-semibold text-slate-700 mb-1">
+              Keterangan Hari Libur
+            </label>
+            <input
+              id="hol-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+            />
+            {errors.name && <p className="text-xs text-rose-600 mt-1">{errors.name}</p>}
+          </div>
+          <div>
+            <label htmlFor="hol-type" className="block text-xs font-semibold text-slate-700 mb-1">
+              Jenis Libur
+            </label>
+            <select
+              id="hol-type"
+              value={type}
+              onChange={(e) => setType(e.target.value as Holiday['type'])}
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm bg-white"
+            >
+              <option value="nasional">Nasional</option>
+              <option value="kampus">Kampus</option>
+              <option value="unit">Unit Kerja</option>
+            </select>
+          </div>
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold"
+          >
+            Simpan Hari Libur
+          </button>
+        </form>
+      </BottomSheet>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) deleteHoliday(deleteTarget.id);
+        }}
+        title="Hapus Hari Libur?"
+        description={`Hari libur "${deleteTarget?.name ?? ''}" akan dihapus.`}
+        confirmLabel="Ya, Hapus"
+      />
+    </div>
+  );
+}

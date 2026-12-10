@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from 'react';
+import { Bell, ChevronDown, LogOut, User as UserIcon } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+
+export function AvatarMenu({
+  onOpenProfile,
+  compact = false,
+}: {
+  onOpenProfile: () => void;
+  compact?: boolean;
+}) {
+  const { currentUser, logout } = useApp();
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onOutside);
+    return () => window.removeEventListener('mousedown', onOutside);
+  }, [open]);
+
+  if (!currentUser) return null;
+
+  return (
+    <div className="relative" ref={menuRef}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={`Menu akun ${currentUser.name}`}
+        className="min-h-[48px] min-w-[48px] flex items-center justify-center gap-2 rounded-full pl-1 pr-1 sm:pr-2.5 py-1 hover:bg-slate-200/60 transition-colors focus-visible:outline-2 focus-visible:outline-brand-600"
+      >
+        <span className="w-9 h-9 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-xs">
+          {currentUser.avatarInitials}
+        </span>
+        {!compact && (
+          <span className="hidden sm:flex items-center gap-1 text-left">
+            <span className="text-xs font-semibold text-slate-800 max-w-[130px] truncate">
+              {currentUser.name}
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 mt-1.5 w-52 bg-white rounded-2xl shadow-xl border border-slate-200/80 py-1.5 z-50"
+        >
+          <div className="px-3.5 py-2 border-b border-slate-100">
+            <p className="text-xs font-bold text-slate-900 truncate">{currentUser.name}</p>
+            <p className="text-[11px] text-slate-500 truncate capitalize">
+              {currentUser.role} · {currentUser.email}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onOpenProfile();
+            }}
+            className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+          >
+            <UserIcon className="w-4 h-4 text-slate-500" />
+            <span>Profil</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              logout();
+            }}
+            className="w-full min-h-[44px] px-3.5 flex items-center gap-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Keluar</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TopHeader({
+  title,
+  subtitle,
+  onOpenNotifications,
+  onOpenProfile,
+  showBell = true,
+  rightSlot,
+}: {
+  title: string;
+  subtitle?: string;
+  onOpenNotifications?: () => void;
+  onOpenProfile: () => void;
+  showBell?: boolean;
+  rightSlot?: React.ReactNode;
+}) {
+  const { currentUser, notifications } = useApp();
+  const unreadCount = notifications.filter(
+    (n) => n.userId === currentUser?.id && !n.read
+  ).length;
+
+  return (
+    <header className="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md border-b border-slate-200/70">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">{title}</h1>
+          {subtitle && (
+            <p className="text-xs text-slate-500 truncate">{subtitle}</p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {rightSlot}
+          {showBell && onOpenNotifications && (
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              aria-label={
+                unreadCount > 0
+                  ? `Notifikasi (${unreadCount} belum dibaca)`
+                  : 'Notifikasi'
+              }
+              className="relative min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 transition-colors focus-visible:outline-2 focus-visible:outline-brand-600"
+            >
+              <Bell className="w-5 h-5" />
+              {unreadCount > 0 && (
+                <span className="absolute top-2.5 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+          )}
+          <AvatarMenu onOpenProfile={onOpenProfile} />
+        </div>
+      </div>
+    </header>
+  );
+}

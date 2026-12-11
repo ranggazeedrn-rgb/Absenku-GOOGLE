@@ -978,4 +978,38 @@ export function AdminPengguna({
                 </span>
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
                   <Phone className="w-3.5 h-3.5 text-brand-600" />
-                  {detailTarget
+                  {detailTarget.phone}
+                </span>
+              </div>
+            </div>
+
+            {detailTarget.role === 'siswa' && (
+              <div className="rounded-2xl bg-brand-50/50 border border-brand-200/70 p-4 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-brand-900">
+                  <Info className="w-4 h-4 text-brand-600 shrink-0" />
+                  <span>Informasi Tentang Siswa</span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                  {detailTarget.studentInfo ??
+                    'Belum ada catatan tambahan mengenai profil dan kompetensi siswa.'}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </BottomSheet>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) deleteUser(deleteTarget.id);
+        }}
+        title="Hapus Pengguna?"
+        description={`Akun ${deleteTarget?.name ?? ''} akan dihapus permanen dari daftar pengguna.`}
+        confirmLabel="Ya, Hapus"
+        tone="danger"
+      />
+    </div>
+  );
+}

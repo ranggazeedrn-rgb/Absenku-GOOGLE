@@ -8,13 +8,16 @@ declare global {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const databaseUrl = process.env['DATABASE_URL'];
+    if (!databaseUrl) {
+      throw new Error('DATABASE_URL must be set in environment variables.');
+    }
+    const isProduction = process.env['NODE_ENV'] === 'production';
     global._postgresPool = new Pool({
-      host: process.env['SQL_HOST'],
-      user: process.env['SQL_USER'],
-      password: process.env['SQL_PASSWORD'],
-      database: process.env['SQL_DB_NAME'],
+      connectionString: databaseUrl,
       max: 10,
       connectionTimeoutMillis: 15000,
+      ssl: isProduction ? { rejectUnauthorized: false } : false,
     });
 
     global._postgresPool.on('error', (err) => {

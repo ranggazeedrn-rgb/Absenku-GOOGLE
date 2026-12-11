@@ -2,7 +2,6 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
 import { createSessionToken } from './src/lib/security.ts';
 import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.ts';
 import type { PermissionKey } from './src/types/absenku.ts';
@@ -19,7 +18,6 @@ import {
   adminSaveLocation,
   adminSavePlacement,
   adminSaveRole,
-  adminSaveUser,
   adminToggleCohortStatus,
   adminToggleLocationActive,
   adminTogglePlacementActive,
@@ -750,10 +748,11 @@ app.post('/api/audit-logs', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-async function startServer() {
+async function setupVite() {
   const isProd = process.env['NODE_ENV'] === 'production';
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -766,11 +765,15 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+}
 
+await setupVite();
+
+if (!process.env.VERCEL) {
   const port = Number(process.env['PORT'] ?? 3000);
   app.listen(port, '0.0.0.0', () => {
     console.log(`AbsenKu server listening on http://0.0.0.0:${port}`);
   });
 }
 
-startServer();
+export default app;

@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, GraduationCap, Loader2, ShieldCheck, UserCheck } from 'lucide-react';
-import { useApp } from '../context/AppContext';
-import { BottomSheet } from '../components/ui/BottomSheet';
-import { CampusBuildingVector } from '../components/ui/CampusBuildingVector';
-import { AbsenKuLogo } from '../components/ui/AbsenKuLogo';
+import { useApp } from '../context/AppContext.js';
+import { BottomSheet } from '../components/ui/BottomSheet.js';
+import { CampusBuildingVector } from '../components/ui/CampusBuildingVector.js';
+import { AbsenKuLogo } from '../components/ui/AbsenKuLogo.js';
 
 const DEMO_ACCOUNTS = [
   {

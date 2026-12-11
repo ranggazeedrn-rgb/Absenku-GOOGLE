@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, Clock, FileCheck, XCircle } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { JournalEntry, LeaveRequest } from '../../types/absenku';
-import { formatIndonesianDate } from '../../utils/attendanceLogic';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { Dialog } from '../../components/ui/Dialog';
-import { EmptyState } from '../../components/ui/StateViews';
+import { useApp } from '../../context/AppContext.js';
+import type { JournalEntry, LeaveRequest } from '../../types/absenku.js';
+import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { Dialog } from '../../components/ui/Dialog.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 export function PembimbingVerifikasi({
   onOpenNotifications,

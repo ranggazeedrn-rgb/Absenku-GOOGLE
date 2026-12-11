@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp } from '../../context/AppContext.js';
 
 export function ToastContainer() {
   const { toasts, dismissToast } = useApp();

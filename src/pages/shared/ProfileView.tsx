@@ -10,9 +10,9 @@ import {
   Shield,
   UserCheck,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { Dialog } from '../../components/ui/Dialog';
+import { useApp } from '../../context/AppContext.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { Dialog } from '../../components/ui/Dialog.js';
 
 export function ProfileView() {
   const { currentUser, locations, users, changePassword, logout } = useApp();

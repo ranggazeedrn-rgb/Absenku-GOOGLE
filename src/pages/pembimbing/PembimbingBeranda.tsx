@@ -7,22 +7,22 @@ import {
   FileWarning,
   Users,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp } from '../../context/AppContext.js';
 import {
   buildDailyTrendSeries,
   countPendingVerifications,
   getStudentLocationName,
   summarizeAttendanceByStatus,
-} from '../../utils/attendanceLogic';
-import { buildWorkingDatesBeforeToday } from '../../data/mockData';
-import { TopHeader } from '../../components/layout/TopHeader';
+} from '../../utils/attendanceLogic.js';
+import { buildWorkingDatesBeforeToday } from '../../data/mockData.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
 import {
   AttendanceStackedBarChart,
   HorizontalComparisonBarChart,
   StatusDonutChart,
-} from '../../components/ui/Charts';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { EmptyState, SkeletonDashboard } from '../../components/ui/StateViews';
+} from '../../components/ui/Charts.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { EmptyState, SkeletonDashboard } from '../../components/ui/StateViews.js';
 
 export function PembimbingBeranda({
   onOpenNotifications,

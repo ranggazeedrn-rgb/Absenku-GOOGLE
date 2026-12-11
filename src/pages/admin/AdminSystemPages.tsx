@@ -10,10 +10,10 @@ import {
   Settings,
   ShieldCheck,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { EmptyState } from '../../components/ui/StateViews';
+import { useApp } from '../../context/AppContext.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 export type AdminSubpageId =
   | 'admin-peran'

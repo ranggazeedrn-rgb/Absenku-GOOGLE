@@ -9,16 +9,16 @@ import {
   ScanBarcode,
   ShieldAlert,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { BarcodeSimulationMode } from '../../types/absenku';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { UnitBarcodeGraphic } from '../../components/ui/UnitBarcodeGraphic';
+import { useApp } from '../../context/AppContext.js';
+import type { BarcodeSimulationMode } from '../../types/absenku.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { UnitBarcodeGraphic } from '../../components/ui/UnitBarcodeGraphic.js';
 import {
   evaluateCheckInStatus,
   getWibTimeParts,
   validateScannedUnitBarcode,
-} from '../../utils/attendanceLogic';
+} from '../../utils/attendanceLogic.js';
 
 export function AbsenSheet({
   open,

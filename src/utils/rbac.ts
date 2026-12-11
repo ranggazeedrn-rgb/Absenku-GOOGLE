@@ -1,4 +1,4 @@
-import type { CustomRole, PermissionKey, User, UserRole } from '../types/absenku';
+import type { CustomRole, PermissionKey, User, UserRole } from '../types/absenku.js';
 
 export interface PermissionDefinition {
   key: PermissionKey;

@@ -1,16 +1,16 @@
 import { useMemo, useState } from 'react';
 import { FileDown, FileSpreadsheet, Loader2 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp } from '../../context/AppContext.js';
 import {
   formatIndonesianDate,
   getStudentLocationName,
   summarizeAttendanceByStatus,
-} from '../../utils/attendanceLogic';
-import { buildWorkingDatesBeforeToday } from '../../data/mockData';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { ResponsiveTable } from '../../components/ui/ResponsiveTable';
-import { EmptyState } from '../../components/ui/StateViews';
+} from '../../utils/attendanceLogic.js';
+import { buildWorkingDatesBeforeToday } from '../../data/mockData.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { ResponsiveTable } from '../../components/ui/ResponsiveTable.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 export function PembimbingRekap({
   onOpenNotifications,

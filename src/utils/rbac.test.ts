@@ -5,8 +5,8 @@ import {
   getEffectiveRoleName,
   hasPermission,
   resolveEffectivePermissions,
-} from './rbac';
-import type { CustomRole, User } from '../types/absenku';
+} from './rbac.js';
+import type { CustomRole, User } from '../types/absenku.js';
 
 const sampleStudent: User = {
   id: 'sis-1',

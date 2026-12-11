@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, ChevronDown, LogOut, User as UserIcon } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { getEffectiveRoleName } from '../../utils/rbac';
-import { AbsenKuLogo } from '../ui/AbsenKuLogo';
+import { useApp } from '../../context/AppContext.js';
+import { getEffectiveRoleName } from '../../utils/rbac.js';
+import { AbsenKuLogo } from '../ui/AbsenKuLogo.js';
 
 export function AvatarMenu({
   onOpenProfile,

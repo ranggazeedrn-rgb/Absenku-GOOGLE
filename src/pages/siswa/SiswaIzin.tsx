@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { FileCheck2, FilePlus2, Paperclip, Trash2 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { formatIndonesianDate } from '../../utils/attendanceLogic';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { Dialog } from '../../components/ui/Dialog';
-import { EmptyState } from '../../components/ui/StateViews';
+import { useApp } from '../../context/AppContext.js';
+import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { Dialog } from '../../components/ui/Dialog.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 

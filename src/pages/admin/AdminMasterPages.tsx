@@ -9,15 +9,15 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { Cohort, Holiday, Placement } from '../../types/absenku';
-import { formatIndonesianDate } from '../../utils/attendanceLogic';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { ResponsiveTable } from '../../components/ui/ResponsiveTable';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { Dialog } from '../../components/ui/Dialog';
-import { EmptyState } from '../../components/ui/StateViews';
+import { useApp } from '../../context/AppContext.js';
+import type { Cohort, Holiday, Placement } from '../../types/absenku.js';
+import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { ResponsiveTable } from '../../components/ui/ResponsiveTable.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { Dialog } from '../../components/ui/Dialog.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 const PAGE_SIZE = 6;
 

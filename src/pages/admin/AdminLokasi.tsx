@@ -1,14 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Building2, Pencil, Plus, Power, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { PklLocation } from '../../types/absenku';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { ResponsiveTable } from '../../components/ui/ResponsiveTable';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { Dialog } from '../../components/ui/Dialog';
-import { EmptyState } from '../../components/ui/StateViews';
-import { UnitBarcodeGraphic } from '../../components/ui/UnitBarcodeGraphic';
+import { useApp } from '../../context/AppContext.js';
+import type { PklLocation } from '../../types/absenku.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { ResponsiveTable } from '../../components/ui/ResponsiveTable.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { Dialog } from '../../components/ui/Dialog.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
+import { UnitBarcodeGraphic } from '../../components/ui/UnitBarcodeGraphic.js';
 
 const PAGE_SIZE = 6;
 

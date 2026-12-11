@@ -5,7 +5,7 @@ import type {
   LeaveRequest,
   PklLocation,
   User,
-} from '../types/absenku';
+} from '../types/absenku.js';
 
 export const WIB_TIMEZONE = 'Asia/Jakarta';
 

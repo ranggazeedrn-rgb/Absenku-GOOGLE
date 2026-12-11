@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import { INITIAL_SETTINGS } from '../data/mockData';
-import { logOutFirebase } from '../lib/firebase';
+import { INITIAL_SETTINGS } from '../data/mockData.js';
+import { logOutFirebase } from '../lib/firebase.js';
 import type {
   AppNotification,
   AppSettings,
@@ -18,9 +18,9 @@ import type {
   ToastItem,
   User,
   UserRole,
-} from '../types/absenku';
-import { getWibTimeParts } from '../utils/attendanceLogic';
-import { INITIAL_ROLES, resolveEffectivePermissions } from '../utils/rbac';
+} from '../types/absenku.js';
+import { getWibTimeParts } from '../utils/attendanceLogic.js';
+import { INITIAL_ROLES, resolveEffectivePermissions } from '../utils/rbac.js';
 
 interface BootstrapPayload {
   todayIso: string;

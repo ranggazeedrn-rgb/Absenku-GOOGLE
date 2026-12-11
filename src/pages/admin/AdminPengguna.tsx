@@ -17,20 +17,20 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { User, UserRole } from '../../types/absenku';
+import { useApp } from '../../context/AppContext.js';
+import type { User, UserRole } from '../../types/absenku.js';
 import {
   getStudentLocationName,
   parseAndValidateUserCsv,
   type CsvImportRowResult,
-} from '../../utils/attendanceLogic';
-import { getDefaultRoleIdForBase, getEffectiveRoleName } from '../../utils/rbac';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { ResponsiveTable } from '../../components/ui/ResponsiveTable';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { Dialog } from '../../components/ui/Dialog';
-import { EmptyState } from '../../components/ui/StateViews';
+} from '../../utils/attendanceLogic.js';
+import { getDefaultRoleIdForBase, getEffectiveRoleName } from '../../utils/rbac.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { ResponsiveTable } from '../../components/ui/ResponsiveTable.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { Dialog } from '../../components/ui/Dialog.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 const PAGE_SIZE = 8;
 

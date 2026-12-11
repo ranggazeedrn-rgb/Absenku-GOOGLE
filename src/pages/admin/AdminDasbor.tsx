@@ -11,19 +11,19 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useApp } from '../../context/AppContext.js';
 import {
   buildDailyTrendSeries,
   summarizeAttendanceByStatus,
-} from '../../utils/attendanceLogic';
-import { buildWorkingDatesBeforeToday } from '../../data/mockData';
-import { TopHeader } from '../../components/layout/TopHeader';
+} from '../../utils/attendanceLogic.js';
+import { buildWorkingDatesBeforeToday } from '../../data/mockData.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
 import {
   AttendanceStackedBarChart,
   HorizontalComparisonBarChart,
   StatusDonutChart,
-} from '../../components/ui/Charts';
-import { SkeletonDashboard } from '../../components/ui/StateViews';
+} from '../../components/ui/Charts.js';
+import { SkeletonDashboard } from '../../components/ui/StateViews.js';
 
 export function AdminDasbor({
   onOpenNotifications,

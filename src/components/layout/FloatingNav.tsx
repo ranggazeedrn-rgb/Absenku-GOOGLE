@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
-import type { PermissionKey, UserRole } from '../../types/absenku';
+import type { PermissionKey, UserRole } from '../../types/absenku.js';
 
 export type NavTabId =
   // Siswa PKL

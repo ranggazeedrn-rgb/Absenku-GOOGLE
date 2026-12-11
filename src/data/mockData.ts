@@ -10,8 +10,8 @@ import type {
   Placement,
   PklLocation,
   User,
-} from '../types/absenku';
-import { getWibTimeParts } from '../utils/attendanceLogic';
+} from '../types/absenku.js';
+import { getWibTimeParts } from '../utils/attendanceLogic.js';
 
 export function buildWorkingDatesBeforeToday(count: number, todayIso: string): string[] {
   const [y, m, d] = todayIso.split('-').map(Number);

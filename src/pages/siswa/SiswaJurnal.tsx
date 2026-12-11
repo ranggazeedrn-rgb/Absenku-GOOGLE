@@ -1,16 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Calendar, Clock, ImagePlus, Pencil, Plus } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { JournalEntry } from '../../types/absenku';
+import { useApp } from '../../context/AppContext.js';
+import type { JournalEntry } from '../../types/absenku.js';
 import {
   formatIndonesianDateWithDay,
   formatMonthYearIndonesian,
   getDistinctMonthsFromRecords,
-} from '../../utils/attendanceLogic';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { EmptyState } from '../../components/ui/StateViews';
+} from '../../utils/attendanceLogic.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 export function SiswaJurnal({
   onOpenNotifications,

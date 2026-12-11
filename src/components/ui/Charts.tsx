@@ -14,7 +14,7 @@ import {
   YAxis,
 } from 'recharts';
 import { BarChart3, TrendingUp } from 'lucide-react';
-import { formatIndonesianDate } from '../../utils/attendanceLogic';
+import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
 
 export interface DailyTrendPoint {
   date: string;

@@ -18,8 +18,8 @@ import {
   UserCog,
   Users,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { CustomRole, PermissionKey, User, UserRole } from '../../types/absenku';
+import { useApp } from '../../context/AppContext.js';
+import type { CustomRole, PermissionKey, User, UserRole } from '../../types/absenku.js';
 import {
   DEFAULT_ROLE_PERMISSIONS,
   PERMISSION_CATALOG,
@@ -27,12 +27,12 @@ import {
   getDefaultRoleIdForBase,
   getEffectiveRoleName,
   resolveEffectivePermissions,
-} from '../../utils/rbac';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { Dialog } from '../../components/ui/Dialog';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { EmptyState } from '../../components/ui/StateViews';
+} from '../../utils/rbac.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { Dialog } from '../../components/ui/Dialog.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 type TabKey = 'roles' | 'matrix' | 'users';
 type OverrideMode = 'default' | 'grant' | 'revoke';

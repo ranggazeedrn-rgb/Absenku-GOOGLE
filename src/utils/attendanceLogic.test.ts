@@ -8,14 +8,14 @@ import {
   parseAndValidateUserCsv,
   calculateHaversineDistanceMeters,
   validateScannedUnitBarcode,
-} from './attendanceLogic';
+} from './attendanceLogic.js';
 import type {
   AttendanceRecord,
   JournalEntry,
   LeaveRequest,
   PklLocation,
   User,
-} from '../types/absenku';
+} from '../types/absenku.js';
 
 test('evaluateCheckInStatus respects 08:00 + 15m tolerance rule', () => {
   assert.equal(evaluateCheckInStatus('07:45', '08:00', 15), 'hadir');

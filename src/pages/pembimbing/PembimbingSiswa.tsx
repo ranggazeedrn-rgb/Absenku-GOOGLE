@@ -10,18 +10,18 @@ import {
   Search,
   Users,
 } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { User } from '../../types/absenku';
+import { useApp } from '../../context/AppContext.js';
+import type { User } from '../../types/absenku.js';
 import {
   formatIndonesianDate,
   formatIndonesianDateWithDay,
   getStudentLocationName,
   summarizeAttendanceByStatus,
-} from '../../utils/attendanceLogic';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { EmptyState } from '../../components/ui/StateViews';
+} from '../../utils/attendanceLogic.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 export function PembimbingSiswa({
   onOpenNotifications,

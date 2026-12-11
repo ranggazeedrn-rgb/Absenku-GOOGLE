@@ -1,17 +1,17 @@
 import { useMemo, useState } from 'react';
 import { Building2, CalendarClock, ChevronRight, ScanBarcode } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import type { AttendanceRecord } from '../../types/absenku';
+import { useApp } from '../../context/AppContext.js';
+import type { AttendanceRecord } from '../../types/absenku.js';
 import {
   formatIndonesianDateWithDay,
   formatMonthYearIndonesian,
   getDistinctMonthsFromRecords,
   summarizeAttendanceByStatus,
-} from '../../utils/attendanceLogic';
-import { TopHeader } from '../../components/layout/TopHeader';
-import { StatusBadge } from '../../components/ui/StatusBadge';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { EmptyState } from '../../components/ui/StateViews';
+} from '../../utils/attendanceLogic.js';
+import { TopHeader } from '../../components/layout/TopHeader.js';
+import { StatusBadge } from '../../components/ui/StatusBadge.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 export function SiswaRiwayat({
   onOpenNotifications,

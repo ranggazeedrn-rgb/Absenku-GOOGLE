@@ -8,7 +8,7 @@ import {
   Info,
   XCircle,
 } from 'lucide-react';
-import type { AttendanceStatus } from '../../types/absenku';
+import type { AttendanceStatus } from '../../types/absenku.js';
 
 type AnyStatus =
   | AttendanceStatus

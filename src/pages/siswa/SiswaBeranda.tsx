@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { getWibTimeParts } from '../../utils/attendanceLogic';
-import { AvatarMenu } from '../../components/layout/TopHeader';
+import { useApp } from '../../context/AppContext.js';
+import { getWibTimeParts } from '../../utils/attendanceLogic.js';
+import { AvatarMenu } from '../../components/layout/TopHeader.js';
 
 export function SiswaBeranda({
   onOpenNotifications,

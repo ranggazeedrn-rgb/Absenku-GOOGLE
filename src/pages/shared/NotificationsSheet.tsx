@@ -1,7 +1,7 @@
 import { Bell, CheckCheck } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { EmptyState } from '../../components/ui/StateViews';
+import { useApp } from '../../context/AppContext.js';
+import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 
 export function NotificationsSheet({
   open,

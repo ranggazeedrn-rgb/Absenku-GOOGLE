@@ -1,44 +1,44 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
-import { AppProvider, useApp } from './context/AppContext';
-import { ToastContainer } from './components/ui/ToastContainer';
-import { EmptyState, ErrorBoundary } from './components/ui/StateViews';
-import { FloatingNav, type NavTabId } from './components/layout/FloatingNav';
-import { TopHeader } from './components/layout/TopHeader';
-import { countPendingVerifications } from './utils/attendanceLogic';
-import type { PermissionKey } from './types/absenku';
+import { AppProvider, useApp } from './context/AppContext.js';
+import { ToastContainer } from './components/ui/ToastContainer.js';
+import { EmptyState, ErrorBoundary } from './components/ui/StateViews.js';
+import { FloatingNav, type NavTabId } from './components/layout/FloatingNav.js';
+import { TopHeader } from './components/layout/TopHeader.js';
+import { countPendingVerifications } from './utils/attendanceLogic.js';
+import type { PermissionKey } from './types/absenku.js';
 
-import { LoginPage } from './pages/LoginPage';
-import { NotificationsSheet } from './pages/shared/NotificationsSheet';
-import { ProfileView } from './pages/shared/ProfileView';
+import { LoginPage } from './pages/LoginPage.js';
+import { NotificationsSheet } from './pages/shared/NotificationsSheet.js';
+import { ProfileView } from './pages/shared/ProfileView.js';
 
-import { SiswaBeranda } from './pages/siswa/SiswaBeranda';
-import { AbsenSheet } from './pages/siswa/AbsenSheet';
-import { SiswaJurnal } from './pages/siswa/SiswaJurnal';
-import { SiswaRiwayat } from './pages/siswa/SiswaRiwayat';
-import { SiswaIzin } from './pages/siswa/SiswaIzin';
+import { SiswaBeranda } from './pages/siswa/SiswaBeranda.js';
+import { AbsenSheet } from './pages/siswa/AbsenSheet.js';
+import { SiswaJurnal } from './pages/siswa/SiswaJurnal.js';
+import { SiswaRiwayat } from './pages/siswa/SiswaRiwayat.js';
+import { SiswaIzin } from './pages/siswa/SiswaIzin.js';
 
-import { PembimbingBeranda } from './pages/pembimbing/PembimbingBeranda';
-import { PembimbingSiswa } from './pages/pembimbing/PembimbingSiswa';
-import { PembimbingVerifikasi } from './pages/pembimbing/PembimbingVerifikasi';
-import { PembimbingRekap } from './pages/pembimbing/PembimbingRekap';
+import { PembimbingBeranda } from './pages/pembimbing/PembimbingBeranda.js';
+import { PembimbingSiswa } from './pages/pembimbing/PembimbingSiswa.js';
+import { PembimbingVerifikasi } from './pages/pembimbing/PembimbingVerifikasi.js';
+import { PembimbingRekap } from './pages/pembimbing/PembimbingRekap.js';
 
-import { AdminDasbor } from './pages/admin/AdminDasbor';
-import { AdminPengguna } from './pages/admin/AdminPengguna';
-import { AdminLokasi } from './pages/admin/AdminLokasi';
-import { AdminLaporan } from './pages/admin/AdminLaporan';
-import { AdminPeran } from './pages/admin/AdminPeran';
+import { AdminDasbor } from './pages/admin/AdminDasbor.js';
+import { AdminPengguna } from './pages/admin/AdminPengguna.js';
+import { AdminLokasi } from './pages/admin/AdminLokasi.js';
+import { AdminLaporan } from './pages/admin/AdminLaporan.js';
+import { AdminPeran } from './pages/admin/AdminPeran.js';
 import {
   AdminAngkatan,
   AdminHariLibur,
   AdminPenempatan,
-} from './pages/admin/AdminMasterPages';
+} from './pages/admin/AdminMasterPages.js';
 import {
   AdminAuditLog,
   AdminBackup,
   AdminMoreSheet,
   AdminPengaturan,
-} from './pages/admin/AdminSystemPages';
+} from './pages/admin/AdminSystemPages.js';
 
 function getFirstAllowedRoute(
   role: 'siswa' | 'pembimbing' | 'admin',

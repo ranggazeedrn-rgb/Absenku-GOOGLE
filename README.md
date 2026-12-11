@@ -1,11 +1,7 @@
-<!-- Banner 1280×400 · light/dark auto-switch · sumber SVG ada di docs/assets/readme/ -->
+<!-- Banner 1280×400 · sumber: docs/assets/readme/absenku-banner-dark.jpg -->
 <p align="center">
   <a href="https://absenku-rangga.vercel.app">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/absenku-banner-dark.png" />
-      <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/absenku-banner-light.png" />
-      <img src="docs/assets/readme/absenku-banner-light.png" alt="AbsenKu — Kehadiran, jurnal, dan izin PKL dalam satu tempat" width="100%" />
-    </picture>
+    <img src="docs/assets/readme/absenku-banner-dark.jpg" alt="AbsenKu — Kehadiran, jurnal, dan izin PKL dalam satu tempat" width="100%" />
   </a>
 </p>
 

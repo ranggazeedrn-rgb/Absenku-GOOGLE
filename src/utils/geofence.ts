@@ -1,0 +1,84 @@
+const EARTH_RADIUS_METERS = 6_371_000;
+
+export function calculateDistanceMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(EARTH_RADIUS_METERS * c);
+}
+
+export interface GeofenceCheckResult {
+  withinRadius: boolean;
+  distanceMeters: number;
+  radiusMeters: number;
+}
+
+export function evaluateGeofence(
+  userLat: number,
+  userLng: number,
+  targetLat: number,
+  targetLng: number,
+  radiusMeters: number
+): GeofenceCheckResult {
+  const safeRadius = Math.max(10, Math.round(radiusMeters || 100));
+  const distanceMeters = calculateDistanceMeters(userLat, userLng, targetLat, targetLng);
+  return {
+    withinRadius: distanceMeters <= safeRadius,
+    distanceMeters,
+    radiusMeters: safeRadius,
+  };
+}
+
+export interface ParsedQrPayload {
+  isDynamic: boolean;
+  barcodeCode: string;
+  windowIndex?: number;
+  signature?: string;
+}
+
+/**
+ * Parses either a static unit barcode (e.g., "UMB-UNIT-TIPD-01")
+ * or a dynamic rotating kiosk QR payload ("UMB-DYN|UMB-UNIT-TIPD-01|39481234|a1b2c3d4e5f6").
+ */
+export function parseDynamicQrPayload(raw: string): ParsedQrPayload {
+  const trimmed = raw.trim();
+  if (!trimmed.toUpperCase().startsWith('UMB-DYN|')) {
+    return {
+      isDynamic: false,
+      barcodeCode: trimmed.toUpperCase(),
+    };
+  }
+
+  const parts = trimmed.split('|');
+  if (parts.length !== 4) {
+    return {
+      isDynamic: false,
+      barcodeCode: trimmed.toUpperCase(),
+    };
+  }
+
+  const [, code, winStr, sig] = parts;
+  const windowIndex = Number.parseInt(winStr, 10);
+  if (!code || !Number.isFinite(windowIndex) || !sig || sig.length < 8) {
+    return {
+      isDynamic: false,
+      barcodeCode: trimmed.toUpperCase(),
+    };
+  }
+
+  return {
+    isDynamic: true,
+    barcodeCode: code.trim().toUpperCase(),
+    windowIndex,
+    signature: sig.trim().toLowerCase(),
+  };
+}

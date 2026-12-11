@@ -19,6 +19,7 @@ export type PermissionKey =
   | 'pembimbing-siswa'
   | 'pembimbing-verifikasi'
   | 'pembimbing-rekap'
+  | 'pembimbing-qr'
   | 'pembimbing-profil'
   | 'admin-dasbor'
   | 'admin-pengguna'
@@ -35,6 +36,28 @@ export type PermissionKey =
   | 'action.verify_submissions'
   | 'action.export_reports'
   | 'action.manage_roles';
+
+export type QrDurationMode = '1_hour' | 'today' | 'dynamic_45s' | 'permanent';
+
+export type QrTokenStatus = 'aktif' | 'kedaluwarsa' | 'dicabut';
+
+export interface UnitQrTokenItem {
+  id: string;
+  workUnitId: string;
+  workUnitName: string;
+  workUnitBarcode: string;
+  token: string;
+  label: string;
+  durationMode: QrDurationMode;
+  expiresAt: string | null;
+  isActive: boolean;
+  computedStatus: QrTokenStatus;
+  createdById: string;
+  createdByName: string;
+  createdByRole: 'admin' | 'pembimbing';
+  revokedByName: string | null;
+  createdAt: string;
+}
 
 export interface PermissionOverrides {
   grant: PermissionKey[];
@@ -60,29 +83,29 @@ export interface User {
   role: UserRole;
   customRoleId?: string;
   permissionOverrides?: PermissionOverrides;
-  nis?: string; // NIS / Nomor Induk Siswa PKL
-  kelas?: string; // Kelas / Tingkat
-  jurusan?: string; // Jurusan / Kompetensi Keahlian
-  schoolOrigin?: string; // Asal Sekolah / Institusi pengirim PKL
-  studentInfo?: string; // Informasi profil, minat keahlian, & catatan siswa
+  nis?: string;
+  kelas?: string;
+  jurusan?: string;
+  schoolOrigin?: string;
+  studentInfo?: string;
   phone: string;
   active: boolean;
   cohortId?: string;
   pembimbingId?: string;
-  locationId?: string; // ID Unit Kerja Kampus UMB
+  locationId?: string;
   avatarInitials: string;
 }
 
 export interface PklLocation {
   id: string;
-  name: string; // Nama Unit Kerja di Kampus UMB
-  address: string; // Gedung / Lantai / Ruangan di Kampus UMB
-  barcodeCode: string; // Kode unik barcode/QR meja unit kerja
+  name: string;
+  address: string;
+  barcodeCode: string;
   lat: number;
   lng: number;
   radiusMeters: number;
-  workStart: string; // HH:mm
-  workEnd: string;   // HH:mm
+  workStart: string;
+  workEnd: string;
   toleranceMinutes: number;
   active: boolean;
 }
@@ -91,15 +114,15 @@ export interface Cohort {
   id: string;
   name: string;
   academicYear: string;
-  startDate: string; // YYYY-MM-DD
-  endDate: string;   // YYYY-MM-DD
+  startDate: string;
+  endDate: string;
   status: 'aktif' | 'arsip';
 }
 
 export interface Placement {
   id: string;
   studentId: string;
-  locationId: string; // ID Unit Kerja
+  locationId: string;
   pembimbingId: string;
   cohortId: string;
   startDate: string;
@@ -109,7 +132,7 @@ export interface Placement {
 
 export interface Holiday {
   id: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   name: string;
   type: 'nasional' | 'kampus' | 'unit';
 }
@@ -117,22 +140,26 @@ export interface Holiday {
 export interface AttendanceRecord {
   id: string;
   studentId: string;
-  locationId: string; // ID Unit Kerja
-  date: string; // YYYY-MM-DD
+  locationId: string;
+  date: string;
   status: AttendanceStatus;
-  checkInTime?: string; // HH:mm
-  checkOutTime?: string; // HH:mm
+  checkInTime?: string;
+  checkOutTime?: string;
   scannedBarcode?: string;
   checkOutBarcode?: string;
   isManual?: boolean;
   manualReason?: string;
+  checkInLat?: number;
+  checkInLng?: number;
+  distanceMeters?: number;
+  verificationMethod?: 'dynamic_qr' | 'unit_qr' | 'static_barcode' | 'manual';
 }
 
 export interface JournalEntry {
   id: string;
   studentId: string;
   pembimbingId: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   activity: string;
   description: string;
   durationMinutes: number;
@@ -149,8 +176,8 @@ export interface LeaveRequest {
   studentId: string;
   pembimbingId: string;
   type: 'izin' | 'sakit';
-  startDate: string; // YYYY-MM-DD
-  endDate: string;   // YYYY-MM-DD
+  startDate: string;
+  endDate: string;
   reason: string;
   attachmentName?: string;
   attachmentSizeBytes?: number;
@@ -159,6 +186,34 @@ export interface LeaveRequest {
   supervisorNote?: string;
   createdAt: string;
   reviewedAt?: string;
+}
+
+export interface PklEvaluation {
+  id: string;
+  studentId: string;
+  pembimbingId: string;
+  cohortId?: string;
+  disciplineScore: number;
+  attitudeScore: number;
+  performanceScore: number;
+  reportScore: number;
+  finalScore: number;
+  grade: string;
+  notes?: string;
+  status: 'draft' | 'final';
+  updatedAt: string;
+}
+
+export interface PasswordResetRequestItem {
+  id: string;
+  userId: string;
+  userName: string;
+  email: string;
+  role: UserRole;
+  status: 'pending' | 'approved' | 'completed' | 'rejected';
+  createdAt: string;
+  expiresAt?: string;
+  resolvedAt?: string;
 }
 
 export interface AppNotification {
@@ -187,6 +242,8 @@ export interface AppSettings {
   defaultWorkEnd: string;
   defaultToleranceMinutes: number;
   maxAttachmentMb: number;
+  requireGeofence?: boolean;
+  requireDynamicQr?: boolean;
 }
 
 export interface ToastItem {

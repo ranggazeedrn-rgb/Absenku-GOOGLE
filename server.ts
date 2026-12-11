@@ -6,6 +6,7 @@ import { createSessionToken } from './src/lib/security.js';
 import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.js';
 import type { PermissionKey } from './src/types/absenku.js';
 import { mapDatabaseError, sanitizeAdminUserPayload } from './src/utils/userPayload.js';
+import { isValidDurationMode } from './src/utils/unitQr.js';
 import {
   adminDeleteCohort,
   adminDeleteHoliday,
@@ -14,6 +15,7 @@ import {
   adminDeleteRole,
   adminDeleteUser,
   adminImportUsersBatch,
+  adminResolvePasswordReset,
   adminSaveCohort,
   adminSaveHoliday,
   adminSaveLocation,
@@ -28,17 +30,27 @@ import {
   adminUpdateSettings,
   adminUpdateUserAccess,
   authenticateWithCredentials,
+  bulkReviewStudentJournals,
   cancelStudentLeave,
   changeUserPassword,
+  confirmPasswordReset,
   createStudentLeave,
+  generateUnitQrForUser,
   getBootstrapForUser,
+  getFileAttachmentForUser,
+  getKioskQrForLocation,
+  getUnitQrDataForUser,
   insertAuditLog,
   markAllUserNotificationsRead,
   markUserNotificationRead,
   recordCheckIn,
   recordCheckOut,
+  requestPasswordReset,
   reviewStudentJournal,
   reviewStudentLeave,
+  revokeUnitQrForUser,
+  saveFileAttachment,
+  savePklEvaluation,
   saveStudentJournal,
 } from './src/db/repository.js';
 
@@ -109,7 +121,142 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthRequest, res)
   }
 });
 
-// Student attendance
+// Self-service password reset (public request + one-time code confirmation)
+app.post('/api/auth/password-reset/request', async (req, res) => {
+  try {
+    const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier : '';
+    const result = await requestPasswordReset(identifier);
+    res.json(result);
+  } catch (error) {
+    console.error('Password reset request failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal mengirim permintaan reset kata sandi.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/auth/password-reset/confirm', async (req, res) => {
+  try {
+    const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    const result = await confirmPasswordReset(identifier, code, newPassword);
+    res.json(result);
+  } catch (error) {
+    console.error('Password reset confirm failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal memperbarui kata sandi.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+app.post(
+  '/api/admin/password-resets/:id/resolve',
+  requireAuth,
+  requirePermission('admin-pengguna', 'action.manage_users'),
+  async (req: AuthRequest, res) => {
+    try {
+      const action = req.body?.action === 'reject' ? 'reject' : 'approve';
+      const result = await adminResolvePasswordReset(
+        req.authUser!,
+        String(req.params.id),
+        action
+      );
+      res.json(result);
+    } catch (error) {
+      console.error('Admin resolve password reset failed:', error);
+      const mapped = mapDatabaseError(error, 'Gagal memproses permintaan reset kata sandi.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
+    }
+  }
+);
+
+// Kiosk Dynamic QR endpoint
+app.get('/api/kiosk/qr/:locationId', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const data = await getKioskQrForLocation(String(req.params.locationId));
+    res.json(data);
+  } catch (error) {
+    console.error('Kiosk QR route failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal memuat QR Dinamis unit kerja.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+// Managed Unit QR Code Generator & Log (Admin & Pembimbing)
+app.get('/api/qr-units', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+      res.status(403).json({
+        error: 'Hanya Admin dan Pembimbing yang dapat mengakses Generator QR Unit Kerja.',
+      });
+      return;
+    }
+    const data = await getUnitQrDataForUser(actor);
+    res.json(data);
+  } catch (error) {
+    console.error('Get QR units failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal memuat daftar QR Unit Kerja.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/qr-units/generate', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+      res.status(403).json({
+        error: 'Hanya Admin dan Pembimbing yang dapat membuat QR Unit Kerja.',
+      });
+      return;
+    }
+
+    const workUnitId = typeof req.body?.workUnitId === 'string' ? req.body.workUnitId.trim() : '';
+    const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
+    const durationMode = req.body?.durationMode;
+    const deactivatePrevious = Boolean(req.body?.deactivatePrevious);
+
+    if (!workUnitId) {
+      res.status(400).json({ error: 'Pilih Unit Kerja terlebih dahulu.' });
+      return;
+    }
+    if (!isValidDurationMode(durationMode)) {
+      res.status(400).json({ error: 'Masa berlaku QR tidak valid.' });
+      return;
+    }
+
+    const token = await generateUnitQrForUser(actor, {
+      workUnitId,
+      label,
+      durationMode,
+      deactivatePrevious,
+    });
+    res.json({ token });
+  } catch (error) {
+    console.error('Generate QR unit failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal membuat QR Unit Kerja.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/qr-units/:id/revoke', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+      res.status(403).json({
+        error: 'Hanya Admin dan Pembimbing yang dapat mencabut QR Unit Kerja.',
+      });
+      return;
+    }
+    const token = await revokeUnitQrForUser(actor, String(req.params.id));
+    res.json({ token });
+  } catch (error) {
+    console.error('Revoke QR unit failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal mencabut QR Unit Kerja.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+// Student attendance (with Dynamic QR + GPS Geofencing)
 app.post('/api/attendance/check-in', requireAuth, async (req: AuthRequest, res) => {
   try {
     const scannedBarcode =
@@ -117,11 +264,15 @@ app.post('/api/attendance/check-in', requireAuth, async (req: AuthRequest, res) 
     const isManual = Boolean(req.body?.isManual);
     const manualReason =
       typeof req.body?.manualReason === 'string' ? req.body.manualReason : undefined;
+    const lat = typeof req.body?.lat === 'number' && Number.isFinite(req.body.lat) ? req.body.lat : undefined;
+    const lng = typeof req.body?.lng === 'number' && Number.isFinite(req.body.lng) ? req.body.lng : undefined;
 
     const result = await recordCheckIn(req.authUser!, {
       scannedBarcode,
       isManual,
       manualReason,
+      lat,
+      lng,
     });
     if (!result.ok) {
       res.status(400).json(result);
@@ -141,11 +292,15 @@ app.post('/api/attendance/check-out', requireAuth, async (req: AuthRequest, res)
     const isManual = Boolean(req.body?.isManual);
     const manualReason =
       typeof req.body?.manualReason === 'string' ? req.body.manualReason : undefined;
+    const lat = typeof req.body?.lat === 'number' && Number.isFinite(req.body.lat) ? req.body.lat : undefined;
+    const lng = typeof req.body?.lng === 'number' && Number.isFinite(req.body.lng) ? req.body.lng : undefined;
 
     const result = await recordCheckOut(req.authUser!, {
       scannedBarcode,
       isManual,
       manualReason,
+      lat,
+      lng,
     });
     if (!result.ok) {
       res.status(400).json(result);
@@ -214,6 +369,91 @@ app.post(
     }
   }
 );
+
+app.post(
+  '/api/journals/bulk-review',
+  requireAuth,
+  requirePermission('pembimbing-verifikasi', 'action.verify_submissions'),
+  async (req: AuthRequest, res) => {
+    try {
+      const journalIds = Array.isArray(req.body?.journalIds) ? req.body.journalIds : [];
+      const decision = req.body?.decision;
+      const note = typeof req.body?.note === 'string' ? req.body.note : undefined;
+      if (decision !== 'disetujui' && decision !== 'revisi') {
+        res.status(400).json({ error: 'Keputusan verifikasi tidak valid.' });
+        return;
+      }
+      const updated = await bulkReviewStudentJournals(req.authUser!, journalIds, decision, note);
+      res.json({ ok: true, journals: updated });
+    } catch (error) {
+      console.error('Bulk review journals failed:', error);
+      const mapped = mapDatabaseError(error, 'Gagal memverifikasi jurnal secara massal.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
+    }
+  }
+);
+
+// PKL Final Evaluations
+app.post('/api/evaluations', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+      res.status(403).json({ error: 'Hanya pembimbing atau administrator yang dapat menyimpan nilai PKL.' });
+      return;
+    }
+    const body = req.body ?? {};
+    const evaluation = await savePklEvaluation(actor, {
+      studentId: String(body.studentId ?? ''),
+      disciplineScore: Number(body.disciplineScore ?? 85),
+      attitudeScore: Number(body.attitudeScore ?? 85),
+      performanceScore: Number(body.performanceScore ?? 85),
+      reportScore: Number(body.reportScore ?? 85),
+      notes: typeof body.notes === 'string' ? body.notes : undefined,
+      status: body.status === 'final' ? 'final' : 'draft',
+    });
+    res.json({ evaluation });
+  } catch (error) {
+    console.error('Save evaluation failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal menyimpan penilaian akhir PKL.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+// Authenticated file attachment upload & download (journal photos & leave letters)
+app.post('/api/uploads', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const saved = await saveFileAttachment(req.authUser!, {
+      category: body.category === 'leave' ? 'leave' : 'journal',
+      fileName: typeof body.fileName === 'string' ? body.fileName : 'lampiran',
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : '',
+      dataUrl: typeof body.dataUrl === 'string' ? body.dataUrl : '',
+    });
+    res.json(saved);
+  } catch (error) {
+    console.error('File upload failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal mengunggah file lampiran.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
+app.get('/api/uploads/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const file = await getFileAttachmentForUser(req.authUser!, String(req.params.id));
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${file.fileName.replace(/"/g, '')}"`
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(file.buffer);
+  } catch (error) {
+    console.error('File download failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal memuat file lampiran.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
 
 // Leave requests
 app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
@@ -703,6 +943,8 @@ app.put(
         defaultWorkEnd: String(body.defaultWorkEnd ?? '16:00'),
         defaultToleranceMinutes: Number(body.defaultToleranceMinutes ?? 15),
         maxAttachmentMb: Number(body.maxAttachmentMb ?? 2),
+        requireGeofence: Boolean(body.requireGeofence),
+        requireDynamicQr: Boolean(body.requireDynamicQr),
       });
       res.json({ settings: saved });
     } catch (error) {

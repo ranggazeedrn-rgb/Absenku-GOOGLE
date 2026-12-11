@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Calendar, Clock, ImagePlus, Pencil, Plus } from 'lucide-react';
+import { BookOpen, Calendar, Clock, ImagePlus, Loader2, Pencil, Plus } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import type { JournalEntry } from '../../types/absenku.js';
 import {
@@ -7,10 +7,12 @@ import {
   formatMonthYearIndonesian,
   getDistinctMonthsFromRecords,
 } from '../../utils/attendanceLogic.js';
+import { prepareAttachmentFile } from '../../utils/fileUpload.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { BottomSheet } from '../../components/ui/BottomSheet.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
+import { AuthenticatedMedia } from '../../components/ui/AuthenticatedMedia.js';
 
 export function SiswaJurnal({
   onOpenNotifications,
@@ -19,7 +21,7 @@ export function SiswaJurnal({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, journals, attendance, todayIso, submitJournal } = useApp();
+  const { currentUser, journals, attendance, todayIso, submitJournal, uploadAttachment } = useApp();
 
   const myJournals = useMemo(
     () =>
@@ -46,6 +48,7 @@ export function SiswaJurnal({
   const [duration, setDuration] = useState('360');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
   const [photoName, setPhotoName] = useState<string | undefined>(undefined);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const filteredJournals = useMemo(
@@ -78,28 +81,39 @@ export function SiswaJurnal({
     setFormOpen(true);
   };
 
-  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setErrors((prev) => ({ ...prev, photo: 'Ukuran foto maksimal 2 MB.' }));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhotoDataUrl(String(reader.result));
-      setPhotoName(file.name);
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next.photo;
-        return next;
+    setUploadingPhoto(true);
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.photo;
+      return next;
+    });
+    try {
+      const prepared = await prepareAttachmentFile(file, { allowPdf: false, maxMb: 2 });
+      const uploaded = await uploadAttachment({
+        category: 'journal',
+        fileName: prepared.fileName,
+        mimeType: prepared.mimeType,
+        dataUrl: prepared.dataUrl,
       });
-    };
-    reader.readAsDataURL(file);
+      setPhotoDataUrl(uploaded.url);
+      setPhotoName(uploaded.fileName);
+    } catch (err) {
+      setErrors((prev) => ({
+        ...prev,
+        photo: err instanceof Error ? err.message : 'Gagal mengunggah foto dokumentasi.',
+      }));
+    } finally {
+      setUploadingPhoto(false);
+      e.target.value = '';
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadingPhoto) return;
     const nextErr: Record<string, string> = {};
     if (!date) nextErr.date = 'Tanggal wajib diisi.';
     if (activity.trim().length < 5) nextErr.activity = 'Judul kegiatan minimal 5 karakter.';
@@ -114,7 +128,7 @@ export function SiswaJurnal({
       return;
     }
 
-    submitJournal({
+    void submitJournal({
       id: editId,
       date,
       activity,
@@ -252,8 +266,9 @@ export function SiswaJurnal({
                 <span className="text-xs font-semibold text-slate-500 block">
                   Dokumentasi Kegiatan
                 </span>
-                <img
-                  src={detailJournal.photoDataUrl}
+                <AuthenticatedMedia
+                  url={detailJournal.photoDataUrl}
+                  fileName={detailJournal.photoName}
                   alt={detailJournal.activity}
                   className="w-full max-h-56 object-cover rounded-2xl border border-slate-200"
                 />
@@ -277,7 +292,7 @@ export function SiswaJurnal({
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editId ? 'Edit Jurnal Kegiatan' : 'Tambah Jurnal Kegiatan'}
-        subtitle="Isi uraian aktivitas PKL dengan jelas"
+        subtitle="Isi uraian aktivitas PKL dan unggah bukti foto kegiatan"
       >
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -345,26 +360,37 @@ export function SiswaJurnal({
 
           <div className="space-y-2">
             <label htmlFor="jrn-photo" className="block text-xs font-semibold text-slate-700">
-              Foto Dokumentasi (opsional, maks. 2 MB)
+              Foto Dokumentasi (opsional, dikompres otomatis maks. 2 MB)
             </label>
             <label
               htmlFor="jrn-photo"
               className="min-h-[48px] px-4 rounded-xl border border-dashed border-slate-300 hover:border-brand-400 bg-slate-50 flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
             >
-              <ImagePlus className="w-4 h-4 text-brand-600" />
-              <span>{photoName ? `Ganti foto (${photoName})` : 'Pilih foto kegiatan'}</span>
+              {uploadingPhoto ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+                  <span>Mengompres & mengunggah foto...</span>
+                </>
+              ) : (
+                <>
+                  <ImagePlus className="w-4 h-4 text-brand-600" />
+                  <span>{photoName ? `Ganti foto (${photoName})` : 'Pilih foto kegiatan (JPG/PNG)'}</span>
+                </>
+              )}
               <input
                 id="jrn-photo"
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={uploadingPhoto}
                 onChange={handlePhotoChange}
                 className="sr-only"
               />
             </label>
             {errors.photo && <p className="text-xs text-rose-600">{errors.photo}</p>}
             {photoDataUrl && (
-              <img
-                src={photoDataUrl}
+              <AuthenticatedMedia
+                url={photoDataUrl}
+                fileName={photoName}
                 alt="Pratinjau dokumentasi"
                 className="w-full max-h-44 object-cover rounded-xl border border-slate-200"
               />
@@ -373,7 +399,8 @@ export function SiswaJurnal({
 
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold transition-colors"
+            disabled={uploadingPhoto}
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:bg-brand-400 text-white text-sm font-bold transition-colors"
           >
             {editId ? 'Simpan Perubahan' : 'Kirim Jurnal'}
           </button>

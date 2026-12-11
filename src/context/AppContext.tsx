@@ -11,16 +11,42 @@ import type {
   Holiday,
   JournalEntry,
   LeaveRequest,
+  PasswordResetRequestItem,
   PermissionKey,
   PermissionOverrides,
+  PklEvaluation,
   Placement,
   PklLocation,
+  QrDurationMode,
   ToastItem,
+  UnitQrTokenItem,
   User,
   UserRole,
 } from '../types/absenku.js';
 import { getWibTimeParts } from '../utils/attendanceLogic.js';
 import { INITIAL_ROLES, resolveEffectivePermissions } from '../utils/rbac.js';
+
+export interface KioskQrData {
+  unit: PklLocation;
+  qr: {
+    payload: string;
+    barcodeCode: string;
+    windowIndex: number;
+    expiresAtMs: number;
+    remainingSeconds: number;
+    windowSeconds: number;
+  };
+  todayIso: string;
+  recentCheckIns: Array<{
+    id: string;
+    studentName: string;
+    nis: string;
+    checkInTime: string;
+    checkOutTime?: string;
+    status: string;
+    verificationMethod?: string;
+  }>;
+}
 
 interface BootstrapPayload {
   todayIso: string;
@@ -34,6 +60,8 @@ interface BootstrapPayload {
   attendance: AttendanceRecord[];
   journals: JournalEntry[];
   leaves: LeaveRequest[];
+  evaluations?: PklEvaluation[];
+  passwordResetRequests?: PasswordResetRequestItem[];
   notifications: AppNotification[];
   auditLogs: AuditLogEntry[];
   settings: AppSettings;
@@ -53,17 +81,22 @@ interface AppContextValue {
   attendance: AttendanceRecord[];
   journals: JournalEntry[];
   leaves: LeaveRequest[];
+  evaluations: PklEvaluation[];
+  passwordResetRequests: PasswordResetRequestItem[];
   notifications: AppNotification[];
   auditLogs: AuditLogEntry[];
   settings: AppSettings;
   toasts: ToastItem[];
   isSimulatingLoad: boolean;
+  isSyncing: boolean;
   simulatedError: string | null;
 
   // Toast & UI helpers
   showToast: (message: string, type?: ToastItem['type']) => void;
   dismissToast: (id: string) => void;
   triggerSkeletonDemo: () => void;
+  refreshData: () => Promise<void>;
+  getAuthToken: () => string | null;
   clearSimulatedError: () => void;
   setSimulatedError: (msg: string | null) => void;
 
@@ -75,16 +108,37 @@ interface AppContextValue {
     newPassword: string
   ) => Promise<{ ok: boolean; error?: string }>;
 
+  // Uploads & Kiosk
+  uploadAttachment: (input: {
+    category: 'journal' | 'leave';
+    fileName: string;
+    mimeType: string;
+    dataUrl: string;
+  }) => Promise<{ id: string; url: string; fileName: string; mimeType: string; sizeBytes: number }>;
+  fetchKioskQr: (locationId: string) => Promise<KioskQrData>;
+  fetchUnitQrData: () => Promise<{ units: PklLocation[]; tokens: UnitQrTokenItem[] }>;
+  generateUnitQr: (input: {
+    workUnitId: string;
+    label?: string;
+    durationMode: QrDurationMode;
+    deactivatePrevious: boolean;
+  }) => Promise<UnitQrTokenItem>;
+  revokeUnitQr: (tokenId: string) => Promise<UnitQrTokenItem>;
+
   // Mahasiswa actions
   checkIn: (params: {
     scannedBarcode?: string;
     isManual?: boolean;
     manualReason?: string;
+    lat?: number;
+    lng?: number;
   }) => Promise<{ ok: boolean; message: string }>;
   checkOut: (params: {
     scannedBarcode?: string;
     isManual?: boolean;
     manualReason?: string;
+    lat?: number;
+    lng?: number;
   }) => Promise<{ ok: boolean; message: string }>;
   submitJournal: (input: {
     id?: string;
@@ -114,14 +168,32 @@ interface AppContextValue {
     decision: 'disetujui' | 'revisi',
     note?: string
   ) => Promise<void>;
+  bulkReviewJournals: (
+    journalIds: string[],
+    decision: 'disetujui' | 'revisi',
+    note?: string
+  ) => Promise<boolean>;
   reviewLeave: (
     leaveId: string,
     decision: 'disetujui' | 'ditolak',
     note?: string
   ) => Promise<void>;
+  saveEvaluation: (input: {
+    studentId: string;
+    disciplineScore: number;
+    attitudeScore: number;
+    performanceScore: number;
+    reportScore: number;
+    notes?: string;
+    status: 'draft' | 'final';
+  }) => Promise<{ ok: boolean; evaluation?: PklEvaluation; error?: string }>;
 
   // Admin actions
   saveUser: (user: Omit<User, 'id' | 'avatarInitials'> & { id?: string; password?: string }) => Promise<{ ok: boolean; error?: string }>;
+  resolvePasswordReset: (
+    requestId: string,
+    action: 'approve' | 'reject'
+  ) => Promise<{ ok: boolean; oneTimeCode?: string; error?: string }>;
   importUsersBatch: (
     rows: Array<{
       name: string;
@@ -188,12 +260,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [journals, setJournals] = useState<JournalEntry[]>([]);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
+  const [evaluations, setEvaluations] = useState<PklEvaluation[]>([]);
+  const [passwordResetRequests, setPasswordResetRequests] = useState<PasswordResetRequestItem[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isSimulatingLoad, setIsSimulatingLoad] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [simulatedError, setSimulatedError] = useState<string | null>(null);
 
   const effectivePermissions = useMemo(
@@ -205,6 +280,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (permission: PermissionKey) => effectivePermissions.has(permission),
     [effectivePermissions]
   );
+
+  const getAuthToken = useCallback(() => tokenRef.current, []);
 
   const applyBootstrap = useCallback((data: BootstrapPayload) => {
     setTodayIso(data.todayIso);
@@ -220,6 +297,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAttendance(data.attendance);
     setJournals(data.journals);
     setLeaves(data.leaves);
+    setEvaluations(Array.isArray(data.evaluations) ? data.evaluations : []);
+    setPasswordResetRequests(
+      Array.isArray(data.passwordResetRequests) ? data.passwordResetRequests : []
+    );
     setNotifications(data.notifications);
     setAuditLogs(data.auditLogs);
     setSettings(data.settings);
@@ -268,8 +349,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshBootstrap = useCallback(async () => {
     if (!tokenRef.current) return;
-    const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
-    applyBootstrap(data);
+    setIsSyncing(true);
+    try {
+      const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
+      applyBootstrap(data);
+    } finally {
+      setIsSyncing(false);
+    }
   }, [apiFetch, applyBootstrap]);
 
   const triggerSkeletonDemo = useCallback(() => {
@@ -329,6 +415,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setAttendance([]);
     setJournals([]);
     setLeaves([]);
+    setEvaluations([]);
+    setPasswordResetRequests([]);
     setNotifications([]);
     setAuditLogs([]);
     setPlacements([]);
@@ -880,6 +968,144 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [apiFetch, refreshBootstrap, showToast]
   );
 
+  const uploadAttachment: AppContextValue['uploadAttachment'] = useCallback(
+    async (input) => {
+      return apiFetch<{
+        id: string;
+        url: string;
+        fileName: string;
+        mimeType: string;
+        sizeBytes: number;
+      }>('/api/uploads', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+    },
+    [apiFetch]
+  );
+
+  const fetchKioskQr: AppContextValue['fetchKioskQr'] = useCallback(
+    async (locationId) => {
+      return apiFetch<KioskQrData>(`/api/kiosk/qr/${encodeURIComponent(locationId)}`);
+    },
+    [apiFetch]
+  );
+
+  const fetchUnitQrData: AppContextValue['fetchUnitQrData'] = useCallback(async () => {
+    return apiFetch<{ units: PklLocation[]; tokens: UnitQrTokenItem[] }>('/api/qr-units');
+  }, [apiFetch]);
+
+  const generateUnitQr: AppContextValue['generateUnitQr'] = useCallback(
+    async (input) => {
+      const res = await apiFetch<{ token: UnitQrTokenItem }>('/api/qr-units/generate', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      showToast(`QR Code "${res.token.label}" berhasil dibuat.`);
+      return res.token;
+    },
+    [apiFetch, showToast]
+  );
+
+  const revokeUnitQr: AppContextValue['revokeUnitQr'] = useCallback(
+    async (tokenId) => {
+      const res = await apiFetch<{ token: UnitQrTokenItem }>(
+        `/api/qr-units/${encodeURIComponent(tokenId)}/revoke`,
+        { method: 'POST' }
+      );
+      showToast(`QR Code "${res.token.label}" telah dicabut.`, 'info');
+      return res.token;
+    },
+    [apiFetch, showToast]
+  );
+
+  const bulkReviewJournals: AppContextValue['bulkReviewJournals'] = useCallback(
+    async (journalIds, decision, note) => {
+      try {
+        const res = await apiFetch<{ ok: boolean; journals: JournalEntry[] }>(
+          '/api/journals/bulk-review',
+          {
+            method: 'POST',
+            body: JSON.stringify({ journalIds, decision, note }),
+          }
+        );
+        const updatedMap = new Map(res.journals.map((j) => [j.id, j]));
+        setJournals((prev) => prev.map((j) => updatedMap.get(j.id) ?? j));
+        showToast(
+          decision === 'disetujui'
+            ? `${res.journals.length} jurnal berhasil disetujui sekaligus.`
+            : `${res.journals.length} jurnal diminta revisi.`,
+          decision === 'disetujui' ? 'success' : 'info'
+        );
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal memproses verifikasi massal.',
+          'error'
+        );
+        return false;
+      }
+    },
+    [apiFetch, showToast]
+  );
+
+  const saveEvaluation: AppContextValue['saveEvaluation'] = useCallback(
+    async (input) => {
+      try {
+        const res = await apiFetch<{ evaluation: PklEvaluation }>('/api/evaluations', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        setEvaluations((prev) => [
+          res.evaluation,
+          ...prev.filter((ev) => ev.studentId !== res.evaluation.studentId),
+        ]);
+        showToast(
+          input.status === 'final'
+            ? 'Nilai akhir PKL berhasil dipublikasikan ke mahasiswa.'
+            : 'Draf penilaian PKL disimpan.'
+        );
+        return { ok: true, evaluation: res.evaluation };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Gagal menyimpan penilaian akhir PKL.';
+        showToast(message, 'error');
+        return { ok: false, error: message };
+      }
+    },
+    [apiFetch, showToast]
+  );
+
+  const resolvePasswordReset: AppContextValue['resolvePasswordReset'] = useCallback(
+    async (requestId, action) => {
+      try {
+        const res = await apiFetch<{
+          request: PasswordResetRequestItem;
+          oneTimeCode?: string;
+        }>(`/api/admin/password-resets/${encodeURIComponent(requestId)}/resolve`, {
+          method: 'POST',
+          body: JSON.stringify({ action }),
+        });
+        setPasswordResetRequests((prev) =>
+          prev.map((r) => (r.id === res.request.id ? res.request : r))
+        );
+        showToast(
+          action === 'approve'
+            ? 'Kode reset kata sandi berhasil diterbitkan (berlaku 30 menit).'
+            : 'Permintaan reset kata sandi ditolak.',
+          action === 'approve' ? 'success' : 'info'
+        );
+        return { ok: true, oneTimeCode: res.oneTimeCode };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Gagal memproses permintaan reset kata sandi.';
+        showToast(message, 'error');
+        return { ok: false, error: message };
+      }
+    },
+    [apiFetch, showToast]
+  );
+
   return (
     <AppContext.Provider
       value={{
@@ -896,20 +1122,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         attendance,
         journals,
         leaves,
+        evaluations,
+        passwordResetRequests,
         notifications,
         auditLogs,
         settings,
         toasts,
         isSimulatingLoad,
+        isSyncing,
         simulatedError,
         showToast,
         dismissToast,
         triggerSkeletonDemo,
+        refreshData: refreshBootstrap,
+        getAuthToken,
         clearSimulatedError,
         setSimulatedError,
         login,
         logout,
         changePassword,
+        uploadAttachment,
+        fetchKioskQr,
+        fetchUnitQrData,
+        generateUnitQr,
+        revokeUnitQr,
         checkIn,
         checkOut,
         submitJournal,
@@ -918,8 +1154,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         markNotificationRead,
         markAllNotificationsRead,
         reviewJournal,
+        bulkReviewJournals,
         reviewLeave,
+        saveEvaluation,
         saveUser,
+        resolvePasswordReset,
         importUsersBatch,
         toggleUserActive,
         deleteUser,

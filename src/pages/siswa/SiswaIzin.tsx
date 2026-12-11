@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { FileCheck2, FilePlus2, Paperclip, Trash2 } from 'lucide-react';
+import { FileCheck2, FilePlus2, Loader2, Paperclip, Trash2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
+import { prepareAttachmentFile } from '../../utils/fileUpload.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { Dialog } from '../../components/ui/Dialog.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
-
-const MAX_BYTES = 2 * 1024 * 1024;
+import { AuthenticatedMedia } from '../../components/ui/AuthenticatedMedia.js';
 
 export function SiswaIzin({
   onOpenNotifications,
@@ -16,7 +16,7 @@ export function SiswaIzin({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, leaves, todayIso, submitLeave, cancelLeave } = useApp();
+  const { currentUser, leaves, todayIso, submitLeave, cancelLeave, uploadAttachment } = useApp();
 
   const [dateMode, setDateMode] = useState<'single' | 'range'>('single');
   const [type, setType] = useState<'izin' | 'sakit'>('izin');
@@ -26,6 +26,7 @@ export function SiswaIzin({
   const [attachmentName, setAttachmentName] = useState<string | undefined>(undefined);
   const [attachmentSize, setAttachmentSize] = useState<number | undefined>(undefined);
   const [attachmentPreview, setAttachmentPreview] = useState<string | undefined>(undefined);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
 
@@ -37,36 +38,41 @@ export function SiswaIzin({
     [leaves, currentUser?.id]
   );
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > MAX_BYTES) {
-      setErrors((prev) => ({
-        ...prev,
-        attachment: `Ukuran file (${(file.size / (1024 * 1024)).toFixed(2)} MB) melebihi batas maksimal 2 MB.`,
-      }));
-      return;
-    }
-
+    setUploadingFile(true);
     setErrors((prev) => {
       const next = { ...prev };
       delete next.attachment;
       return next;
     });
-    setAttachmentName(file.name);
-    setAttachmentSize(file.size);
 
-    if (file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = () => setAttachmentPreview(String(reader.result));
-      reader.readAsDataURL(file);
-    } else {
-      setAttachmentPreview(undefined);
+    try {
+      const prepared = await prepareAttachmentFile(file, { allowPdf: true, maxMb: 2 });
+      const uploaded = await uploadAttachment({
+        category: 'leave',
+        fileName: prepared.fileName,
+        mimeType: prepared.mimeType,
+        dataUrl: prepared.dataUrl,
+      });
+      setAttachmentName(uploaded.fileName);
+      setAttachmentSize(uploaded.sizeBytes);
+      setAttachmentPreview(uploaded.url);
+    } catch (err) {
+      setErrors((prev) => ({
+        ...prev,
+        attachment: err instanceof Error ? err.message : 'Gagal mengunggah bukti pendukung.',
+      }));
+    } finally {
+      setUploadingFile(false);
+      e.target.value = '';
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploadingFile) return;
     const nextErr: Record<string, string> = {};
     const finalEnd = dateMode === 'single' ? startDate : endDate;
 
@@ -86,7 +92,7 @@ export function SiswaIzin({
       return;
     }
 
-    submitLeave({
+    void submitLeave({
       type,
       startDate,
       endDate: finalEnd,
@@ -107,7 +113,7 @@ export function SiswaIzin({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Pengajuan Izin & Sakit"
-        subtitle="Ajukan ketidakhadiran beserta bukti pendukung"
+        subtitle="Ajukan ketidakhadiran beserta bukti fisik surat dokter atau keterangan"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -215,26 +221,37 @@ export function SiswaIzin({
 
           <div className="space-y-2">
             <label htmlFor="izin-file" className="block text-xs font-semibold text-slate-700">
-              Bukti Pendukung (Surat Dokter / Keterangan Kampus, maks. 2 MB)
+              Bukti Pendukung (Surat Dokter / Keterangan Kampus, JPG/PNG/PDF maks. 2 MB)
             </label>
             <label
               htmlFor="izin-file"
               className="min-h-[48px] px-4 rounded-xl border border-dashed border-slate-300 hover:border-brand-400 bg-slate-50 flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
             >
-              <Paperclip className="w-4 h-4 text-brand-600" />
-              <span>{attachmentName ?? 'Pilih file gambar atau PDF (maks. 2 MB)'}</span>
+              {uploadingFile ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+                  <span>Mengunggah berkas lampiran...</span>
+                </>
+              ) : (
+                <>
+                  <Paperclip className="w-4 h-4 text-brand-600" />
+                  <span>{attachmentName ?? 'Pilih file gambar atau PDF (maks. 2 MB)'}</span>
+                </>
+              )}
               <input
                 id="izin-file"
                 type="file"
-                accept="image/*,.pdf"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                disabled={uploadingFile}
                 onChange={handleFileChange}
                 className="sr-only"
               />
             </label>
             {errors.attachment && <p className="text-xs text-rose-600">{errors.attachment}</p>}
             {attachmentPreview && (
-              <img
-                src={attachmentPreview}
+              <AuthenticatedMedia
+                url={attachmentPreview}
+                fileName={attachmentName}
                 alt="Pratinjau bukti izin"
                 className="w-full max-h-44 object-cover rounded-xl border border-slate-200"
               />
@@ -243,7 +260,8 @@ export function SiswaIzin({
 
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+            disabled={uploadingFile}
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:bg-brand-400 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
           >
             <FilePlus2 className="w-4 h-4" />
             <span>Kirim Pengajuan</span>
@@ -281,12 +299,19 @@ export function SiswaIzin({
                     <StatusBadge status={l.status} size="xs" />
                   </div>
 
-                  {l.attachmentName && (
+                  {l.attachmentPreviewUrl ? (
+                    <AuthenticatedMedia
+                      url={l.attachmentPreviewUrl}
+                      fileName={l.attachmentName}
+                      alt={`Lampiran ${l.type}`}
+                      className="w-full max-h-40 object-cover rounded-xl border border-slate-200"
+                    />
+                  ) : l.attachmentName ? (
                     <p className="text-xs text-slate-500 flex items-center gap-1.5">
                       <Paperclip className="w-3.5 h-3.5" />
                       <span className="truncate">{l.attachmentName}</span>
                     </p>
-                  )}
+                  ) : null}
 
                   {l.supervisorNote && (
                     <p className="text-xs text-brand-700 font-medium">

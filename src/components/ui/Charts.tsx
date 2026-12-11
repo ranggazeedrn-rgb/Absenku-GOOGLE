@@ -6,6 +6,8 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Line,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -13,7 +15,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { BarChart3, TrendingUp } from 'lucide-react';
+import { Activity, BarChart3, Clock, TrendingUp } from 'lucide-react';
 import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
 
 export interface DailyTrendPoint {
@@ -36,12 +38,12 @@ const SERIES_META: Array<{ key: SeriesKey; label: string; color: string }> = [
 
 export function AttendanceStackedBarChart({
   data,
-  height = 250,
+  height = 260,
 }: {
   data: DailyTrendPoint[];
   height?: number;
 }) {
-  const [chartType, setChartType] = useState<'stacked' | 'rate'>('stacked');
+  const [chartType, setChartType] = useState<'composed' | 'stacked' | 'rate'>('composed');
   const [visibleSeries, setVisibleSeries] = useState<Record<SeriesKey, boolean>>({
     hadir: true,
     terlambat: true,
@@ -67,7 +69,7 @@ export function AttendanceStackedBarChart({
   const toggleSeries = (key: SeriesKey) => {
     setVisibleSeries((prev) => {
       const enabledCount = Object.values(prev).filter(Boolean).length;
-      if (prev[key] && enabledCount <= 1) return prev; // keep at least 1 active
+      if (prev[key] && enabledCount <= 1) return prev;
       return { ...prev, [key]: !prev[key] };
     });
   };
@@ -76,7 +78,11 @@ export function AttendanceStackedBarChart({
     <div className="space-y-3 tabular-nums">
       {/* Interactive Controls: Series filters & Chart mode toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter status grafik">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Filter status grafik"
+        >
           {SERIES_META.map((s) => {
             const active = visibleSeries[s.key];
             return (
@@ -86,7 +92,7 @@ export function AttendanceStackedBarChart({
                 disabled={chartType === 'rate'}
                 onClick={() => toggleSeries(s.key)}
                 aria-pressed={active}
-                className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 border transition-colors interactive-press ${
                   chartType === 'rate'
                     ? 'opacity-40 cursor-not-allowed bg-slate-50 border-slate-200 text-slate-500'
                     : active
@@ -108,9 +114,22 @@ export function AttendanceStackedBarChart({
         <div className="inline-flex rounded-lg bg-slate-100 p-0.5 shrink-0">
           <button
             type="button"
+            onClick={() => setChartType('composed')}
+            aria-label="Tampilan kombinasi batang dan kurva persentase"
+            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              chartType === 'composed'
+                ? 'bg-white text-brand-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Kombinasi</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setChartType('stacked')}
             aria-label="Tampilan jumlah status"
-            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
               chartType === 'stacked'
                 ? 'bg-white text-brand-700 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -123,7 +142,7 @@ export function AttendanceStackedBarChart({
             type="button"
             onClick={() => setChartType('rate')}
             aria-label="Tampilan tren persentase kehadiran"
-            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
               chartType === 'rate'
                 ? 'bg-white text-brand-700 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -155,7 +174,109 @@ export function AttendanceStackedBarChart({
       {/* Chart Canvas */}
       <div style={{ width: '100%', height }}>
         <ResponsiveContainer width="100%" height="100%">
-          {chartType === 'stacked' ? (
+          {chartType === 'composed' ? (
+            <ComposedChart
+              data={enrichedData}
+              margin={{ top: 8, right: 6, left: -18, bottom: 0 }}
+              onClick={(state) => {
+                const payload = (state as { activePayload?: Array<{ payload: DailyTrendPoint }> })
+                  ?.activePayload?.[0]?.payload;
+                if (payload) setSelectedDay(payload);
+              }}
+            >
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={{ stroke: '#e2e8f0' }}
+                minTickGap={20}
+              />
+              <YAxis
+                yAxisId="left"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={false}
+                allowDecimals={false}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                domain={[0, 100]}
+                tick={{ fontSize: 11, fill: '#0a7a5a' }}
+                tickLine={false}
+                axisLine={false}
+                unit="%"
+                width={38}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(10, 122, 90, 0.06)' }}
+                contentStyle={{
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0',
+                  fontSize: '12px',
+                  boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+                }}
+                formatter={(value, name) =>
+                  name === 'Tingkat Kehadiran'
+                    ? [`${value ?? 0}%`, String(name)]
+                    : [String(value ?? 0), String(name)]
+                }
+              />
+              {visibleSeries.hadir && (
+                <Bar
+                  yAxisId="left"
+                  dataKey="hadir"
+                  name="Hadir"
+                  stackId="a"
+                  fill="#10b981"
+                  animationDuration={450}
+                />
+              )}
+              {visibleSeries.terlambat && (
+                <Bar
+                  yAxisId="left"
+                  dataKey="terlambat"
+                  name="Terlambat"
+                  stackId="a"
+                  fill="#f59e0b"
+                  animationDuration={450}
+                />
+              )}
+              {visibleSeries.izin && (
+                <Bar
+                  yAxisId="left"
+                  dataKey="izin"
+                  name="Izin/Sakit"
+                  stackId="a"
+                  fill="#0ea5e9"
+                  animationDuration={450}
+                />
+              )}
+              {visibleSeries.alpa && (
+                <Bar
+                  yAxisId="left"
+                  dataKey="alpa"
+                  name="Alpa"
+                  stackId="a"
+                  fill="#f43f5e"
+                  radius={[4, 4, 0, 0]}
+                  animationDuration={450}
+                />
+              )}
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="rate"
+                name="Tingkat Kehadiran"
+                stroke="#064e3b"
+                strokeWidth={2.2}
+                dot={{ r: 2.5, fill: '#064e3b', strokeWidth: 0 }}
+                activeDot={{ r: 5, fill: '#0d946d', stroke: '#ffffff', strokeWidth: 2 }}
+                animationDuration={550}
+              />
+            </ComposedChart>
+          ) : chartType === 'stacked' ? (
             <BarChart
               data={enrichedData}
               margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
@@ -194,7 +315,7 @@ export function AttendanceStackedBarChart({
                   name="Hadir"
                   stackId="a"
                   fill="#10b981"
-                  isAnimationActive={false}
+                  animationDuration={450}
                 />
               )}
               {visibleSeries.terlambat && (
@@ -203,7 +324,7 @@ export function AttendanceStackedBarChart({
                   name="Terlambat"
                   stackId="a"
                   fill="#f59e0b"
-                  isAnimationActive={false}
+                  animationDuration={450}
                 />
               )}
               {visibleSeries.izin && (
@@ -212,7 +333,7 @@ export function AttendanceStackedBarChart({
                   name="Izin/Sakit"
                   stackId="a"
                   fill="#0ea5e9"
-                  isAnimationActive={false}
+                  animationDuration={450}
                 />
               )}
               {visibleSeries.alpa && (
@@ -222,7 +343,7 @@ export function AttendanceStackedBarChart({
                   stackId="a"
                   fill="#f43f5e"
                   radius={[4, 4, 0, 0]}
-                  isAnimationActive={false}
+                  animationDuration={450}
                 />
               )}
             </BarChart>
@@ -238,7 +359,7 @@ export function AttendanceStackedBarChart({
             >
               <defs>
                 <linearGradient id="umbRateFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#0a7a5a" stopOpacity={0.28} />
+                  <stop offset="5%" stopColor="#0a7a5a" stopOpacity={0.3} />
                   <stop offset="95%" stopColor="#0a7a5a" stopOpacity={0.02} />
                 </linearGradient>
               </defs>
@@ -273,10 +394,76 @@ export function AttendanceStackedBarChart({
                 stroke="#0a7a5a"
                 strokeWidth={2.5}
                 fill="url(#umbRateFill)"
-                isAnimationActive={false}
+                activeDot={{ r: 5, fill: '#0a7a5a', stroke: '#ffffff', strokeWidth: 2 }}
+                animationDuration={500}
               />
             </AreaChart>
           )}
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+export interface ArrivalBucketDatum {
+  slot: string;
+  count: number;
+  tone: string;
+}
+
+export function CheckInArrivalChart({
+  data,
+  height = 195,
+}: {
+  data: ArrivalBucketDatum[];
+  height?: number;
+}) {
+  const totalCheckIns = data.reduce((acc, d) => acc + d.count, 0);
+
+  if (totalCheckIns === 0) {
+    return (
+      <div className="h-[195px] rounded-xl border border-dashed border-slate-200 flex flex-col items-center justify-center text-center px-4 text-xs text-slate-500 gap-1.5">
+        <Clock className="w-5 h-5 text-slate-400" />
+        <p className="font-semibold text-slate-700">Belum ada presensi masuk tercatat</p>
+        <p>Distribusi waktu kedatangan akan diperbarui otomatis saat siswa memindai QR.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2 tabular-nums">
+      <div style={{ width: '100%', height }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+            <XAxis
+              dataKey="slot"
+              tick={{ fontSize: 11, fill: '#64748b' }}
+              tickLine={false}
+              axisLine={{ stroke: '#e2e8f0' }}
+            />
+            <YAxis
+              allowDecimals={false}
+              tick={{ fontSize: 11, fill: '#64748b' }}
+              tickLine={false}
+              axisLine={false}
+            />
+            <Tooltip
+              cursor={{ fill: 'rgba(10, 122, 90, 0.06)' }}
+              formatter={(value) => [`${value ?? 0} mahasiswa`, 'Presensi Masuk']}
+              contentStyle={{
+                borderRadius: '12px',
+                border: '1px solid #e2e8f0',
+                fontSize: '12px',
+                boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+              }}
+            />
+            <Bar dataKey="count" radius={[6, 6, 0, 0]} barSize={32} animationDuration={450}>
+              {data.map((entry) => (
+                <Cell key={entry.slot} fill={entry.tone} />
+              ))}
+            </Bar>
+          </BarChart>
         </ResponsiveContainer>
       </div>
     </div>
@@ -322,7 +509,7 @@ export function StatusDonutChart({
               innerRadius={56}
               outerRadius={80}
               paddingAngle={3}
-              isAnimationActive={false}
+              animationDuration={480}
               onClick={(entry) => {
                 const name = (entry as { name?: string })?.name;
                 if (name) {
@@ -380,7 +567,7 @@ export function StatusDonutChart({
               key={s.name}
               type="button"
               onClick={() => setFocusedName((curr) => (curr === s.name ? null : s.name))}
-              className={`w-full text-left px-3 py-2 rounded-xl border transition-colors ${
+              className={`w-full text-left px-3 py-2 rounded-xl border transition-colors interactive-press ${
                 isFocused
                   ? 'bg-slate-50 border-slate-300 shadow-2xs'
                   : 'bg-transparent border-transparent hover:bg-slate-50'
@@ -401,7 +588,7 @@ export function StatusDonutChart({
               </div>
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all"
+                  className="h-full rounded-full transition-all duration-500"
                   style={{ width: `${pct}%`, backgroundColor: s.color }}
                 />
               </div>
@@ -466,7 +653,7 @@ export function HorizontalComparisonBarChart({
               key={opt.id}
               type="button"
               onClick={() => setSortOrder(opt.id)}
-              className={`min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold transition-colors ${
+              className={`min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold transition-colors interactive-press ${
                 sortOrder === opt.id
                   ? 'bg-brand-50 text-brand-700 border border-brand-200'
                   : 'text-slate-500 hover:bg-slate-100'
@@ -516,7 +703,7 @@ export function HorizontalComparisonBarChart({
               fill={primaryColor}
               radius={[0, 6, 6, 0]}
               barSize={16}
-              isAnimationActive={false}
+              animationDuration={450}
             />
             {secondaryName && (
               <Bar
@@ -525,7 +712,7 @@ export function HorizontalComparisonBarChart({
                 fill={secondaryColor}
                 radius={[0, 6, 6, 0]}
                 barSize={16}
-                isAnimationActive={false}
+                animationDuration={450}
               />
             )}
           </BarChart>

@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
+import { MotionConfig } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext.js';
 import { ToastContainer } from './components/ui/ToastContainer.js';
 import { EmptyState, ErrorBoundary } from './components/ui/StateViews.js';
+import { PageTransition } from './components/ui/MotionPrimitives.js';
+import { DesktopSidebar } from './components/layout/DesktopSidebar.js';
 import { FloatingNav, type NavTabId } from './components/layout/FloatingNav.js';
 import { TopHeader } from './components/layout/TopHeader.js';
 import { countPendingVerifications } from './utils/attendanceLogic.js';
+import { pathToRouteId, routeIdToPath } from './utils/routing.js';
 import type { PermissionKey } from './types/absenku.js';
 
 import { LoginPage } from './pages/LoginPage.js';
@@ -21,6 +25,7 @@ import { SiswaIzin } from './pages/siswa/SiswaIzin.js';
 import { PembimbingBeranda } from './pages/pembimbing/PembimbingBeranda.js';
 import { PembimbingSiswa } from './pages/pembimbing/PembimbingSiswa.js';
 import { PembimbingVerifikasi } from './pages/pembimbing/PembimbingVerifikasi.js';
+import { PembimbingQrAbsensi } from './pages/pembimbing/PembimbingQrAbsensi.js';
 import { PembimbingRekap } from './pages/pembimbing/PembimbingRekap.js';
 
 import { AdminDasbor } from './pages/admin/AdminDasbor.js';
@@ -52,6 +57,7 @@ function getFirstAllowedRoute(
           'pembimbing-beranda',
           'pembimbing-siswa',
           'pembimbing-verifikasi',
+          'pembimbing-qr',
           'pembimbing-rekap',
           'admin-laporan',
           'pembimbing-profil',
@@ -74,24 +80,95 @@ function getFirstAllowedRoute(
   return found ?? `${role}-profil`;
 }
 
-function AppShell() {
-  const { currentUser, journals, leaves, effectivePermissions, hasPermission } = useApp();
+function isRouteAllowedForUser(
+  routeId: string,
+  role: 'siswa' | 'pembimbing' | 'admin',
+  hasPermission: (p: PermissionKey) => boolean
+): boolean {
+  if (routeId === `${role}-profil`) return true;
+  if (routeId === 'admin-peran') {
+    return hasPermission('admin-peran') || hasPermission('action.manage_roles');
+  }
+  return hasPermission(routeId as PermissionKey);
+}
 
-  const [activeRoute, setActiveRoute] = useState<string>('siswa-beranda');
+function AppShell() {
+  const {
+    currentUser,
+    journals,
+    leaves,
+    passwordResetRequests,
+    effectivePermissions,
+    hasPermission,
+  } = useApp();
+
+  const [activeRoute, setActiveRoute] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return pathToRouteId(window.location.pathname) ?? 'siswa-beranda';
+    }
+    return 'siswa-beranda';
+  });
   const [absenSheetOpen, setAbsenSheetOpen] = useState(false);
   const [adminMoreOpen, setAdminMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
-  // Reset landing tab whenever role/user changes
+  const navigateTo = useCallback((routeId: string, replace = false) => {
+    setActiveRoute(routeId);
+    if (typeof window !== 'undefined') {
+      const targetPath = routeIdToPath(routeId);
+      if (window.location.pathname !== targetPath) {
+        if (replace) {
+          window.history.replaceState({ routeId }, '', targetPath);
+        } else {
+          window.history.pushState({ routeId }, '', targetPath);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, []);
+
+  // Resolve initial URL or reset landing tab whenever role/user changes
   useEffect(() => {
-    if (!currentUser) return;
-    setActiveRoute(getFirstAllowedRoute(currentUser.role, hasPermission));
+    if (!currentUser) {
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.history.replaceState(null, '', '/');
+      }
+      return;
+    }
+
+    const fromPath =
+      typeof window !== 'undefined' ? pathToRouteId(window.location.pathname) : null;
+    if (fromPath && isRouteAllowedForUser(fromPath, currentUser.role, hasPermission)) {
+      navigateTo(fromPath, true);
+    } else {
+      navigateTo(getFirstAllowedRoute(currentUser.role, hasPermission), true);
+    }
   }, [currentUser?.id, currentUser?.role, currentUser?.customRoleId]);
+
+  // Listen to browser Back/Forward buttons
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUser) return;
+    const handlePopState = () => {
+      const parsed = pathToRouteId(window.location.pathname);
+      if (parsed && isRouteAllowedForUser(parsed, currentUser.role, hasPermission)) {
+        setActiveRoute(parsed);
+      } else {
+        setActiveRoute(getFirstAllowedRoute(currentUser.role, hasPermission));
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [currentUser?.id, currentUser?.role, hasPermission]);
 
   const pendingForSupervisor = useMemo(() => {
     if (currentUser?.role !== 'pembimbing' || !hasPermission('pembimbing-verifikasi')) return 0;
     return countPendingVerifications(journals, leaves, currentUser.id).total;
   }, [currentUser?.id, currentUser?.role, journals, leaves, hasPermission]);
+
+  const pendingResetCount = useMemo(() => {
+    if (!currentUser || !hasPermission('admin-pengguna')) return 0;
+    return passwordResetRequests.filter((r) => r.status === 'pending').length;
+  }, [currentUser, hasPermission, passwordResetRequests]);
 
   const hasAnyAdminMoreAccess = useMemo(
     () =>
@@ -115,7 +192,7 @@ function AppShell() {
     );
   }
 
-  const openProfile = () => setActiveRoute(`${currentUser.role}-profil`);
+  const openProfile = () => navigateTo(`${currentUser.role}-profil`);
   const openNotifications = () => setNotifOpen(true);
   const fallbackRoute = getFirstAllowedRoute(currentUser.role, hasPermission);
 
@@ -133,7 +210,7 @@ function AppShell() {
           title={`Menu ${menuLabel} Tidak Diizinkan`}
           description="Administrator belum memberikan izin akses ke menu ini pada peran atau akun Anda."
           actionLabel="Kembali ke Menu Tersedia"
-          onAction={() => setActiveRoute(fallbackRoute)}
+          onAction={() => navigateTo(fallbackRoute)}
         />
       </main>
     </div>
@@ -187,8 +264,9 @@ function AppShell() {
           <PembimbingBeranda
             onOpenNotifications={openNotifications}
             onOpenProfile={openProfile}
-            onGoToVerifikasi={() => setActiveRoute('pembimbing-verifikasi')}
-            onGoToSiswa={() => setActiveRoute('pembimbing-siswa')}
+            onGoToVerifikasi={() => navigateTo('pembimbing-verifikasi')}
+            onGoToSiswa={() => navigateTo('pembimbing-siswa')}
+            onGoToQr={() => navigateTo('pembimbing-qr')}
           />
         ) : (
           renderRestrictedView('Beranda Pembimbing')
@@ -207,6 +285,15 @@ function AppShell() {
           />
         ) : (
           renderRestrictedView('Verifikasi')
+        );
+      case 'pembimbing-qr':
+        return hasPermission('pembimbing-qr') ? (
+          <PembimbingQrAbsensi
+            onOpenNotifications={openNotifications}
+            onOpenProfile={openProfile}
+          />
+        ) : (
+          renderRestrictedView('QR Absensi')
         );
       case 'pembimbing-rekap':
         return hasPermission('pembimbing-rekap') ? (
@@ -235,7 +322,7 @@ function AppShell() {
           <AdminDasbor
             onOpenNotifications={openNotifications}
             onOpenProfile={openProfile}
-            onNavigate={(page) => setActiveRoute(page)}
+            onNavigate={(page) => navigateTo(page)}
           />
         ) : (
           renderRestrictedView('Dasbor Admin')
@@ -321,14 +408,26 @@ function AppShell() {
 
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-900">
-      {renderMainContent()}
+      <DesktopSidebar
+        role={currentUser.role}
+        permissions={effectivePermissions}
+        activeRoute={activeRoute}
+        pendingVerificationCount={pendingForSupervisor}
+        pendingResetCount={pendingResetCount}
+        onSelectRoute={(route) => navigateTo(route)}
+        onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
+      />
+
+      <div className="lg:pl-[260px] min-w-0">
+        <PageTransition routeKey={activeRoute}>{renderMainContent()}</PageTransition>
+      </div>
 
       <FloatingNav
         role={currentUser.role}
         permissions={effectivePermissions}
         activeTab={activeRoute}
         pendingVerificationCount={pendingForSupervisor}
-        onSelectTab={(tab: NavTabId) => setActiveRoute(tab)}
+        onSelectTab={(tab: NavTabId) => navigateTo(tab)}
         onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
         onOpenAdminMoreSheet={() => setAdminMoreOpen(true)}
       />
@@ -341,7 +440,7 @@ function AppShell() {
         <AdminMoreSheet
           open={adminMoreOpen}
           onClose={() => setAdminMoreOpen(false)}
-          onSelectSubpage={(page) => setActiveRoute(page)}
+          onSelectSubpage={(page) => navigateTo(page)}
         />
       )}
 
@@ -354,9 +453,11 @@ function AppShell() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AppProvider>
-        <AppShell />
-      </AppProvider>
+      <MotionConfig reducedMotion="user">
+        <AppProvider>
+          <AppShell />
+        </AppProvider>
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

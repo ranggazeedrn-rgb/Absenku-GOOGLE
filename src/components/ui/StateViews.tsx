@@ -78,6 +78,31 @@ export function SkeletonDashboard() {
   );
 }
 
+export function SkeletonTable({ rows = 6 }: { rows?: number }) {
+  return (
+    <div
+      className="bg-white rounded-2xl border border-slate-200/70 overflow-hidden divide-y divide-slate-100"
+      aria-busy="true"
+      aria-label="Memuat tabel data"
+    >
+      <div className="px-4 py-3 bg-slate-50 flex items-center gap-4">
+        <div className="h-3 w-28 bg-slate-200 rounded animate-pulse" />
+        <div className="h-3 w-36 bg-slate-200 rounded animate-pulse" />
+        <div className="h-3 w-24 bg-slate-200 rounded animate-pulse ml-auto" />
+      </div>
+      {Array.from({ length: rows }).map((_, idx) => (
+        <div key={idx} className="px-4 py-3.5 flex items-center justify-between gap-4 animate-pulse">
+          <div className="space-y-1.5 flex-1">
+            <div className="h-3.5 w-44 bg-slate-200 rounded" />
+            <div className="h-3 w-64 bg-slate-100 rounded" />
+          </div>
+          <div className="h-6 w-20 bg-slate-100 rounded-lg shrink-0" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function FriendlyErrorState({
   title = 'Terjadi Kendala Sementara',
   message = 'Data gagal dimuat dari memori lokal. Silakan muat ulang tampilan.',

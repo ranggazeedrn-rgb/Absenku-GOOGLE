@@ -1,17 +1,22 @@
-import { RepositoryError, mapDatabaseError, type SanitizedAdminUserInput } from "../utils/userPayload.js";
-import { desc, eq, or, sql } from 'drizzle-orm';
+import crypto from 'node:crypto';
+import { RepositoryError, mapDatabaseError, type SanitizedAdminUserInput } from '../utils/userPayload.js';
+import { desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './index.js';
 import {
   appSettings,
   attendanceRecords,
   auditLogs,
   cohorts,
+  fileAttachments,
   holidays,
   journals,
   leaveRequests,
   notifications,
+  passwordResetRequests,
+  pklEvaluations,
   placements,
   roles,
+  unitQrTokens,
   users,
   workUnits,
 } from './schema.js';
@@ -28,12 +33,32 @@ import {
   createInitialPlacements,
   createInitialUsers,
 } from '../data/mockData.js';
-import { hashPassword, verifyPassword } from '../lib/security.js';
+import {
+  generateDynamicQrToken,
+  generateOneTimeResetCode,
+  generateSignedUnitQrToken,
+  hashPassword,
+  hashResetCode,
+  verifyDynamicQrToken,
+  verifyPassword,
+  verifyResetCode,
+} from '../lib/security.js';
 import {
   evaluateCheckInStatus,
   getWibTimeParts,
   validateScannedUnitBarcode,
 } from '../utils/attendanceLogic.js';
+import { evaluateGeofence, parseDynamicQrPayload } from '../utils/geofence.js';
+import { clampScore, computeFinalScore, scoreToGrade } from '../utils/pklEvaluation.js';
+import {
+  QR_DURATION_LABELS,
+  buildDefaultQrLabel,
+  computeQrExpiresAt,
+  computeQrTokenStatus,
+  isValidDurationMode,
+  parseManagedUnitQrPayload,
+  resolveAllowedQrWorkUnits,
+} from '../utils/unitQr.js';
 import {
   ALL_PERMISSION_KEYS,
   DEFAULT_ROLE_PERMISSIONS,
@@ -51,10 +76,14 @@ import type {
   Holiday,
   JournalEntry,
   LeaveRequest,
+  PasswordResetRequestItem,
   PermissionKey,
   PermissionOverrides,
+  PklEvaluation,
   Placement,
   PklLocation,
+  QrDurationMode,
+  UnitQrTokenItem,
   User,
   UserRole,
 } from '../types/absenku.js';
@@ -176,8 +205,121 @@ export async function getEffectivePermissionsForUser(user: User): Promise<Set<Pe
 }
 
 let seedPromise: Promise<void> | null = null;
+let schemaExtrasPromise: Promise<void> | null = null;
+
+export async function ensureExtendedSchema(): Promise<void> {
+  if (schemaExtrasPromise) return schemaExtrasPromise;
+  schemaExtrasPromise = (async () => {
+    try {
+      // Check if schema updates were already applied (e.g. via Drizzle push / Cloud SQL UpdateSchema)
+      // so runtime read/write DB users without DDL privileges never fail.
+      const checkRes = await db.execute(sql`
+        SELECT
+          (SELECT count(*)::int FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name IN ('pkl_evaluations', 'file_attachments', 'password_reset_requests', 'unit_qr_tokens')) AS extra_tables,
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'app_settings'
+              AND column_name IN ('require_geofence', 'require_dynamic_qr')) AS setting_cols,
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'attendance_records'
+              AND column_name IN ('check_in_lat', 'check_in_lng', 'distance_meters', 'verification_method')) AS att_cols
+      `);
+      const row = (checkRes.rows?.[0] ?? {}) as {
+        extra_tables?: number;
+        setting_cols?: number;
+        att_cols?: number;
+      };
+      if (
+        Number(row.extra_tables ?? 0) >= 4 &&
+        Number(row.setting_cols ?? 0) >= 2 &&
+        Number(row.att_cols ?? 0) >= 4
+      ) {
+        return;
+      }
+
+      await db.execute(sql`
+        ALTER TABLE attendance_records
+          ADD COLUMN IF NOT EXISTS check_in_lat double precision,
+          ADD COLUMN IF NOT EXISTS check_in_lng double precision,
+          ADD COLUMN IF NOT EXISTS distance_meters integer,
+          ADD COLUMN IF NOT EXISTS verification_method text
+      `);
+      await db.execute(sql`
+        ALTER TABLE app_settings
+          ADD COLUMN IF NOT EXISTS require_geofence boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS require_dynamic_qr boolean NOT NULL DEFAULT false
+      `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS pkl_evaluations (
+          id text PRIMARY KEY,
+          student_id text NOT NULL UNIQUE,
+          pembimbing_id text NOT NULL,
+          cohort_id text,
+          discipline_score integer NOT NULL,
+          attitude_score integer NOT NULL,
+          performance_score integer NOT NULL,
+          report_score integer NOT NULL,
+          final_score double precision NOT NULL,
+          grade text NOT NULL,
+          notes text,
+          status text NOT NULL DEFAULT 'draft',
+          updated_at text NOT NULL
+        )
+      `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS file_attachments (
+          id text PRIMARY KEY,
+          owner_user_id text NOT NULL,
+          category text NOT NULL,
+          file_name text NOT NULL,
+          mime_type text NOT NULL,
+          size_bytes integer NOT NULL,
+          data_base64 text NOT NULL,
+          created_at text NOT NULL
+        )
+      `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS password_reset_requests (
+          id text PRIMARY KEY,
+          user_id text NOT NULL,
+          email text NOT NULL,
+          token_hash text,
+          status text NOT NULL DEFAULT 'pending',
+          expires_at text,
+          created_at text NOT NULL,
+          resolved_by text,
+          resolved_at text
+        )
+      `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS unit_qr_tokens (
+          id text PRIMARY KEY,
+          work_unit_id text NOT NULL REFERENCES work_units(id) ON DELETE CASCADE,
+          token text NOT NULL UNIQUE,
+          label text NOT NULL,
+          duration_mode text NOT NULL,
+          expires_at text,
+          is_active boolean NOT NULL DEFAULT true,
+          created_by_id text NOT NULL,
+          created_by_name text NOT NULL,
+          created_by_role text NOT NULL,
+          revoked_by_name text,
+          created_at timestamp DEFAULT now()
+        )
+      `);
+    } catch (error) {
+      schemaExtrasPromise = null;
+      throw wrapDbError('ensureExtendedSchema', error);
+    }
+  })();
+  return schemaExtrasPromise;
+}
 
 export async function ensureDatabaseSeeded(): Promise<void> {
+  await ensureExtendedSchema();
   if (seedPromise) {
     return seedPromise;
   }
@@ -436,10 +578,15 @@ export async function changeUserPassword(
 
 export async function getBootstrapForUser(authUser: User) {
   try {
+    await ensureExtendedSchema();
     const wib = getWibTimeParts();
     const allRoles = await getAllRoles();
     const effectivePerms = resolveEffectivePermissions(authUser, allRoles);
     const canAudit = authUser.role === 'admin' || effectivePerms.has('admin-audit');
+    const canManageUsers =
+      authUser.role === 'admin' ||
+      effectivePerms.has('admin-pengguna') ||
+      effectivePerms.has('action.manage_users');
 
     const [
       allLocations,
@@ -451,8 +598,10 @@ export async function getBootstrapForUser(authUser: User) {
       allAttendance,
       allJournals,
       allLeaves,
+      allEvaluations,
       userNotifications,
       allAuditLogs,
+      allResetRows,
     ] = await Promise.all([
       db.select().from(workUnits),
       db.select().from(cohorts),
@@ -463,9 +612,16 @@ export async function getBootstrapForUser(authUser: User) {
       db.select().from(attendanceRecords),
       db.select().from(journals),
       db.select().from(leaveRequests),
+      db.select().from(pklEvaluations),
       db.select().from(notifications).where(eq(notifications.userId, authUser.id)),
       canAudit
         ? db.select().from(auditLogs).orderBy(desc(auditLogs.timestamp))
+        : Promise.resolve([]),
+      canManageUsers
+        ? db
+            .select()
+            .from(passwordResetRequests)
+            .orderBy(desc(passwordResetRequests.createdAt))
         : Promise.resolve([]),
     ]);
 
@@ -476,10 +632,13 @@ export async function getBootstrapForUser(authUser: User) {
           defaultWorkEnd: settingsRows[0].defaultWorkEnd,
           defaultToleranceMinutes: settingsRows[0].defaultToleranceMinutes,
           maxAttachmentMb: settingsRows[0].maxAttachmentMb,
+          requireGeofence: Boolean(settingsRows[0].requireGeofence),
+          requireDynamicQr: Boolean(settingsRows[0].requireDynamicQr),
         }
-      : INITIAL_SETTINGS;
+      : { ...INITIAL_SETTINGS, requireGeofence: false, requireDynamicQr: false };
 
     const publicUsers = allUsersRows.map(toPublicUser);
+    const userById = new Map(publicUsers.map((u) => [u.id, u]));
     const hasCampusWideDataAccess =
       authUser.role === 'admin' ||
       effectivePerms.has('admin-dasbor') ||
@@ -495,6 +654,23 @@ export async function getBootstrapForUser(authUser: User) {
     let scopedJournals: JournalEntry[];
     let scopedLeaves: LeaveRequest[];
     let scopedPlacements: Placement[];
+    let scopedEvaluations: PklEvaluation[];
+
+    const mappedEvaluations: PklEvaluation[] = allEvaluations.map((ev) => ({
+      id: ev.id,
+      studentId: ev.studentId,
+      pembimbingId: ev.pembimbingId,
+      cohortId: ev.cohortId ?? undefined,
+      disciplineScore: ev.disciplineScore,
+      attitudeScore: ev.attitudeScore,
+      performanceScore: ev.performanceScore,
+      reportScore: ev.reportScore,
+      finalScore: ev.finalScore,
+      grade: ev.grade,
+      notes: ev.notes ?? undefined,
+      status: ev.status === 'final' ? 'final' : 'draft',
+      updatedAt: ev.updatedAt,
+    }));
 
     if (hasCampusWideDataAccess) {
       scopedUsers = publicUsers;
@@ -502,6 +678,7 @@ export async function getBootstrapForUser(authUser: User) {
       scopedJournals = allJournals as JournalEntry[];
       scopedLeaves = allLeaves as LeaveRequest[];
       scopedPlacements = allPlacements;
+      scopedEvaluations = mappedEvaluations;
     } else if (authUser.role === 'pembimbing' || effectivePerms.has('pembimbing-beranda')) {
       const assignedStudents = new Set(
         publicUsers
@@ -521,6 +698,9 @@ export async function getBootstrapForUser(authUser: User) {
         (l) => l.pembimbingId === authUser.id || assignedStudents.has(l.studentId)
       );
       scopedPlacements = allPlacements.filter((p) => assignedStudents.has(p.studentId));
+      scopedEvaluations = mappedEvaluations.filter(
+        (ev) => ev.pembimbingId === authUser.id || assignedStudents.has(ev.studentId)
+      );
     } else {
       scopedUsers = publicUsers.filter(
         (u) => u.id === authUser.id || u.id === authUser.pembimbingId
@@ -533,6 +713,9 @@ export async function getBootstrapForUser(authUser: User) {
       );
       scopedLeaves = (allLeaves as LeaveRequest[]).filter((l) => l.studentId === authUser.id);
       scopedPlacements = allPlacements.filter((p) => p.studentId === authUser.id);
+      scopedEvaluations = mappedEvaluations.filter(
+        (ev) => ev.studentId === authUser.id && ev.status === 'final'
+      );
     }
 
     const canManageRoles =
@@ -540,6 +723,21 @@ export async function getBootstrapForUser(authUser: User) {
       effectivePerms.has('action.manage_roles') ||
       effectivePerms.has('admin-pengguna') ||
       authUser.role === 'admin';
+
+    const resetItems: PasswordResetRequestItem[] = allResetRows.map((r) => {
+      const u = userById.get(r.userId);
+      return {
+        id: r.id,
+        userId: r.userId,
+        userName: u?.name ?? r.email,
+        email: r.email,
+        role: (u?.role ?? 'siswa') as UserRole,
+        status: r.status as PasswordResetRequestItem['status'],
+        createdAt: r.createdAt,
+        expiresAt: r.expiresAt ?? undefined,
+        resolvedAt: r.resolvedAt ?? undefined,
+      };
+    });
 
     return {
       todayIso: wib.dateIso,
@@ -560,6 +758,10 @@ export async function getBootstrapForUser(authUser: User) {
         checkOutBarcode: a.checkOutBarcode ?? undefined,
         isManual: a.isManual ?? undefined,
         manualReason: a.manualReason ?? undefined,
+        checkInLat: a.checkInLat ?? undefined,
+        checkInLng: a.checkInLng ?? undefined,
+        distanceMeters: a.distanceMeters ?? undefined,
+        verificationMethod: (a.verificationMethod as AttendanceRecord['verificationMethod']) ?? undefined,
       })),
       journals: scopedJournals.map((j) => ({
         ...j,
@@ -576,6 +778,8 @@ export async function getBootstrapForUser(authUser: User) {
         supervisorNote: l.supervisorNote ?? undefined,
         reviewedAt: l.reviewedAt ?? undefined,
       })),
+      evaluations: scopedEvaluations,
+      passwordResetRequests: resetItems,
       notifications: userNotifications as AppNotification[],
       auditLogs: allAuditLogs as AuditLogEntry[],
       settings,
@@ -585,15 +789,169 @@ export async function getBootstrapForUser(authUser: User) {
   }
 }
 
+async function validateScanAndGeofence(params: {
+  rawScan: string;
+  unit: PklLocation | undefined;
+  allUnits: PklLocation[];
+  requireDynamicQr: boolean;
+  requireGeofence: boolean;
+  lat?: number;
+  lng?: number;
+}): Promise<{
+  ok: boolean;
+  reason?: string;
+  scannedCode?: string;
+  verificationMethod?: 'dynamic_qr' | 'unit_qr' | 'static_barcode';
+  distanceMeters?: number;
+}> {
+  if (!params.unit) {
+    return { ok: false, reason: 'Unit kerja penempatan belum ditentukan untuk akun Anda.' };
+  }
+
+  const trimmedRaw = params.rawScan.trim();
+  const parsedManaged = parseManagedUnitQrPayload(trimmedRaw);
+  const parsedDynamic = parseDynamicQrPayload(trimmedRaw);
+  let verificationMethod: 'dynamic_qr' | 'unit_qr' | 'static_barcode' = 'static_barcode';
+  let scannedCode = parsedDynamic.barcodeCode;
+
+  if (parsedManaged.isManagedUnitQr) {
+    const tokenRows = await db
+      .select()
+      .from(unitQrTokens)
+      .where(eq(unitQrTokens.token, trimmedRaw))
+      .limit(1);
+    const tokenRow = tokenRows[0];
+
+    if (!tokenRow) {
+      return {
+        ok: false,
+        reason: 'Token QR tidak dikenali atau tidak terdaftar. Pindai QR resmi dari unit kerja Anda.',
+      };
+    }
+
+    if (tokenRow.workUnitId !== params.unit.id) {
+      const otherUnit = params.allUnits.find((u) => u.id === tokenRow.workUnitId);
+      return {
+        ok: false,
+        reason: `QR Code ini milik ${otherUnit?.name ?? 'unit kerja lain'}, bukan unit penempatan Anda (${params.unit.name}).`,
+      };
+    }
+
+    if (!tokenRow.isActive) {
+      return {
+        ok: false,
+        reason: `QR Code "${tokenRow.label}" sudah dicabut${
+          tokenRow.revokedByName ? ` oleh ${tokenRow.revokedByName}` : ''
+        }. Silakan pindai QR terbaru dari unit kerja.`,
+      };
+    }
+
+    if (tokenRow.expiresAt) {
+      const expMs = new Date(tokenRow.expiresAt).getTime();
+      if (Number.isFinite(expMs) && Date.now() > expMs) {
+        return {
+          ok: false,
+          reason: `QR Code "${tokenRow.label}" sudah kedaluwarsa. Minta Admin atau Pembimbing menerbitkan QR baru.`,
+        };
+      }
+    }
+
+    if (params.requireDynamicQr && tokenRow.durationMode !== 'dynamic_45s') {
+      return {
+        ok: false,
+        reason: 'Kebijakan kampus mewajibkan QR mode dinamis 45 detik dari layar kios unit kerja.',
+      };
+    }
+
+    verificationMethod = tokenRow.durationMode === 'dynamic_45s' ? 'dynamic_qr' : 'unit_qr';
+    scannedCode = params.unit.barcodeCode;
+  } else if (parsedDynamic.isDynamic) {
+    const dynCheck = verifyDynamicQrToken(trimmedRaw, params.unit.barcodeCode);
+    if (!dynCheck.valid) {
+      if (dynCheck.expired) {
+        return {
+          ok: false,
+          reason: 'QR Dinamis sudah kedaluwarsa. Pindai ulang kode terbaru di layar kios unit kerja.',
+        };
+      }
+      return {
+        ok: false,
+        reason: `QR Dinamis tidak cocok dengan unit kerja penempatan Anda (${params.unit.name}).`,
+      };
+    }
+    verificationMethod = 'dynamic_qr';
+    scannedCode = dynCheck.barcodeCode;
+  } else {
+    if (params.requireDynamicQr) {
+      return {
+        ok: false,
+        reason: 'Kebijakan kampus mewajibkan pemindaian QR Dinamis dari layar kios unit kerja.',
+      };
+    }
+    const validation = validateScannedUnitBarcode(trimmedRaw, params.unit, params.allUnits);
+    if (!validation.valid) {
+      return { ok: false, reason: validation.reason ?? 'Barcode unit kerja tidak sesuai.' };
+    }
+    scannedCode = validation.scannedCode;
+  }
+
+  let distanceMeters: number | undefined;
+  const hasCoords =
+    typeof params.lat === 'number' &&
+    Number.isFinite(params.lat) &&
+    typeof params.lng === 'number' &&
+    Number.isFinite(params.lng);
+
+  if (hasCoords) {
+    const geo = evaluateGeofence(
+      params.lat!,
+      params.lng!,
+      params.unit.lat,
+      params.unit.lng,
+      params.unit.radiusMeters
+    );
+    distanceMeters = geo.distanceMeters;
+    if (params.requireGeofence && !geo.withinRadius) {
+      return {
+        ok: false,
+        reason: `Lokasi Anda (${geo.distanceMeters} m) berada di luar radius area ${params.unit.name} (maks. ${geo.radiusMeters} m).`,
+      };
+    }
+  } else if (params.requireGeofence) {
+    return {
+      ok: false,
+      reason: 'Verifikasi lokasi GPS aktif wajib diizinkan untuk melakukan presensi di unit kerja.',
+    };
+  }
+
+  return {
+    ok: true,
+    scannedCode,
+    verificationMethod,
+    distanceMeters,
+  };
+}
+
 export async function recordCheckIn(
   authUser: User,
-  params: { scannedBarcode?: string; isManual?: boolean; manualReason?: string }
+  params: {
+    scannedBarcode?: string;
+    isManual?: boolean;
+    manualReason?: string;
+    lat?: number;
+    lng?: number;
+  }
 ): Promise<{ ok: boolean; message: string; record?: AttendanceRecord }> {
   try {
+    await ensureExtendedSchema();
     const wib = getWibTimeParts();
     const allUnits = (await db.select().from(workUnits)) as PklLocation[];
     const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
-    const settings = settingsRows[0] ?? INITIAL_SETTINGS;
+    const settings = settingsRows[0] ?? {
+      ...INITIAL_SETTINGS,
+      requireGeofence: false,
+      requireDynamicQr: false,
+    };
 
     const todayRows = await db
       .select()
@@ -616,6 +974,8 @@ export async function recordCheckIn(
 
     const unit = allUnits.find((u) => u.id === authUser.locationId);
     let validatedCode: string | undefined;
+    let verificationMethod: 'dynamic_qr' | 'unit_qr' | 'static_barcode' | 'manual' = 'manual';
+    let distanceMeters: number | undefined;
 
     if (params.isManual) {
       if (!settings.allowManualAttendance) {
@@ -628,11 +988,21 @@ export async function recordCheckIn(
         return { ok: false, message: 'Alasan absen manual minimal 10 karakter.' };
       }
     } else {
-      const validation = validateScannedUnitBarcode(params.scannedBarcode ?? '', unit, allUnits);
-      if (!validation.valid) {
-        return { ok: false, message: validation.reason ?? 'Barcode unit kerja tidak sesuai.' };
+      const scanCheck = await validateScanAndGeofence({
+        rawScan: params.scannedBarcode ?? '',
+        unit,
+        allUnits,
+        requireDynamicQr: Boolean(settings.requireDynamicQr),
+        requireGeofence: Boolean(settings.requireGeofence),
+        lat: params.lat,
+        lng: params.lng,
+      });
+      if (!scanCheck.ok) {
+        return { ok: false, message: scanCheck.reason ?? 'Verifikasi presensi gagal.' };
       }
-      validatedCode = validation.scannedCode;
+      validatedCode = scanCheck.scannedCode;
+      verificationMethod = scanCheck.verificationMethod ?? 'static_barcode';
+      distanceMeters = scanCheck.distanceMeters;
     }
 
     const workStart = unit?.workStart ?? settings.defaultWorkStart;
@@ -652,6 +1022,10 @@ export async function recordCheckIn(
       checkOutBarcode: existing?.checkOutBarcode ?? null,
       isManual: Boolean(params.isManual),
       manualReason: params.isManual ? params.manualReason!.trim() : null,
+      checkInLat: typeof params.lat === 'number' && Number.isFinite(params.lat) ? params.lat : null,
+      checkInLng: typeof params.lng === 'number' && Number.isFinite(params.lng) ? params.lng : null,
+      distanceMeters: distanceMeters ?? null,
+      verificationMethod,
     };
 
     await db
@@ -663,9 +1037,16 @@ export async function recordCheckIn(
       });
 
     const statusText = status === 'hadir' ? 'Hadir tepat waktu' : 'Terlambat';
-    const message = params.isManual
-      ? `Absen masuk manual berhasil dicatat (${wib.hmFormatted} WIB · ${statusText}).`
-      : `Scan barcode berhasil · Absen masuk ${wib.hmFormatted} WIB (${statusText}).`;
+    const methodLabel =
+      verificationMethod === 'dynamic_qr'
+        ? 'QR Dinamis terverifikasi'
+        : verificationMethod === 'unit_qr'
+        ? 'QR Unit Kerja terverifikasi'
+        : params.isManual
+        ? 'Absen masuk manual'
+        : 'Barcode unit terverifikasi';
+    const geoSuffix = distanceMeters !== undefined ? ` · GPS ${distanceMeters} m` : '';
+    const message = `${methodLabel} · Masuk ${wib.hmFormatted} WIB (${statusText}${geoSuffix}).`;
 
     return {
       ok: true,
@@ -680,6 +1061,10 @@ export async function recordCheckIn(
         scannedBarcode: payload.scannedBarcode ?? undefined,
         isManual: payload.isManual,
         manualReason: payload.manualReason ?? undefined,
+        checkInLat: payload.checkInLat ?? undefined,
+        checkInLng: payload.checkInLng ?? undefined,
+        distanceMeters: payload.distanceMeters ?? undefined,
+        verificationMethod,
       },
     };
   } catch (error) {
@@ -689,13 +1074,24 @@ export async function recordCheckIn(
 
 export async function recordCheckOut(
   authUser: User,
-  params: { scannedBarcode?: string; isManual?: boolean; manualReason?: string }
+  params: {
+    scannedBarcode?: string;
+    isManual?: boolean;
+    manualReason?: string;
+    lat?: number;
+    lng?: number;
+  }
 ): Promise<{ ok: boolean; message: string; record?: AttendanceRecord }> {
   try {
+    await ensureExtendedSchema();
     const wib = getWibTimeParts();
     const allUnits = (await db.select().from(workUnits)) as PklLocation[];
     const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
-    const settings = settingsRows[0] ?? INITIAL_SETTINGS;
+    const settings = settingsRows[0] ?? {
+      ...INITIAL_SETTINGS,
+      requireGeofence: false,
+      requireDynamicQr: false,
+    };
 
     const todayRows = await db
       .select()
@@ -727,11 +1123,19 @@ export async function recordCheckOut(
         return { ok: false, message: 'Alasan absen manual minimal 10 karakter.' };
       }
     } else {
-      const validation = validateScannedUnitBarcode(params.scannedBarcode ?? '', unit, allUnits);
-      if (!validation.valid) {
-        return { ok: false, message: validation.reason ?? 'Barcode unit kerja tidak sesuai.' };
+      const scanCheck = await validateScanAndGeofence({
+        rawScan: params.scannedBarcode ?? '',
+        unit,
+        allUnits,
+        requireDynamicQr: Boolean(settings.requireDynamicQr),
+        requireGeofence: Boolean(settings.requireGeofence),
+        lat: params.lat,
+        lng: params.lng,
+      });
+      if (!scanCheck.ok) {
+        return { ok: false, message: scanCheck.reason ?? 'Verifikasi presensi pulang gagal.' };
       }
-      validatedCode = validation.scannedCode;
+      validatedCode = scanCheck.scannedCode;
     }
 
     const nextManualReason = params.manualReason
@@ -752,7 +1156,7 @@ export async function recordCheckOut(
     const row = updated[0];
     const message = params.isManual
       ? `Absen pulang manual dicatat pukul ${wib.hmFormatted} WIB.`
-      : `Scan barcode berhasil · Absen pulang pukul ${wib.hmFormatted} WIB.`;
+      : `Verifikasi berhasil · Absen pulang pukul ${wib.hmFormatted} WIB.`;
 
     return {
       ok: true,
@@ -769,6 +1173,10 @@ export async function recordCheckOut(
         checkOutBarcode: row.checkOutBarcode ?? undefined,
         isManual: row.isManual ?? undefined,
         manualReason: row.manualReason ?? undefined,
+        checkInLat: row.checkInLat ?? undefined,
+        checkInLng: row.checkInLng ?? undefined,
+        distanceMeters: row.distanceMeters ?? undefined,
+        verificationMethod: (row.verificationMethod as AttendanceRecord['verificationMethod']) ?? undefined,
       },
     };
   } catch (error) {
@@ -1519,20 +1927,32 @@ export async function adminDeleteHoliday(actor: User, holId: string): Promise<vo
 
 export async function adminUpdateSettings(actor: User, next: AppSettings): Promise<AppSettings> {
   try {
+    await ensureExtendedSchema();
+    const payload = {
+      allowManualAttendance: Boolean(next.allowManualAttendance),
+      defaultWorkStart: next.defaultWorkStart,
+      defaultWorkEnd: next.defaultWorkEnd,
+      defaultToleranceMinutes: Number(next.defaultToleranceMinutes) || 15,
+      maxAttachmentMb: Number(next.maxAttachmentMb) || 2,
+      requireGeofence: Boolean(next.requireGeofence),
+      requireDynamicQr: Boolean(next.requireDynamicQr),
+    };
     await db
       .insert(appSettings)
-      .values({ id: 1, ...next })
+      .values({ id: 1, ...payload })
       .onConflictDoUpdate({
         target: appSettings.id,
-        set: { ...next },
+        set: payload,
       });
     await insertAuditLog(
       actor,
       'Perbarui Pengaturan',
       'Sistem AbsenKu UMB',
-      `Absen manual: ${next.allowManualAttendance ? 'Aktif' : 'Nonaktif'}, Jam masuk ${next.defaultWorkStart}`
+      `Absen manual: ${payload.allowManualAttendance ? 'Aktif' : 'Nonaktif'}, Geofence: ${
+        payload.requireGeofence ? 'Wajib' : 'Opsional'
+      }, QR Dinamis: ${payload.requireDynamicQr ? 'Wajib' : 'Opsional'}`
     );
-    return next;
+    return payload;
   } catch (error) {
     throw wrapDbError('adminUpdateSettings', error);
   }
@@ -1775,3 +2195,884 @@ export async function adminUpdateUserAccess(
     throw wrapDbError('adminUpdateUserAccess', error);
   }
 }
+
+// ============================================================
+// Kiosk Dynamic QR Token & Live Feed
+// ============================================================
+export async function getKioskQrForLocation(locationId: string) {
+  try {
+    await ensureExtendedSchema();
+    const wib = getWibTimeParts();
+    const unitRows = await db
+      .select()
+      .from(workUnits)
+      .where(eq(workUnits.id, locationId))
+      .limit(1);
+    const unit = unitRows[0];
+    if (!unit) {
+      throw new RepositoryError(404, 'Unit kerja tidak ditemukan.');
+    }
+
+    const token = generateDynamicQrToken(unit.barcodeCode);
+    const todayRecs = await db
+      .select()
+      .from(attendanceRecords)
+      .where(
+        sql`${attendanceRecords.locationId} = ${unit.id} AND ${attendanceRecords.date} = ${wib.dateIso}`
+      );
+    const allUsersRows = await db.select().from(users);
+    const userMap = new Map(allUsersRows.map((u) => [u.id, u]));
+
+    const recentCheckIns = todayRecs
+      .filter((r) => Boolean(r.checkInTime))
+      .map((r) => ({
+        id: r.id,
+        studentName: userMap.get(r.studentId)?.name ?? 'Mahasiswa',
+        nis: userMap.get(r.studentId)?.nis ?? '-',
+        checkInTime: r.checkInTime ?? '-',
+        checkOutTime: r.checkOutTime ?? undefined,
+        status: r.status,
+        verificationMethod: r.verificationMethod ?? undefined,
+      }))
+      .sort((a, b) => (b.checkInTime ?? '').localeCompare(a.checkInTime ?? ''));
+
+    return {
+      unit,
+      qr: token,
+      todayIso: wib.dateIso,
+      recentCheckIns,
+    };
+  } catch (error) {
+    throw wrapDbError('getKioskQrForLocation', error);
+  }
+}
+
+// ============================================================
+// Bulk Journal Review (Pembimbing / Admin)
+// ============================================================
+export async function bulkReviewStudentJournals(
+  actor: User,
+  journalIds: string[],
+  decision: 'disetujui' | 'revisi',
+  note?: string
+): Promise<JournalEntry[]> {
+  try {
+    const cleanIds = Array.from(new Set(journalIds.filter((id) => typeof id === 'string' && id.trim())));
+    if (cleanIds.length === 0) {
+      throw new RepositoryError(400, 'Pilih minimal satu jurnal untuk diproses.');
+    }
+    if (decision === 'revisi' && (!note || note.trim().length < 5)) {
+      throw new RepositoryError(400, 'Catatan minimal 5 karakter wajib diisi saat meminta revisi massal.');
+    }
+
+    const wib = getWibTimeParts();
+    const targetRows = await db
+      .select()
+      .from(journals)
+      .where(inArray(journals.id, cleanIds));
+
+    const eligible = targetRows.filter(
+      (j) => actor.role === 'admin' || j.pembimbingId === actor.id
+    );
+    if (eligible.length === 0) {
+      throw new RepositoryError(403, 'Tidak ada jurnal yang berhak Anda verifikasi.');
+    }
+
+    const updatedEntries: JournalEntry[] = [];
+    const trimmedNote = note?.trim() || null;
+    const reviewedAt = `${wib.dateIso} ${wib.hmFormatted}`;
+
+    await db.transaction(async (tx) => {
+      for (const j of eligible) {
+        const res = await tx
+          .update(journals)
+          .set({
+            status: decision,
+            supervisorNote: trimmedNote,
+            reviewedAt,
+          })
+          .where(eq(journals.id, j.id))
+          .returning();
+        const row = res[0];
+        if (row) {
+          updatedEntries.push({
+            id: row.id,
+            studentId: row.studentId,
+            pembimbingId: row.pembimbingId,
+            date: row.date,
+            activity: row.activity,
+            description: row.description,
+            durationMinutes: row.durationMinutes,
+            photoDataUrl: row.photoDataUrl ?? undefined,
+            photoName: row.photoName ?? undefined,
+            status: row.status as JournalEntry['status'],
+            supervisorNote: row.supervisorNote ?? undefined,
+            createdAt: row.createdAt,
+            reviewedAt: row.reviewedAt ?? undefined,
+          });
+          await tx.insert(notifications).values({
+            id: `notif-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+            userId: row.studentId,
+            title: decision === 'disetujui' ? 'Jurnal Disetujui' : 'Jurnal Perlu Revisi',
+            message:
+              decision === 'disetujui'
+                ? `Jurnal "${row.activity}" telah disetujui oleh ${actor.name}.`
+                : `Jurnal "${row.activity}" diminta revisi oleh ${actor.name}: ${trimmedNote ?? ''}`,
+            category: 'jurnal',
+            createdAt: reviewedAt,
+            read: false,
+          });
+        }
+      }
+    });
+
+    await insertAuditLog(
+      actor,
+      decision === 'disetujui' ? 'Setujui Jurnal Massal' : 'Minta Revisi Jurnal Massal',
+      `${updatedEntries.length} jurnal`,
+      trimmedNote ?? 'Verifikasi massal pembimbing'
+    );
+
+    return updatedEntries;
+  } catch (error) {
+    throw wrapDbError('bulkReviewStudentJournals', error);
+  }
+}
+
+// ============================================================
+// PKL Final Evaluation (Penilaian Akhir PKL)
+// ============================================================
+export async function savePklEvaluation(
+  actor: User,
+  input: {
+    studentId: string;
+    disciplineScore: number;
+    attitudeScore: number;
+    performanceScore: number;
+    reportScore: number;
+    notes?: string;
+    status: 'draft' | 'final';
+  }
+): Promise<PklEvaluation> {
+  try {
+    await ensureExtendedSchema();
+    const stuRows = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, input.studentId))
+      .limit(1);
+    const student = stuRows[0];
+    if (!student || student.role !== 'siswa') {
+      throw new RepositoryError(404, 'Peserta PKL tidak ditemukan.');
+    }
+    if (actor.role !== 'admin' && student.pembimbingId !== actor.id) {
+      throw new RepositoryError(403, 'Anda hanya dapat menilai siswa bimbingan Anda sendiri.');
+    }
+
+    const disciplineScore = clampScore(input.disciplineScore);
+    const attitudeScore = clampScore(input.attitudeScore);
+    const performanceScore = clampScore(input.performanceScore);
+    const reportScore = clampScore(input.reportScore);
+    const finalScore = computeFinalScore({
+      disciplineScore,
+      attitudeScore,
+      performanceScore,
+      reportScore,
+    });
+    const { grade } = scoreToGrade(finalScore);
+    const wib = getWibTimeParts();
+    const updatedAt = `${wib.dateIso} ${wib.hmFormatted}`;
+
+    const existing = await db
+      .select()
+      .from(pklEvaluations)
+      .where(eq(pklEvaluations.studentId, student.id))
+      .limit(1);
+
+    const recordId = existing[0]?.id ?? `eval-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+    const payload = {
+      id: recordId,
+      studentId: student.id,
+      pembimbingId: student.pembimbingId ?? actor.id,
+      cohortId: student.cohortId ?? null,
+      disciplineScore,
+      attitudeScore,
+      performanceScore,
+      reportScore,
+      finalScore,
+      grade,
+      notes: input.notes?.trim() ? input.notes.trim() : null,
+      status: input.status === 'final' ? 'final' : 'draft',
+      updatedAt,
+    };
+
+    await db
+      .insert(pklEvaluations)
+      .values(payload)
+      .onConflictDoUpdate({
+        target: pklEvaluations.studentId,
+        set: {
+          pembimbingId: payload.pembimbingId,
+          cohortId: payload.cohortId,
+          disciplineScore: payload.disciplineScore,
+          attitudeScore: payload.attitudeScore,
+          performanceScore: payload.performanceScore,
+          reportScore: payload.reportScore,
+          finalScore: payload.finalScore,
+          grade: payload.grade,
+          notes: payload.notes,
+          status: payload.status,
+          updatedAt: payload.updatedAt,
+        },
+      });
+
+    if (payload.status === 'final') {
+      await db.insert(notifications).values({
+        id: `notif-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+        userId: student.id,
+        title: 'Nilai Akhir PKL Dipublikasikan',
+        message: `${actor.name} telah mempublikasikan penilaian akhir PKL Anda (${finalScore.toFixed(1)} · Predikat ${grade}).`,
+        category: 'sistem',
+        createdAt: updatedAt,
+        read: false,
+      });
+    }
+
+    await insertAuditLog(
+      actor,
+      payload.status === 'final' ? 'Publikasi Nilai Akhir PKL' : 'Simpan Draf Nilai PKL',
+      student.name,
+      `Skor ${finalScore.toFixed(1)} (${grade})`
+    );
+
+    return {
+      id: payload.id,
+      studentId: payload.studentId,
+      pembimbingId: payload.pembimbingId,
+      cohortId: payload.cohortId ?? undefined,
+      disciplineScore: payload.disciplineScore,
+      attitudeScore: payload.attitudeScore,
+      performanceScore: payload.performanceScore,
+      reportScore: payload.reportScore,
+      finalScore: payload.finalScore,
+      grade: payload.grade,
+      notes: payload.notes ?? undefined,
+      status: payload.status as 'draft' | 'final',
+      updatedAt: payload.updatedAt,
+    };
+  } catch (error) {
+    throw wrapDbError('savePklEvaluation', error);
+  }
+}
+
+// ============================================================
+// Real File Attachment Storage (PostgreSQL, Vercel-Safe)
+// ============================================================
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
+
+export async function saveFileAttachment(
+  actor: User,
+  input: {
+    category: 'journal' | 'leave';
+    fileName: string;
+    mimeType: string;
+    dataUrl: string;
+  }
+): Promise<{ id: string; url: string; fileName: string; mimeType: string; sizeBytes: number }> {
+  try {
+    await ensureExtendedSchema();
+    const mime = input.mimeType.trim().toLowerCase();
+    if (!ALLOWED_UPLOAD_MIMES.has(mime)) {
+      throw new RepositoryError(400, 'Format file tidak didukung. Gunakan JPG, PNG, WebP, atau PDF.');
+    }
+
+    const base64Match = /^data:[^;]+;base64,([A-Za-z0-9+/=]+)$/.exec(input.dataUrl.trim());
+    if (!base64Match) {
+      throw new RepositoryError(400, 'Format unggahan file tidak valid.');
+    }
+
+    const dataBase64 = base64Match[1];
+    const sizeBytes = Math.ceil((dataBase64.length * 3) / 4);
+    const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
+    const maxMb = settingsRows[0]?.maxAttachmentMb ?? 2;
+    if (sizeBytes > maxMb * 1024 * 1024 + 65536) {
+      throw new RepositoryError(400, `Ukuran file melebihi batas maksimal ${maxMb} MB.`);
+    }
+
+    const safeFileName = input.fileName.replace(/[^\w.\-\s()]/g, '_').slice(0, 120) || 'lampiran';
+    const wib = getWibTimeParts();
+    const id = `attf-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+
+    await db.insert(fileAttachments).values({
+      id,
+      ownerUserId: actor.id,
+      category: input.category === 'leave' ? 'leave' : 'journal',
+      fileName: safeFileName,
+      mimeType: mime,
+      sizeBytes,
+      dataBase64,
+      createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
+    });
+
+    return {
+      id,
+      url: `/api/uploads/${id}`,
+      fileName: safeFileName,
+      mimeType: mime,
+      sizeBytes,
+    };
+  } catch (error) {
+    throw wrapDbError('saveFileAttachment', error);
+  }
+}
+
+export async function getFileAttachmentForUser(
+  actor: User,
+  attachmentId: string
+): Promise<{ fileName: string; mimeType: string; buffer: Buffer }> {
+  try {
+    await ensureExtendedSchema();
+    const rows = await db
+      .select()
+      .from(fileAttachments)
+      .where(eq(fileAttachments.id, attachmentId))
+      .limit(1);
+    const row = rows[0];
+    if (!row) {
+      throw new RepositoryError(404, 'Lampiran tidak ditemukan.');
+    }
+
+    // Access check: owner, assigned supervisor, or admin
+    if (actor.role !== 'admin' && row.ownerUserId !== actor.id) {
+      const ownerRows = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, row.ownerUserId))
+        .limit(1);
+      const owner = ownerRows[0];
+      if (!owner || owner.pembimbingId !== actor.id) {
+        throw new RepositoryError(403, 'Anda tidak memiliki izin melihat lampiran ini.');
+      }
+    }
+
+    return {
+      fileName: row.fileName,
+      mimeType: row.mimeType,
+      buffer: Buffer.from(row.dataBase64, 'base64'),
+    };
+  } catch (error) {
+    throw wrapDbError('getFileAttachmentForUser', error);
+  }
+}
+
+// ============================================================
+// Self-Service Password Reset Flow (Request -> Admin Approve -> Confirm)
+// ============================================================
+export async function requestPasswordReset(
+  identifier: string
+): Promise<{ ok: true; message: string }> {
+  try {
+    await ensureDatabaseSeeded();
+    const trimmed = identifier.trim();
+    const lower = trimmed.toLowerCase();
+    if (!trimmed) {
+      throw new RepositoryError(400, 'Masukkan email kampus atau NIM Anda.');
+    }
+
+    const matched = await db
+      .select()
+      .from(users)
+      .where(or(sql`lower(${users.email}) = ${lower}`, eq(users.nis, trimmed)))
+      .limit(1);
+
+    const target = matched[0];
+    if (target && target.active) {
+      const wib = getWibTimeParts();
+      const createdAt = `${wib.dateIso} ${wib.hmFormatted}`;
+
+      // Mark any older pending/approved requests for this user as rejected/superseded
+      await db
+        .update(passwordResetRequests)
+        .set({ status: 'rejected', resolvedAt: createdAt })
+        .where(
+          sql`${passwordResetRequests.userId} = ${target.id} AND ${passwordResetRequests.status} IN ('pending', 'approved')`
+        );
+
+      await db.insert(passwordResetRequests).values({
+        id: `pwr-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+        userId: target.id,
+        email: target.email,
+        tokenHash: null,
+        status: 'pending',
+        expiresAt: null,
+        createdAt,
+        resolvedBy: null,
+        resolvedAt: null,
+      });
+
+      const admins = await db
+        .select()
+        .from(users)
+        .where(sql`${users.role} = 'admin' AND ${users.active} = true`);
+      for (const adm of admins) {
+        await db.insert(notifications).values({
+          id: `notif-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+          userId: adm.id,
+          title: 'Permintaan Reset Kata Sandi',
+          message: `${target.name} (${target.email}) mengajukan reset kata sandi. Tinjau di menu Kelola Pengguna.`,
+          category: 'sistem',
+          createdAt,
+          read: false,
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      message:
+        'Jika akun terdaftar dan aktif, permintaan reset kata sandi telah dikirim ke Administrator Kampus. Setelah disetujui, masukkan kode reset sekali pakai pada tab Konfirmasi Kode.',
+    };
+  } catch (error) {
+    throw wrapDbError('requestPasswordReset', error);
+  }
+}
+
+export async function adminResolvePasswordReset(
+  actor: User,
+  requestId: string,
+  action: 'approve' | 'reject'
+): Promise<{ request: PasswordResetRequestItem; oneTimeCode?: string }> {
+  try {
+    await ensureExtendedSchema();
+    const rows = await db
+      .select()
+      .from(passwordResetRequests)
+      .where(eq(passwordResetRequests.id, requestId))
+      .limit(1);
+    const reqRow = rows[0];
+    if (!reqRow) {
+      throw new RepositoryError(404, 'Permintaan reset kata sandi tidak ditemukan.');
+    }
+
+    const userRows = await db.select().from(users).where(eq(users.id, reqRow.userId)).limit(1);
+    const targetUser = userRows[0];
+    const wib = getWibTimeParts();
+    const resolvedAt = `${wib.dateIso} ${wib.hmFormatted}`;
+
+    if (action === 'reject') {
+      await db
+        .update(passwordResetRequests)
+        .set({
+          status: 'rejected',
+          tokenHash: null,
+          resolvedBy: actor.id,
+          resolvedAt,
+        })
+        .where(eq(passwordResetRequests.id, requestId));
+
+      await insertAuditLog(
+        actor,
+        'Tolak Reset Kata Sandi',
+        targetUser?.name ?? reqRow.email,
+        'Permintaan reset ditolak administrator'
+      );
+
+      return {
+        request: {
+          id: reqRow.id,
+          userId: reqRow.userId,
+          userName: targetUser?.name ?? reqRow.email,
+          email: reqRow.email,
+          role: (targetUser?.role ?? 'siswa') as UserRole,
+          status: 'rejected',
+          createdAt: reqRow.createdAt,
+          resolvedAt,
+        },
+      };
+    }
+
+    const oneTimeCode = generateOneTimeResetCode();
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+    await db
+      .update(passwordResetRequests)
+      .set({
+        status: 'approved',
+        tokenHash: hashResetCode(oneTimeCode),
+        expiresAt,
+        resolvedBy: actor.id,
+        resolvedAt,
+      })
+      .where(eq(passwordResetRequests.id, requestId));
+
+    await insertAuditLog(
+      actor,
+      'Terbitkan Kode Reset Kata Sandi',
+      targetUser?.name ?? reqRow.email,
+      'Kode sekali pakai berlaku 30 menit'
+    );
+
+    return {
+      oneTimeCode,
+      request: {
+        id: reqRow.id,
+        userId: reqRow.userId,
+        userName: targetUser?.name ?? reqRow.email,
+        email: reqRow.email,
+        role: (targetUser?.role ?? 'siswa') as UserRole,
+        status: 'approved',
+        createdAt: reqRow.createdAt,
+        expiresAt,
+        resolvedAt,
+      },
+    };
+  } catch (error) {
+    throw wrapDbError('adminResolvePasswordReset', error);
+  }
+}
+
+export async function confirmPasswordReset(
+  identifier: string,
+  code: string,
+  newPassword: string
+): Promise<{ ok: true; message: string }> {
+  try {
+    await ensureExtendedSchema();
+    const trimmed = identifier.trim();
+    const lower = trimmed.toLowerCase();
+    if (!trimmed || !code.trim()) {
+      throw new RepositoryError(400, 'Email/NIM dan kode reset wajib diisi.');
+    }
+    if (newPassword.length < 6) {
+      throw new RepositoryError(400, 'Kata sandi baru minimal 6 karakter.');
+    }
+
+    const matched = await db
+      .select()
+      .from(users)
+      .where(or(sql`lower(${users.email}) = ${lower}`, eq(users.nis, trimmed)))
+      .limit(1);
+    const targetUser = matched[0];
+    if (!targetUser) {
+      throw new RepositoryError(400, 'Kode reset tidak valid atau sudah kedaluwarsa.');
+    }
+
+    const reqRows = await db
+      .select()
+      .from(passwordResetRequests)
+      .where(
+        sql`${passwordResetRequests.userId} = ${targetUser.id} AND ${passwordResetRequests.status} = 'approved'`
+      )
+      .orderBy(desc(passwordResetRequests.createdAt))
+      .limit(1);
+
+    const activeReq = reqRows[0];
+    if (!activeReq || !activeReq.tokenHash || !activeReq.expiresAt) {
+      throw new RepositoryError(400, 'Belum ada kode reset aktif untuk akun ini.');
+    }
+    if (Date.now() > new Date(activeReq.expiresAt).getTime()) {
+      await db
+        .update(passwordResetRequests)
+        .set({ status: 'rejected', tokenHash: null })
+        .where(eq(passwordResetRequests.id, activeReq.id));
+      throw new RepositoryError(400, 'Kode reset telah kedaluwarsa. Silakan ajukan permintaan baru.');
+    }
+    if (!verifyResetCode(code, activeReq.tokenHash)) {
+      throw new RepositoryError(400, 'Kode reset tidak sesuai. Periksa kembali kode dari Admin.');
+    }
+
+    const wib = getWibTimeParts();
+    const completedAt = `${wib.dateIso} ${wib.hmFormatted}`;
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({ passwordHash: hashPassword(newPassword) })
+        .where(eq(users.id, targetUser.id));
+      await tx
+        .update(passwordResetRequests)
+        .set({ status: 'completed', tokenHash: null, resolvedAt: completedAt })
+        .where(eq(passwordResetRequests.id, activeReq.id));
+    });
+
+    await insertAuditLog(
+      toPublicUser(targetUser),
+      'Reset Kata Sandi Mandiri',
+      targetUser.name,
+      'Kata sandi diperbarui menggunakan kode reset sekali pakai'
+    );
+
+    return {
+      ok: true,
+      message: 'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru Anda.',
+    };
+  } catch (error) {
+    throw wrapDbError('confirmPasswordReset', error);
+  }
+}
+
+// ============================================================
+// Managed Unit QR Code Generator & Log (Admin & Pembimbing)
+// ============================================================
+function mapUnitQrTokenRow(
+  row: typeof unitQrTokens.$inferSelect,
+  unitMap: Map<string, PklLocation>
+): UnitQrTokenItem {
+  const unit = unitMap.get(row.workUnitId);
+  const createdIso =
+    row.createdAt instanceof Date
+      ? row.createdAt.toISOString()
+      : typeof row.createdAt === 'string'
+      ? row.createdAt
+      : new Date().toISOString();
+
+  return {
+    id: row.id,
+    workUnitId: row.workUnitId,
+    workUnitName: unit?.name ?? row.workUnitId,
+    workUnitBarcode: unit?.barcodeCode ?? '-',
+    token: row.token,
+    label: row.label,
+    durationMode: (isValidDurationMode(row.durationMode)
+      ? row.durationMode
+      : 'today') as QrDurationMode,
+    expiresAt: row.expiresAt ?? null,
+    isActive: row.isActive,
+    computedStatus: computeQrTokenStatus({
+      isActive: row.isActive,
+      expiresAt: row.expiresAt ?? null,
+    }),
+    createdById: row.createdById,
+    createdByName: row.createdByName,
+    createdByRole: row.createdByRole === 'admin' ? 'admin' : 'pembimbing',
+    revokedByName: row.revokedByName ?? null,
+    createdAt: createdIso,
+  };
+}
+
+async function getAuthorizedUnitsForQr(actor: User): Promise<{
+  allUnits: PklLocation[];
+  allowedUnits: PklLocation[];
+}> {
+  if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+    throw new RepositoryError(
+      403,
+      'Hanya Admin dan Pembimbing yang dapat mengakses Generator QR Unit Kerja.'
+    );
+  }
+  const [allUnitsRaw, allUsersRaw, allPlacementsRaw] = await Promise.all([
+    db.select().from(workUnits),
+    actor.role === 'pembimbing' ? db.select().from(users) : Promise.resolve([]),
+    actor.role === 'pembimbing' ? db.select().from(placements) : Promise.resolve([]),
+  ]);
+  const allUnits = allUnitsRaw as PklLocation[];
+  const allowedUnits = resolveAllowedQrWorkUnits(
+    actor,
+    allUnits,
+    allUsersRaw.map((u) => ({
+      role: u.role as UserRole,
+      active: u.active,
+      pembimbingId: u.pembimbingId ?? undefined,
+      locationId: u.locationId ?? undefined,
+    })),
+    allPlacementsRaw.map((p) => ({
+      pembimbingId: p.pembimbingId,
+      locationId: p.locationId,
+      active: p.active,
+    }))
+  );
+  return { allUnits, allowedUnits };
+}
+
+export async function getUnitQrDataForUser(
+  actor: User
+): Promise<{ units: PklLocation[]; tokens: UnitQrTokenItem[] }> {
+  try {
+    await ensureDatabaseSeeded();
+    const { allUnits, allowedUnits } = await getAuthorizedUnitsForQr(actor);
+    const unitMap = new Map(allUnits.map((u) => [u.id, u]));
+    const allowedIds = allowedUnits.map((u) => u.id);
+
+    let rows: Array<typeof unitQrTokens.$inferSelect> = [];
+    if (actor.role === 'admin') {
+      rows = await db
+        .select()
+        .from(unitQrTokens)
+        .orderBy(desc(unitQrTokens.createdAt))
+        .limit(120);
+    } else if (allowedIds.length > 0) {
+      rows = await db
+        .select()
+        .from(unitQrTokens)
+        .where(
+          or(
+            inArray(unitQrTokens.workUnitId, allowedIds),
+            eq(unitQrTokens.createdById, actor.id)
+          )
+        )
+        .orderBy(desc(unitQrTokens.createdAt))
+        .limit(120);
+    } else {
+      rows = await db
+        .select()
+        .from(unitQrTokens)
+        .where(eq(unitQrTokens.createdById, actor.id))
+        .orderBy(desc(unitQrTokens.createdAt))
+        .limit(120);
+    }
+
+    return {
+      units: allowedUnits,
+      tokens: rows.map((row) => mapUnitQrTokenRow(row, unitMap)),
+    };
+  } catch (error) {
+    throw wrapDbError('getUnitQrDataForUser', error);
+  }
+}
+
+export async function generateUnitQrForUser(
+  actor: User,
+  input: {
+    workUnitId: string;
+    label?: string;
+    durationMode: QrDurationMode;
+    deactivatePrevious?: boolean;
+  }
+): Promise<UnitQrTokenItem> {
+  try {
+    await ensureDatabaseSeeded();
+    const { allUnits, allowedUnits } = await getAuthorizedUnitsForQr(actor);
+
+    if (!isValidDurationMode(input.durationMode)) {
+      throw new RepositoryError(400, 'Masa berlaku QR tidak valid.');
+    }
+
+    const targetUnit = allowedUnits.find((u) => u.id === input.workUnitId);
+    if (!targetUnit) {
+      const exists = allUnits.some((u) => u.id === input.workUnitId);
+      if (!exists) {
+        throw new RepositoryError(404, 'Unit kerja tidak ditemukan.');
+      }
+      throw new RepositoryError(
+        403,
+        'Anda tidak memiliki izin untuk membuat QR pada unit kerja tersebut.'
+      );
+    }
+
+    const cleanLabel =
+      typeof input.label === 'string' && input.label.trim().length > 0
+        ? input.label.trim().slice(0, 120)
+        : buildDefaultQrLabel(targetUnit.name);
+
+    const tokenValue = generateSignedUnitQrToken(targetUnit.barcodeCode, input.durationMode);
+    const expiresAt = computeQrExpiresAt(input.durationMode);
+    const id = `uqr-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+    const creatorRole: 'admin' | 'pembimbing' =
+      actor.role === 'admin' ? 'admin' : 'pembimbing';
+
+    const inserted = await db.transaction(async (tx) => {
+      if (input.deactivatePrevious) {
+        await tx
+          .update(unitQrTokens)
+          .set({
+            isActive: false,
+            revokedByName: actor.name,
+          })
+          .where(
+            sql`${unitQrTokens.workUnitId} = ${targetUnit.id} AND ${unitQrTokens.isActive} = true`
+          );
+      }
+
+      const rows = await tx
+        .insert(unitQrTokens)
+        .values({
+          id,
+          workUnitId: targetUnit.id,
+          token: tokenValue,
+          label: cleanLabel,
+          durationMode: input.durationMode,
+          expiresAt,
+          isActive: true,
+          createdById: actor.id,
+          createdByName: actor.name,
+          createdByRole: creatorRole,
+          revokedByName: null,
+        })
+        .returning();
+      return rows[0];
+    });
+
+    await insertAuditLog(
+      actor,
+      'Generate QR Unit Kerja',
+      targetUnit.name,
+      `Label: ${cleanLabel} · Mode: ${QR_DURATION_LABELS[input.durationMode]}${
+        input.deactivatePrevious ? ' (QR lama dinonaktifkan)' : ''
+      }`
+    );
+
+    const unitMap = new Map(allUnits.map((u) => [u.id, u]));
+    return mapUnitQrTokenRow(inserted, unitMap);
+  } catch (error) {
+    throw wrapDbError('generateUnitQrForUser', error);
+  }
+}
+
+export async function revokeUnitQrForUser(
+  actor: User,
+  tokenId: string
+): Promise<UnitQrTokenItem> {
+  try {
+    await ensureDatabaseSeeded();
+    const { allUnits, allowedUnits } = await getAuthorizedUnitsForQr(actor);
+    const allowedIds = new Set(allowedUnits.map((u) => u.id));
+
+    const existingRows = await db
+      .select()
+      .from(unitQrTokens)
+      .where(eq(unitQrTokens.id, tokenId))
+      .limit(1);
+    const existing = existingRows[0];
+    if (!existing) {
+      throw new RepositoryError(404, 'Data QR Code tidak ditemukan.');
+    }
+
+    if (
+      actor.role !== 'admin' &&
+      !allowedIds.has(existing.workUnitId) &&
+      existing.createdById !== actor.id
+    ) {
+      throw new RepositoryError(403, 'Anda tidak memiliki izin mencabut QR unit kerja ini.');
+    }
+
+    const updatedRows = await db
+      .update(unitQrTokens)
+      .set({
+        isActive: false,
+        revokedByName: actor.name,
+      })
+      .where(eq(unitQrTokens.id, tokenId))
+      .returning();
+
+    const unitMap = new Map(allUnits.map((u) => [u.id, u]));
+    const unitName = unitMap.get(existing.workUnitId)?.name ?? existing.workUnitId;
+
+    await insertAuditLog(
+      actor,
+      'Cabut QR Unit Kerja',
+      unitName,
+      `QR "${existing.label}" dinonaktifkan oleh ${actor.name}`
+    );
+
+    return mapUnitQrTokenRow(updatedRows[0], unitMap);
+  } catch (error) {
+    throw wrapDbError('revokeUnitQrForUser', error);
+  }
+}
+
+

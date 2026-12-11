@@ -12,6 +12,7 @@ import { TopHeader } from '../../components/layout/TopHeader.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { BottomSheet } from '../../components/ui/BottomSheet.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
+import { AttendanceHeatmapCalendar } from '../../components/ui/AttendanceHeatmapCalendar.js';
 
 export function SiswaRiwayat({
   onOpenNotifications,
@@ -20,7 +21,7 @@ export function SiswaRiwayat({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, attendance, journals, locations, todayIso } = useApp();
+  const { currentUser, attendance, journals, locations, holidays, todayIso } = useApp();
 
   const myRecords = useMemo(
     () =>
@@ -99,6 +100,15 @@ export function SiswaRiwayat({
             </div>
           ))}
         </div>
+
+        {/* Monthly Heatmap Calendar */}
+        <AttendanceHeatmapCalendar
+          month={selectedMonth}
+          records={monthRecords}
+          holidays={holidays}
+          todayIso={todayIso}
+          onSelectRecord={setSelectedRecord}
+        />
 
         {/* Daily List */}
         {monthRecords.length === 0 ? (

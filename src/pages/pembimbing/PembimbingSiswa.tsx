@@ -1,13 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Building2,
+  CheckCircle2,
   ChevronRight,
+  FileDown,
   GraduationCap,
   Info,
+  Loader2,
   Mail,
   Phone,
+  Save,
   Search,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
@@ -18,10 +24,18 @@ import {
   getStudentLocationName,
   summarizeAttendanceByStatus,
 } from '../../utils/attendanceLogic.js';
+import {
+  calculatePklProgress,
+  computeFinalScore,
+  scoreToGrade,
+  suggestDisciplineScore,
+} from '../../utils/pklEvaluation.js';
+import { exportEvaluationPdf } from '../../utils/reportExport.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { BottomSheet } from '../../components/ui/BottomSheet.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
+import { AuthenticatedMedia } from '../../components/ui/AuthenticatedMedia.js';
 
 export function PembimbingSiswa({
   onOpenNotifications,
@@ -30,10 +44,34 @@ export function PembimbingSiswa({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, users, locations, attendance, journals, leaves, todayIso } = useApp();
+  const {
+    currentUser,
+    users,
+    locations,
+    cohorts,
+    placements,
+    holidays,
+    attendance,
+    journals,
+    leaves,
+    evaluations,
+    todayIso,
+    saveEvaluation,
+    showToast,
+  } = useApp();
   const [query, setQuery] = useState('');
   const [selectedStudent, setSelectedStudent] = useState<User | null>(null);
-  const [detailTab, setDetailTab] = useState<'profil' | 'jurnal' | 'izin' | 'riwayat'>('profil');
+  const [detailTab, setDetailTab] = useState<'profil' | 'jurnal' | 'izin' | 'riwayat' | 'nilai'>(
+    'profil'
+  );
+
+  // Evaluation form state
+  const [disciplineScore, setDisciplineScore] = useState(85);
+  const [attitudeScore, setAttitudeScore] = useState(85);
+  const [performanceScore, setPerformanceScore] = useState(85);
+  const [reportScore, setReportScore] = useState(85);
+  const [evalNotes, setEvalNotes] = useState('');
+  const [savingEval, setSavingEval] = useState(false);
 
   const myStudents = useMemo(
     () =>
@@ -56,6 +94,8 @@ export function PembimbingSiswa({
     );
   }, [myStudents, query]);
 
+  const holidayDates = useMemo(() => holidays.map((h) => h.date), [holidays]);
+
   const studentDetailData = useMemo(() => {
     if (!selectedStudent) return null;
     const stuAtt = attendance
@@ -65,20 +105,128 @@ export function PembimbingSiswa({
     const monthSummary = summarizeAttendanceByStatus(
       stuAtt.filter((a) => a.date.startsWith(monthPrefix))
     );
+    const allSummary = summarizeAttendanceByStatus(stuAtt);
     const stuJournals = journals
       .filter((j) => j.studentId === selectedStudent.id)
       .sort((a, b) => b.date.localeCompare(a.date));
     const stuLeaves = leaves
       .filter((l) => l.studentId === selectedStudent.id)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const existingEval = evaluations.find((ev) => ev.studentId === selectedStudent.id);
+    const suggestedDiscipline = suggestDisciplineScore(stuAtt);
 
-    return { stuAtt, monthSummary, stuJournals, stuLeaves };
-  }, [selectedStudent, attendance, journals, leaves, todayIso]);
+    const placement = placements.find((p) => p.studentId === selectedStudent.id);
+    const cohort =
+      cohorts.find((c) => c.id === selectedStudent.cohortId) ??
+      cohorts.find((c) => c.status === 'aktif') ??
+      cohorts[0];
+    const startDate = placement?.startDate ?? cohort?.startDate ?? '';
+    const endDate = placement?.endDate ?? cohort?.endDate ?? '';
+    const progress =
+      startDate && endDate
+        ? calculatePklProgress(startDate, endDate, todayIso, holidayDates)
+        : null;
+
+    return {
+      stuAtt,
+      monthSummary,
+      allSummary,
+      stuJournals,
+      stuLeaves,
+      existingEval,
+      suggestedDiscipline,
+      cohortName: cohort?.name ?? 'Angkatan PKL Aktif',
+      progress,
+    };
+  }, [
+    selectedStudent,
+    attendance,
+    journals,
+    leaves,
+    evaluations,
+    placements,
+    cohorts,
+    holidayDates,
+    todayIso,
+  ]);
+
+  // Hydrate evaluation inputs whenever selected student changes
+  useEffect(() => {
+    if (!selectedStudent || !studentDetailData) return;
+    const ev = studentDetailData.existingEval;
+    if (ev) {
+      setDisciplineScore(ev.disciplineScore);
+      setAttitudeScore(ev.attitudeScore);
+      setPerformanceScore(ev.performanceScore);
+      setReportScore(ev.reportScore);
+      setEvalNotes(ev.notes ?? '');
+    } else {
+      setDisciplineScore(studentDetailData.suggestedDiscipline);
+      setAttitudeScore(85);
+      setPerformanceScore(85);
+      setReportScore(82);
+      setEvalNotes('');
+    }
+  }, [selectedStudent?.id, studentDetailData?.existingEval?.updatedAt]);
+
+  const liveFinalScore = computeFinalScore({
+    disciplineScore,
+    attitudeScore,
+    performanceScore,
+    reportScore,
+  });
+  const liveGrade = scoreToGrade(liveFinalScore);
+
+  const handleSaveEvaluation = async (status: 'draft' | 'final') => {
+    if (!selectedStudent) return;
+    setSavingEval(true);
+    try {
+      await saveEvaluation({
+        studentId: selectedStudent.id,
+        disciplineScore,
+        attitudeScore,
+        performanceScore,
+        reportScore,
+        notes: evalNotes.trim() || undefined,
+        status,
+      });
+    } finally {
+      setSavingEval(false);
+    }
+  };
+
+  const handleExportStudentEvalPdf = () => {
+    if (!selectedStudent || !studentDetailData) return;
+    const ev = studentDetailData.existingEval ?? {
+      id: 'preview',
+      studentId: selectedStudent.id,
+      pembimbingId: currentUser?.id ?? '',
+      cohortId: selectedStudent.cohortId,
+      disciplineScore,
+      attitudeScore,
+      performanceScore,
+      reportScore,
+      finalScore: liveFinalScore,
+      grade: liveGrade.grade,
+      notes: evalNotes.trim() || undefined,
+      status: 'draft' as const,
+      updatedAt: todayIso,
+    };
+    exportEvaluationPdf({
+      student: selectedStudent,
+      supervisorName: currentUser?.name ?? 'Pembimbing Lapangan',
+      unitName: getStudentLocationName(selectedStudent, locations),
+      cohortName: studentDetailData.cohortName,
+      evaluation: ev,
+      attendanceRate: studentDetailData.allSummary.attendanceRate,
+    });
+    showToast('Lembar Penilaian Akhir PKL (PDF) berhasil diunduh.');
+  };
 
   return (
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
-        title="Siswa PKL Bimbingan"
+        title="Siswa PKL & Penilaian"
         subtitle={`${myStudents.length} peserta PKL aktif dalam bimbingan Anda`}
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
@@ -115,6 +263,7 @@ export function PembimbingSiswa({
               const todayRec = attendance.find(
                 (a) => a.studentId === s.id && a.date === todayIso
               );
+              const stuEval = evaluations.find((ev) => ev.studentId === s.id);
               return (
                 <button
                   key={s.id}
@@ -123,7 +272,7 @@ export function PembimbingSiswa({
                     setSelectedStudent(s);
                     setDetailTab('profil');
                   }}
-                  className="w-full min-h-[68px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 text-left transition-colors"
+                  className="w-full min-h-[72px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 text-left transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-full bg-brand-50 text-brand-700 text-xs font-bold flex items-center justify-center shrink-0">
@@ -134,8 +283,11 @@ export function PembimbingSiswa({
                       <p className="text-xs font-medium text-brand-700 truncate">
                         {s.schoolOrigin ?? 'Sekolah Mitra PKL'} · {s.kelas ?? '-'}
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-[11px] text-slate-500 truncate tabular-nums">
                         NIS {s.nis} · {getStudentLocationName(s, locations)}
+                        {stuEval
+                          ? ` · Nilai ${stuEval.finalScore.toFixed(1)} (${stuEval.grade})`
+                          : ''}
                       </p>
                     </div>
                   </div>
@@ -163,11 +315,12 @@ export function PembimbingSiswa({
       >
         {selectedStudent && studentDetailData && (
           <div className="space-y-4">
-            {/* Tabs */}
-            <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl">
+            {/* 5 Tabs */}
+            <div className="grid grid-cols-5 gap-1 p-1 bg-slate-100 rounded-xl">
               {(
                 [
-                  { id: 'profil', label: 'Profil & Rekap' },
+                  { id: 'profil', label: 'Profil' },
+                  { id: 'nilai', label: 'Penilaian' },
                   { id: 'jurnal', label: `Jurnal (${studentDetailData.stuJournals.length})` },
                   { id: 'izin', label: `Izin (${studentDetailData.stuLeaves.length})` },
                   { id: 'riwayat', label: 'Riwayat' },
@@ -177,7 +330,7 @@ export function PembimbingSiswa({
                   key={t.id}
                   type="button"
                   onClick={() => setDetailTab(t.id)}
-                  className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold truncate transition-colors ${
+                  className={`min-h-[40px] px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold truncate transition-colors ${
                     detailTab === t.id
                       ? 'bg-white text-brand-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -203,13 +356,16 @@ export function PembimbingSiswa({
                   {selectedStudent.jurusan && (
                     <div className="flex items-center gap-2 text-slate-700 text-xs">
                       <BookOpen className="w-4 h-4 text-brand-600 shrink-0" />
-                      <span>Kompetensi: <strong>{selectedStudent.jurusan}</strong></span>
+                      <span>
+                        Kompetensi: <strong>{selectedStudent.jurusan}</strong>
+                      </span>
                     </div>
                   )}
                   <div className="flex items-center gap-2 text-slate-700 text-xs">
                     <Building2 className="w-4 h-4 text-brand-600 shrink-0" />
                     <span>
-                      Unit Kerja UMB: <strong>{getStudentLocationName(selectedStudent, locations)}</strong>
+                      Unit Kerja UMB:{' '}
+                      <strong>{getStudentLocationName(selectedStudent, locations)}</strong>
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-0.5">
@@ -223,6 +379,28 @@ export function PembimbingSiswa({
                     </span>
                   </div>
                 </div>
+
+                {studentDetailData.progress && studentDetailData.progress.totalWorkingDays > 0 && (
+                  <div className="rounded-2xl bg-white border border-slate-200/80 p-4 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                      <span>Progres Masa PKL ({studentDetailData.cohortName})</span>
+                      <span className="text-brand-700 tabular-nums">
+                        {studentDetailData.progress.progressPercent}%
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full bg-brand-600 rounded-full"
+                        style={{ width: `${studentDetailData.progress.progressPercent}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-slate-500 tabular-nums">
+                      Hari kerja ke-{studentDetailData.progress.elapsedWorkingDays} dari{' '}
+                      {studentDetailData.progress.totalWorkingDays} hari · Sisa{' '}
+                      {studentDetailData.progress.remainingWorkingDays} hari kerja
+                    </p>
+                  </div>
+                )}
 
                 <div className="rounded-2xl bg-brand-50/50 border border-brand-200/70 p-4 space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-brand-900">
@@ -277,6 +455,167 @@ export function PembimbingSiswa({
               </div>
             )}
 
+            {/* PKL Final Evaluation Form Tab */}
+            {detailTab === 'nilai' && (
+              <div className="space-y-4">
+                <div className="rounded-2xl bg-slate-900 text-white p-4 flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                      <Award className="w-4 h-4" />
+                      <span>Nilai Akhir Terbobot</span>
+                    </div>
+                    <p className="text-xs text-slate-300">
+                      Status:{' '}
+                      <strong>
+                        {studentDetailData.existingEval?.status === 'final'
+                          ? 'Dipublikasikan (Final)'
+                          : studentDetailData.existingEval
+                          ? 'Draf Tersimpan'
+                          : 'Belum Dinilai'}
+                      </strong>
+                    </p>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <span className="text-3xl font-extrabold leading-none block">
+                      {liveFinalScore.toFixed(1)}
+                    </span>
+                    <span className="text-xs font-bold text-emerald-300">
+                      {liveGrade.grade} · {liveGrade.predicate}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Auto-suggestion banner */}
+                <div className="rounded-xl bg-brand-50/70 border border-brand-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-brand-900">
+                    Saran otomatis nilai kedisiplinan dari riwayat kehadiran ({studentDetailData.allSummary.attendanceRate}%):{' '}
+                    <strong className="tabular-nums">{studentDetailData.suggestedDiscipline}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDisciplineScore(studentDetailData.suggestedDiscipline)}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-white border border-brand-300 text-brand-700 font-bold inline-flex items-center gap-1 shrink-0 hover:bg-brand-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Terapkan</span>
+                  </button>
+                </div>
+
+                {/* 4 Weighted Score Components */}
+                <div className="space-y-3">
+                  {[
+                    {
+                      id: 'eval-disiplin',
+                      label: 'Kedisiplinan & Kehadiran',
+                      weight: '25%',
+                      value: disciplineScore,
+                      onChange: setDisciplineScore,
+                    },
+                    {
+                      id: 'eval-sikap',
+                      label: 'Sikap, Etika & Kerja Sama',
+                      weight: '25%',
+                      value: attitudeScore,
+                      onChange: setAttitudeScore,
+                    },
+                    {
+                      id: 'eval-kinerja',
+                      label: 'Kinerja & Kompetensi Teknis',
+                      weight: '30%',
+                      value: performanceScore,
+                      onChange: setPerformanceScore,
+                    },
+                    {
+                      id: 'eval-laporan',
+                      label: 'Kelengkapan Jurnal & Laporan PKL',
+                      weight: '20%',
+                      value: reportScore,
+                      onChange: setReportScore,
+                    },
+                  ].map((field) => (
+                    <div
+                      key={field.id}
+                      className="rounded-xl border border-slate-200/80 bg-white p-3 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor={field.id} className="text-xs font-bold text-slate-800">
+                          {field.label}{' '}
+                          <span className="text-slate-400 font-semibold">({field.weight})</span>
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={field.value}
+                          onChange={(e) =>
+                            field.onChange(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
+                          }
+                          aria-label={`Nilai angka ${field.label}`}
+                          className="w-16 min-h-[34px] px-2 rounded-lg border border-slate-200 text-right text-sm font-extrabold text-slate-900 tabular-nums"
+                        />
+                      </div>
+                      <input
+                        id={field.id}
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={field.value}
+                        onChange={(e) => field.onChange(Number(e.target.value))}
+                        className="w-full accent-brand-600 cursor-pointer"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <label htmlFor="eval-notes" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Catatan Evaluasi Pembimbing (opsional)
+                  </label>
+                  <textarea
+                    id="eval-notes"
+                    rows={3}
+                    value={evalNotes}
+                    onChange={(e) => setEvalNotes(e.target.value)}
+                    placeholder="Contoh: Sangat proaktif dalam dokumentasi jaringan dan cepat memahami prosedur unit kerja."
+                    className="w-full p-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={savingEval}
+                    onClick={() => void handleSaveEvaluation('draft')}
+                    className="min-h-[46px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    {savingEval ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    <span>Simpan Draf</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEval}
+                    onClick={() => void handleSaveEvaluation('final')}
+                    className="min-h-[46px] px-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Publikasikan Final</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportStudentEvalPdf}
+                    className="min-h-[46px] px-3 rounded-xl border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <FileDown className="w-4 h-4" />
+                    <span>Cetak PDF Nilai</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {detailTab === 'jurnal' && (
               <div className="space-y-2.5">
                 {studentDetailData.stuJournals.length === 0 ? (
@@ -287,7 +626,7 @@ export function PembimbingSiswa({
                   studentDetailData.stuJournals.map((j) => (
                     <div
                       key={j.id}
-                      className="rounded-xl border border-slate-200 p-3.5 space-y-1.5"
+                      className="rounded-xl border border-slate-200 p-3.5 space-y-2"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <h5 className="text-sm font-bold text-slate-900">{j.activity}</h5>
@@ -297,6 +636,14 @@ export function PembimbingSiswa({
                         {formatIndonesianDate(j.date)} · {j.durationMinutes} menit
                       </p>
                       <p className="text-xs text-slate-700 leading-relaxed">{j.description}</p>
+                      {j.photoDataUrl && (
+                        <AuthenticatedMedia
+                          url={j.photoDataUrl}
+                          fileName={j.photoName}
+                          alt={j.activity}
+                          className="w-full max-h-40 object-cover rounded-xl border border-slate-200"
+                        />
+                      )}
                     </div>
                   ))
                 )}
@@ -313,7 +660,7 @@ export function PembimbingSiswa({
                   studentDetailData.stuLeaves.map((l) => (
                     <div
                       key={l.id}
-                      className="rounded-xl border border-slate-200 p-3.5 space-y-1.5"
+                      className="rounded-xl border border-slate-200 p-3.5 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <StatusBadge status={l.type} size="xs" />
@@ -324,6 +671,14 @@ export function PembimbingSiswa({
                         {l.endDate !== l.startDate ? ` – ${formatIndonesianDate(l.endDate)}` : ''}
                       </p>
                       <p className="text-xs text-slate-700">{l.reason}</p>
+                      {l.attachmentPreviewUrl && (
+                        <AuthenticatedMedia
+                          url={l.attachmentPreviewUrl}
+                          fileName={l.attachmentName}
+                          alt={`Bukti ${l.type}`}
+                          className="w-full max-h-40 object-cover rounded-xl border border-slate-200"
+                        />
+                      )}
                     </div>
                   ))
                 )}

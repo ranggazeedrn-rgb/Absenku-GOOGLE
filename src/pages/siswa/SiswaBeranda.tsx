@@ -1,7 +1,14 @@
-import { useEffect, useState } from 'react';
-import { Bell } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Award, Bell, Building2, CalendarRange, FileDown } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
-import { getWibTimeParts } from '../../utils/attendanceLogic.js';
+import {
+  formatIndonesianDate,
+  getStudentLocationName,
+  getWibTimeParts,
+  summarizeAttendanceByStatus,
+} from '../../utils/attendanceLogic.js';
+import { calculatePklProgress, scoreToGrade } from '../../utils/pklEvaluation.js';
+import { exportEvaluationPdf } from '../../utils/reportExport.js';
 import { AvatarMenu } from '../../components/layout/TopHeader.js';
 
 export function SiswaBeranda({
@@ -11,7 +18,19 @@ export function SiswaBeranda({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, notifications } = useApp();
+  const {
+    currentUser,
+    users,
+    locations,
+    cohorts,
+    placements,
+    holidays,
+    attendance,
+    evaluations,
+    notifications,
+    todayIso,
+    showToast,
+  } = useApp();
   const [wib, setWib] = useState(() => getWibTimeParts());
 
   useEffect(() => {
@@ -25,9 +44,58 @@ export function SiswaBeranda({
     (n) => n.userId === currentUser?.id && !n.read
   ).length;
 
+  const pklContext = useMemo(() => {
+    if (!currentUser) return null;
+    const placement = placements.find((p) => p.studentId === currentUser.id);
+    const cohort =
+      cohorts.find((c) => c.id === currentUser.cohortId) ??
+      cohorts.find((c) => c.status === 'aktif') ??
+      cohorts[0];
+
+    const startDate = placement?.startDate ?? cohort?.startDate ?? '';
+    const endDate = placement?.endDate ?? cohort?.endDate ?? '';
+    const holidayDates = holidays.map((h) => h.date);
+    const progress =
+      startDate && endDate
+        ? calculatePklProgress(startDate, endDate, todayIso, holidayDates)
+        : null;
+
+    const myEval = evaluations.find(
+      (ev) => ev.studentId === currentUser.id && ev.status === 'final'
+    );
+    const myAttendance = attendance.filter((a) => a.studentId === currentUser.id);
+    const attRate = summarizeAttendanceByStatus(myAttendance).attendanceRate;
+    const supervisor = users.find((u) => u.id === currentUser.pembimbingId);
+    const unitName = getStudentLocationName(currentUser, locations);
+
+    return {
+      cohortName: cohort?.name ?? 'Angkatan PKL Aktif',
+      startDate,
+      endDate,
+      progress,
+      evaluation: myEval,
+      attRate,
+      supervisorName: supervisor?.name ?? 'Pembimbing Lapangan',
+      unitName,
+    };
+  }, [currentUser, placements, cohorts, holidays, evaluations, attendance, users, locations, todayIso]);
+
+  const handleDownloadEvaluationPdf = () => {
+    if (!currentUser || !pklContext?.evaluation) return;
+    exportEvaluationPdf({
+      student: currentUser,
+      supervisorName: pklContext.supervisorName,
+      unitName: pklContext.unitName,
+      cohortName: pklContext.cohortName,
+      evaluation: pklContext.evaluation,
+      attendanceRate: pklContext.attRate,
+    });
+    showToast('Lembar Penilaian Akhir PKL (PDF) berhasil diunduh.');
+  };
+
   return (
     <div className="min-h-dvh flex flex-col justify-between pb-floating-nav">
-      {/* Top-right corner: ONLY bell icon (with badge) and avatar */}
+      {/* Top-right corner: bell icon (with badge) and avatar */}
       <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 flex items-center justify-end gap-1.5">
         <button
           type="button"
@@ -49,26 +117,142 @@ export function SiswaBeranda({
         <AvatarMenu onOpenProfile={onOpenProfile} compact />
       </div>
 
-      {/* Center: ONLY large ticking WIB digital clock and full Indonesian date */}
-      <main className="flex-1 flex flex-col items-center justify-center px-6 text-center select-none">
-        <div
-          data-testid="siswa-clock"
-          className="tabular-nums font-extrabold tracking-tight text-slate-900 text-[clamp(3.25rem,13vw,6.25rem)] leading-none"
-        >
-          {wib.timeFormatted}
+      {/* Center: Large ticking WIB digital clock + full Indonesian date */}
+      <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-6 space-y-8">
+        <div className="text-center select-none">
+          <div
+            data-testid="siswa-clock"
+            className="tabular-nums font-extrabold tracking-tight text-slate-900 text-[clamp(3.25rem,12vw,5.75rem)] leading-none"
+          >
+            {wib.timeFormatted}
+          </div>
+          <div className="mt-2 text-base sm:text-lg font-bold tracking-wide text-brand-600">
+            WIB
+          </div>
+          <p
+            data-testid="siswa-date"
+            className="mt-3 text-base sm:text-xl font-medium text-slate-600"
+          >
+            {wib.fullDateIndonesian}
+          </p>
         </div>
-        <div className="mt-2 text-base sm:text-lg font-bold tracking-wide text-brand-600">
-          WIB
-        </div>
-        <p
-          data-testid="siswa-date"
-          className="mt-4 text-base sm:text-xl font-medium text-slate-600"
-        >
-          {wib.fullDateIndonesian}
-        </p>
+
+        {/* Compact PKL Progress & Final Evaluation Cards */}
+        {pklContext && (
+          <div className="w-full max-w-xl space-y-3">
+            {pklContext.progress && pklContext.progress.totalWorkingDays > 0 && (
+              <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <CalendarRange className="w-4 h-4 text-brand-600 shrink-0" />
+                    <span>Progres Masa PKL</span>
+                  </div>
+                  <span className="text-xs font-extrabold text-brand-700 tabular-nums">
+                    {pklContext.progress.progressPercent}%
+                  </span>
+                </div>
+
+                <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className="h-full bg-brand-600 rounded-full transition-all duration-500"
+                    style={{ width: `${pklContext.progress.progressPercent}%` }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-600 tabular-nums">
+                  <span>
+                    Hari ke-<strong>{pklContext.progress.elapsedWorkingDays}</strong> dari{' '}
+                    <strong>{pklContext.progress.totalWorkingDays}</strong> hari kerja
+                  </span>
+                  <span className="text-slate-500">
+                    {pklContext.progress.isCompleted
+                      ? 'Masa PKL selesai'
+                      : `Sisa ${pklContext.progress.remainingWorkingDays} hari kerja`}
+                  </span>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 truncate">
+                    <Building2 className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                    {pklContext.unitName}
+                  </span>
+                  {pklContext.startDate && pklContext.endDate && (
+                    <span className="tabular-nums">
+                      {formatIndonesianDate(pklContext.startDate, true)} –{' '}
+                      {formatIndonesianDate(pklContext.endDate, true)}
+                    </span>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {pklContext.evaluation && (
+              <section className="bg-white rounded-2xl border border-emerald-200/80 shadow-xs p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                      <Award className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">Nilai Akhir PKL Terbit</h2>
+                      <p className="text-xs text-slate-500">
+                        Dinilai oleh {pklContext.supervisorName}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <span className="text-2xl font-extrabold text-brand-700 leading-none block">
+                      {pklContext.evaluation.finalScore.toFixed(1)}
+                    </span>
+                    <span className="text-[11px] font-bold text-emerald-700">
+                      Predikat {pklContext.evaluation.grade} ·{' '}
+                      {scoreToGrade(pklContext.evaluation.finalScore).predicate}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  {[
+                    { label: 'Disiplin', val: pklContext.evaluation.disciplineScore },
+                    { label: 'Sikap', val: pklContext.evaluation.attitudeScore },
+                    { label: 'Kinerja', val: pklContext.evaluation.performanceScore },
+                    { label: 'Laporan', val: pklContext.evaluation.reportScore },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-xl bg-slate-50 border border-slate-200/70 py-2 px-1"
+                    >
+                      <span className="text-[10px] font-medium text-slate-500 block">
+                        {item.label}
+                      </span>
+                      <span className="text-sm font-extrabold text-slate-900 tabular-nums">
+                        {item.val}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {pklContext.evaluation.notes && (
+                  <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 rounded-xl px-3 py-2">
+                    &ldquo;{pklContext.evaluation.notes}&rdquo;
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleDownloadEvaluationPdf}
+                  className="w-full min-h-[42px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>Unduh Lembar Nilai PKL (PDF)</span>
+                </button>
+              </section>
+            )}
+          </div>
+        )}
       </main>
 
-      <div aria-hidden="true" className="h-6" />
+      <div aria-hidden="true" className="h-4" />
     </div>
   );
 }

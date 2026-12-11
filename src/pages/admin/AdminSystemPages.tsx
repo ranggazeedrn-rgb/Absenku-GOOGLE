@@ -133,15 +133,19 @@ export function AdminPengaturan({
 }) {
   const { settings, updateSettings } = useApp();
   const [allowManual, setAllowManual] = useState(settings.allowManualAttendance);
+  const [requireGeofence, setRequireGeofence] = useState(Boolean(settings.requireGeofence));
+  const [requireDynamicQr, setRequireDynamicQr] = useState(Boolean(settings.requireDynamicQr));
   const [workStart, setWorkStart] = useState(settings.defaultWorkStart);
   const [workEnd, setWorkEnd] = useState(settings.defaultWorkEnd);
   const [tolerance, setTolerance] = useState(String(settings.defaultToleranceMinutes));
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    updateSettings({
+    void updateSettings({
       ...settings,
       allowManualAttendance: allowManual,
+      requireGeofence,
+      requireDynamicQr,
       defaultWorkStart: workStart,
       defaultWorkEnd: workEnd,
       defaultToleranceMinutes: Number(tolerance) || 15,
@@ -152,7 +156,7 @@ export function AdminPengaturan({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Pengaturan Sistem"
-        subtitle="Konfigurasi kebijakan absensi barcode dan jam kerja default"
+        subtitle="Konfigurasi kebijakan presensi QR dinamis, radius GPS, dan jam kerja default"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -184,6 +188,60 @@ export function AdminPengaturan({
               <span
                 className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-xs transition-transform ${
                   allowManual ? 'translate-x-7' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Wajib Verifikasi Radius GPS (Geofencing)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menolak presensi masuk/pulang jika koordinat GPS perangkat berada di luar radius unit kerja yang ditetapkan.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={requireGeofence}
+              aria-label="Toggle wajib verifikasi radius GPS"
+              onClick={() => setRequireGeofence((v) => !v)}
+              className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-brand-600 ${
+                requireGeofence ? 'bg-brand-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-xs transition-transform ${
+                  requireGeofence ? 'translate-x-7' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Wajib QR Dinamis Layar Kios (Anti Titip Absen)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Hanya menerima QR terenkripsi yang berotasi setiap 45 detik dari Layar Kios unit kerja (menonaktifkan stiker barcode statis).
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={requireDynamicQr}
+              aria-label="Toggle wajib QR dinamis kios"
+              onClick={() => setRequireDynamicQr((v) => !v)}
+              className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-brand-600 ${
+                requireDynamicQr ? 'bg-brand-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-xs transition-transform ${
+                  requireDynamicQr ? 'translate-x-7' : 'translate-x-1'
                 }`}
               />
             </button>

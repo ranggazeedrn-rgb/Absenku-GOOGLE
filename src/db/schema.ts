@@ -98,6 +98,10 @@ export const attendanceRecords = pgTable('attendance_records', {
   checkOutBarcode: text('check_out_barcode'),
   isManual: boolean('is_manual').default(false),
   manualReason: text('manual_reason'),
+  checkInLat: doublePrecision('check_in_lat'),
+  checkInLng: doublePrecision('check_in_lng'),
+  distanceMeters: integer('distance_meters'),
+  verificationMethod: text('verification_method'),
 });
 
 export const journals = pgTable('journals', {
@@ -160,4 +164,62 @@ export const appSettings = pgTable('app_settings', {
   defaultWorkEnd: text('default_work_end').notNull().default('16:00'),
   defaultToleranceMinutes: integer('default_tolerance_minutes').notNull().default(15),
   maxAttachmentMb: integer('max_attachment_mb').notNull().default(2),
+  requireGeofence: boolean('require_geofence').notNull().default(false),
+  requireDynamicQr: boolean('require_dynamic_qr').notNull().default(false),
+});
+
+export const pklEvaluations = pgTable('pkl_evaluations', {
+  id: text('id').primaryKey(),
+  studentId: text('student_id').notNull().unique(),
+  pembimbingId: text('pembimbing_id').notNull(),
+  cohortId: text('cohort_id'),
+  disciplineScore: integer('discipline_score').notNull(),
+  attitudeScore: integer('attitude_score').notNull(),
+  performanceScore: integer('performance_score').notNull(),
+  reportScore: integer('report_score').notNull(),
+  finalScore: doublePrecision('final_score').notNull(),
+  grade: text('grade').notNull(),
+  notes: text('notes'),
+  status: text('status').notNull().default('draft'), // 'draft' | 'final'
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const fileAttachments = pgTable('file_attachments', {
+  id: text('id').primaryKey(),
+  ownerUserId: text('owner_user_id').notNull(),
+  category: text('category').notNull(), // 'journal' | 'leave'
+  fileName: text('file_name').notNull(),
+  mimeType: text('mime_type').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  dataBase64: text('data_base64').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+export const passwordResetRequests = pgTable('password_reset_requests', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  email: text('email').notNull(),
+  tokenHash: text('token_hash'),
+  status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'completed' | 'rejected'
+  expiresAt: text('expires_at'),
+  createdAt: text('created_at').notNull(),
+  resolvedBy: text('resolved_by'),
+  resolvedAt: text('resolved_at'),
+});
+
+export const unitQrTokens = pgTable('unit_qr_tokens', {
+  id: text('id').primaryKey(),
+  workUnitId: text('work_unit_id')
+    .notNull()
+    .references(() => workUnits.id, { onDelete: 'cascade' }),
+  token: text('token').notNull().unique(),
+  label: text('label').notNull(),
+  durationMode: text('duration_mode').notNull(), // '1_hour' | 'today' | 'dynamic_45s' | 'permanent'
+  expiresAt: text('expires_at'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdById: text('created_by_id').notNull(),
+  createdByName: text('created_by_name').notNull(),
+  createdByRole: text('created_by_role').notNull(), // 'admin' | 'pembimbing'
+  revokedByName: text('revoked_by_name'),
+  createdAt: timestamp('created_at').defaultNow(),
 });

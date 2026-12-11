@@ -1,31 +1,69 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.js';
 
 declare global {
   var _postgresPool: Pool | undefined;
+  var _drizzleDb: NodePgDatabase<typeof schema> | undefined;
 }
 
-export const createPool = () => {
+export const createPool = (): Pool => {
   if (!global._postgresPool) {
     const databaseUrl = process.env['DATABASE_URL'];
-    if (!databaseUrl) {
-      throw new Error('DATABASE_URL must be set in environment variables.');
+    const sqlHost = process.env['SQL_HOST'];
+    const sqlUser = process.env['SQL_USER'];
+    const sqlPassword = process.env['SQL_PASSWORD'];
+    const sqlDbName = process.env['SQL_DB_NAME'];
+
+    if (databaseUrl) {
+      const isProduction = process.env['NODE_ENV'] === 'production';
+      const requiresSsl =
+        isProduction ||
+        databaseUrl.includes('sslmode=require') ||
+        databaseUrl.includes('neon.tech');
+
+      global._postgresPool = new Pool({
+        connectionString: databaseUrl,
+        max: 8,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 15000,
+        ssl: requiresSsl ? { rejectUnauthorized: false } : false,
+      });
+    } else if (sqlHost && sqlUser && sqlDbName) {
+      global._postgresPool = new Pool({
+        host: sqlHost,
+        user: sqlUser,
+        password: sqlPassword,
+        database: sqlDbName,
+        max: 8,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 15000,
+        ssl: false,
+      });
+    } else {
+      throw new Error(
+        'Database configuration missing: set DATABASE_URL (Neon/Postgres) or SQL_HOST/SQL_USER/SQL_DB_NAME (Cloud SQL).'
+      );
     }
-    const isProduction = process.env['NODE_ENV'] === 'production';
-    global._postgresPool = new Pool({
-      connectionString: databaseUrl,
-      max: 10,
-      connectionTimeoutMillis: 15000,
-      ssl: isProduction ? { rejectUnauthorized: false } : false,
-    });
 
     global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+      console.error('Unexpected error on idle SQL pool client (handled):', err instanceof Error ? err.message : err);
     });
   }
   return global._postgresPool;
 };
 
-const pool = createPool();
-export const db = drizzle(pool, { schema });
+function getDb(): NodePgDatabase<typeof schema> {
+  if (!global._drizzleDb) {
+    global._drizzleDb = drizzle(createPool(), { schema });
+  }
+  return global._drizzleDb;
+}
+
+export const db: NodePgDatabase<typeof schema> = new Proxy({} as NodePgDatabase<typeof schema>, {
+  get(_target, prop, receiver) {
+    const instance = getDb();
+    const value = Reflect.get(instance, prop, receiver);
+    return typeof value === 'function' ? value.bind(instance) : value;
+  },
+});

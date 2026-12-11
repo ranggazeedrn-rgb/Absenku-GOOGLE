@@ -8,8 +8,8 @@ import {
   Home,
   LayoutDashboard,
   MoreHorizontal,
+  QrCode,
   ScanLine,
-  UserCircle2,
   Users,
 } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
@@ -26,6 +26,7 @@ export type NavTabId =
   | 'pembimbing-beranda'
   | 'pembimbing-siswa'
   | 'pembimbing-verifikasi'
+  | 'pembimbing-qr'
   | 'pembimbing-rekap'
   | 'pembimbing-profil'
   // Admin
@@ -130,28 +131,26 @@ export function FloatingNav({
     if (role === 'pembimbing') {
       const base: NavItemDef[] = [
         { id: 'pembimbing-beranda', label: 'Beranda', Icon: Home },
-        { id: 'pembimbing-siswa', label: 'Siswa PKL', Icon: Users },
+        { id: 'pembimbing-siswa', label: 'Siswa', Icon: Users },
         {
           id: 'pembimbing-verifikasi',
           label: 'Verifikasi',
           Icon: CheckSquare,
           badgeCount: pendingVerificationCount,
         },
+        { id: 'pembimbing-qr', label: 'QR Absen', Icon: QrCode },
         { id: 'pembimbing-rekap', label: 'Rekap', Icon: FileSpreadsheet },
-        { id: 'pembimbing-profil', label: 'Profil', Icon: UserCircle2 },
       ];
       const filtered = base.filter((it) => can(it.id as PermissionKey));
       for (const extra of extraAdminTabs) {
         if (filtered.length < 6 && !filtered.some((it) => it.id === extra.id)) {
-          const profilIdx = filtered.findIndex((it) => it.id === 'pembimbing-profil');
-          if (profilIdx >= 0) filtered.splice(profilIdx, 0, extra);
-          else filtered.push(extra);
+          filtered.push(extra);
         }
       }
       if (hasAnyAdminSubpage && filtered.length < 6) {
         filtered.push({ id: 'admin-lainnya', label: 'Lainnya', Icon: MoreHorizontal });
       }
-      return filtered.length > 0 ? filtered : [base[base.length - 1]];
+      return filtered.length > 0 ? filtered : [base[0]];
     }
 
     const adminCandidates: NavItemDef[] = [
@@ -313,7 +312,7 @@ export function FloatingNav({
     <MotionConfig reducedMotion="user">
       <nav
         aria-label="Navigasi utama"
-        className="fixed left-1/2 -translate-x-1/2 z-40 floating-nav-bottom w-[calc(100%-1.5rem)] max-w-[28rem] select-none touch-none"
+        className="lg:hidden fixed left-1/2 -translate-x-1/2 z-40 floating-nav-bottom w-[calc(100%-1.5rem)] max-w-[28rem] select-none touch-none"
       >
         <div className="liquid-glass-nav rounded-full px-1.5 py-1.5 relative">
           {/* Inner track with pointer hold + drag detection */}

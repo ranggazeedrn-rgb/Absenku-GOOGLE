@@ -66,6 +66,12 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     group: 'Menu Pembimbing',
   },
   {
+    key: 'pembimbing-qr',
+    label: 'QR Absensi Unit Kerja',
+    description: 'Membuat QR Code presensi untuk unit kerja bimbingan serta memantau log QR.',
+    group: 'Menu Pembimbing',
+  },
+  {
     key: 'pembimbing-profil',
     label: 'Profil Pembimbing',
     description: 'Mengakses halaman profil dan pengaturan kata sandi pembimbing.',
@@ -176,6 +182,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'pembimbing-siswa',
     'pembimbing-verifikasi',
     'pembimbing-rekap',
+    'pembimbing-qr',
     'pembimbing-profil',
     'action.verify_submissions',
     'action.export_reports',
@@ -221,6 +228,7 @@ export const INITIAL_ROLES: CustomRole[] = [
       'pembimbing-siswa',
       'pembimbing-verifikasi',
       'pembimbing-rekap',
+      'pembimbing-qr',
       'pembimbing-profil',
       'admin-laporan',
       'action.verify_submissions',
@@ -260,6 +268,14 @@ export function resolveEffectivePermissions(
   const basePerms = assigned ? assigned.permissions : DEFAULT_ROLE_PERMISSIONS[user.role];
   const resolved = new Set<PermissionKey>(basePerms);
 
+  // Ensure existing seeded pembimbing/admin system roles automatically include newly added pembimbing-qr
+  if (
+    user.role === 'pembimbing' &&
+    (!assigned || assigned.id === 'role-pembimbing' || assigned.id === 'role-koordinator-unit')
+  ) {
+    resolved.add('pembimbing-qr');
+  }
+
   if (user.permissionOverrides) {
     for (const key of user.permissionOverrides.grant ?? []) {
       resolved.add(key);
@@ -274,6 +290,7 @@ export function resolveEffectivePermissions(
     resolved.add('admin-peran');
     resolved.add('action.manage_roles');
     resolved.add('admin-dasbor');
+    resolved.add('pembimbing-qr');
   }
 
   return resolved;

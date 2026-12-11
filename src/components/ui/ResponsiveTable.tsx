@@ -1,4 +1,6 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { SMOOTH_EASE } from './MotionPrimitives.js';
 
 export interface ColumnDef<T> {
   key: string;
@@ -26,13 +28,29 @@ export function ResponsiveTable<T>({
     <>
       {/* Mobile cards (< 768px) */}
       <div className="md:hidden space-y-2.5">
-        {data.map((item) => (
-          <div key={keyExtractor(item)}>{renderMobileCard(item)}</div>
+        {data.map((item, idx) => (
+          <motion.div
+            key={keyExtractor(item)}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: 0.22,
+              delay: Math.min(idx * 0.025, 0.18),
+              ease: SMOOTH_EASE,
+            }}
+          >
+            {renderMobileCard(item)}
+          </motion.div>
         ))}
       </div>
 
       {/* Tablet/Desktop table (>= 768px) */}
-      <div className="hidden md:block bg-white rounded-2xl shadow-xs border border-slate-200/70 overflow-hidden">
+      <motion.div
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: SMOOTH_EASE }}
+        className="hidden md:block bg-white rounded-2xl shadow-xs border border-slate-200/70 overflow-hidden"
+      >
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -56,8 +74,8 @@ export function ResponsiveTable<T>({
                   onClick={onRowClick ? () => onRowClick(item) : undefined}
                   className={
                     onRowClick
-                      ? 'hover:bg-slate-50/80 cursor-pointer transition-colors'
-                      : 'hover:bg-slate-50/40 transition-colors'
+                      ? 'hover:bg-brand-50/35 cursor-pointer transition-colors duration-150'
+                      : 'hover:bg-slate-50/60 transition-colors duration-150'
                   }
                 >
                   {columns.map((col) => (
@@ -75,7 +93,7 @@ export function ResponsiveTable<T>({
             </tbody>
           </table>
         </div>
-      </div>
+      </motion.div>
     </>
   );
 }

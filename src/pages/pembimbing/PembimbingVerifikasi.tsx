@@ -1,5 +1,14 @@
 import { useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, Clock, FileCheck, XCircle } from 'lucide-react';
+import {
+  BookOpen,
+  CheckCircle2,
+  CheckSquare,
+  Clock,
+  FileCheck,
+  RotateCcw,
+  Square,
+  XCircle,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import type { JournalEntry, LeaveRequest } from '../../types/absenku.js';
 import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
@@ -8,6 +17,7 @@ import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { BottomSheet } from '../../components/ui/BottomSheet.js';
 import { Dialog } from '../../components/ui/Dialog.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
+import { AuthenticatedMedia } from '../../components/ui/AuthenticatedMedia.js';
 
 export function PembimbingVerifikasi({
   onOpenNotifications,
@@ -16,13 +26,28 @@ export function PembimbingVerifikasi({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, users, journals, leaves, reviewJournal, reviewLeave } = useApp();
+  const {
+    currentUser,
+    users,
+    journals,
+    leaves,
+    reviewJournal,
+    bulkReviewJournals,
+    reviewLeave,
+  } = useApp();
 
   const [activeTab, setActiveTab] = useState<'jurnal' | 'izin'>('jurnal');
   const [selectedJournal, setSelectedJournal] = useState<JournalEntry | null>(null);
   const [selectedLeave, setSelectedLeave] = useState<LeaveRequest | null>(null);
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState('');
+
+  // Bulk selection state for pending journals
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkReviseOpen, setBulkReviseOpen] = useState(false);
+  const [bulkNote, setBulkNote] = useState('');
+  const [bulkNoteError, setBulkNoteError] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
@@ -44,6 +69,19 @@ export function PembimbingVerifikasi({
     [journals, currentUser?.id]
   );
 
+  const pendingJournals = useMemo(
+    () => myJournals.filter((j) => j.status === 'menunggu'),
+    [myJournals]
+  );
+
+  const validSelectedIds = useMemo(() => {
+    const pendingSet = new Set(pendingJournals.map((j) => j.id));
+    return selectedIds.filter((id) => pendingSet.has(id));
+  }, [selectedIds, pendingJournals]);
+
+  const allPendingSelected =
+    pendingJournals.length > 0 && validSelectedIds.length === pendingJournals.length;
+
   const myLeaves = useMemo(
     () =>
       leaves
@@ -56,10 +94,64 @@ export function PembimbingVerifikasi({
     [leaves, currentUser?.id]
   );
 
-  const pendingJurnalCount = myJournals.filter((j) => j.status === 'menunggu').length;
+  const pendingJurnalCount = pendingJournals.length;
   const pendingIzinCount = myLeaves.filter((l) => l.status === 'menunggu').length;
 
   const getStudent = (id: string) => users.find((u) => u.id === id);
+
+  const toggleSelectJournal = (journalId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(journalId) ? prev.filter((id) => id !== journalId) : [...prev, journalId]
+    );
+  };
+
+  const toggleSelectAllPending = () => {
+    if (allPendingSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(pendingJournals.map((j) => j.id));
+    }
+  };
+
+  const handleBulkApprove = () => {
+    if (validSelectedIds.length === 0) return;
+    setConfirmState({
+      open: true,
+      title: `Setujui ${validSelectedIds.length} Jurnal Sekaligus?`,
+      description:
+        'Semua jurnal menunggu yang Anda pilih akan diubah menjadi Disetujui dan mahasiswa terkait akan menerima notifikasi.',
+      tone: 'primary',
+      action: async () => {
+        setBulkBusy(true);
+        try {
+          const ok = await bulkReviewJournals(validSelectedIds, 'disetujui');
+          if (ok) setSelectedIds([]);
+        } finally {
+          setBulkBusy(false);
+        }
+      },
+    });
+  };
+
+  const handleBulkReviseSubmit = async () => {
+    if (validSelectedIds.length === 0) return;
+    if (bulkNote.trim().length < 5) {
+      setBulkNoteError('Catatan revisi wajib diisi minimal 5 karakter.');
+      return;
+    }
+    setBulkNoteError('');
+    setBulkBusy(true);
+    try {
+      const ok = await bulkReviewJournals(validSelectedIds, 'revisi', bulkNote.trim());
+      if (ok) {
+        setSelectedIds([]);
+        setBulkNote('');
+        setBulkReviseOpen(false);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const handleOpenJournal = (j: JournalEntry) => {
     setSelectedJournal(j);
@@ -89,7 +181,7 @@ export function PembimbingVerifikasi({
           : 'Siswa akan diminta memperbaiki jurnal sesuai catatan yang Anda tulis.',
       tone: decision === 'disetujui' ? 'primary' : 'danger',
       action: () => {
-        reviewJournal(selectedJournal.id, decision, note);
+        void reviewJournal(selectedJournal.id, decision, note);
         setSelectedJournal(null);
       },
     });
@@ -111,7 +203,7 @@ export function PembimbingVerifikasi({
           : 'Pengajuan akan ditolak beserta alasan penolakan Anda.',
       tone: decision === 'disetujui' ? 'primary' : 'danger',
       action: () => {
-        reviewLeave(selectedLeave.id, decision, note);
+        void reviewLeave(selectedLeave.id, decision, note);
         setSelectedLeave(null);
       },
     });
@@ -163,6 +255,60 @@ export function PembimbingVerifikasi({
           </button>
         </div>
 
+        {/* Bulk Action Toolbar for Pending Journals */}
+        {activeTab === 'jurnal' && pendingJournals.length > 0 && (
+          <div className="bg-white rounded-2xl p-3 sm:p-3.5 shadow-xs border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={toggleSelectAllPending}
+              className="min-h-[40px] px-2.5 rounded-xl hover:bg-slate-50 inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-700 self-start sm:self-auto"
+            >
+              {allPendingSelected ? (
+                <CheckSquare className="w-4 h-4 text-brand-600 shrink-0" />
+              ) : (
+                <Square className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+              <span>
+                Pilih Semua Menunggu ({pendingJournals.length})
+              </span>
+            </button>
+
+            {validSelectedIds.length > 0 ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-semibold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-lg tabular-nums">
+                  {validSelectedIds.length} dipilih
+                </span>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => {
+                    setBulkNote('');
+                    setBulkNoteError('');
+                    setBulkReviseOpen(true);
+                  }}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Minta Revisi ({validSelectedIds.length})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={handleBulkApprove}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Setujui Terpilih ({validSelectedIds.length})</span>
+                </button>
+              </div>
+            ) : (
+              <span className="text-xs text-slate-500 px-1">
+                Centang jurnal berstatus menunggu untuk verifikasi massal
+              </span>
+            )}
+          </div>
+        )}
+
         {/* List */}
         {activeTab === 'jurnal' ? (
           myJournals.length === 0 ? (
@@ -175,29 +321,56 @@ export function PembimbingVerifikasi({
             <div className="space-y-3">
               {myJournals.map((j) => {
                 const stu = getStudent(j.studentId);
+                const isPending = j.status === 'menunggu';
+                const isChecked = validSelectedIds.includes(j.id);
                 return (
-                  <button
+                  <div
                     key={j.id}
-                    type="button"
-                    onClick={() => handleOpenJournal(j)}
-                    className="w-full text-left bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 hover:border-brand-300 transition-colors space-y-2"
+                    className={`bg-white rounded-2xl shadow-xs border transition-colors flex items-stretch overflow-hidden ${
+                      isChecked
+                        ? 'border-brand-400 bg-brand-50/20'
+                        : 'border-slate-200/70 hover:border-brand-300'
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-brand-700 truncate">
-                          {stu?.name ?? 'Mahasiswa'} · {stu?.kelas ?? ''}
-                        </p>
-                        <h3 className="text-sm sm:text-base font-bold text-slate-900 mt-0.5">
-                          {j.activity}
-                        </h3>
+                    {isPending && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectJournal(j.id)}
+                        aria-label={`Pilih jurnal ${j.activity} milik ${stu?.name ?? 'Mahasiswa'}`}
+                        aria-pressed={isChecked}
+                        className="w-12 shrink-0 flex items-center justify-center border-r border-slate-100 hover:bg-slate-50 transition-colors"
+                      >
+                        {isChecked ? (
+                          <CheckSquare className="w-5 h-5 text-brand-600" />
+                        ) : (
+                          <Square className="w-5 h-5 text-slate-400" />
+                        )}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenJournal(j)}
+                      className="flex-1 min-w-0 text-left p-4 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-brand-700 truncate">
+                            {stu?.name ?? 'Mahasiswa'} · {stu?.kelas ?? ''}
+                          </p>
+                          <h3 className="text-sm sm:text-base font-bold text-slate-900 mt-0.5">
+                            {j.activity}
+                          </h3>
+                        </div>
+                        <StatusBadge status={j.status} size="xs" />
                       </div>
-                      <StatusBadge status={j.status} size="xs" />
-                    </div>
-                    <p className="text-xs text-slate-600 line-clamp-2">{j.description}</p>
-                    <p className="text-[11px] text-slate-500">
-                      {formatIndonesianDate(j.date)} · {j.durationMinutes} menit
-                    </p>
-                  </button>
+                      <p className="text-xs text-slate-600 line-clamp-2">{j.description}</p>
+                      <p className="text-[11px] text-slate-500 tabular-nums">
+                        {formatIndonesianDate(j.date)} · {j.durationMinutes} menit
+                        {j.photoName ? ` · Lampiran: ${j.photoName}` : ''}
+                      </p>
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -242,6 +415,45 @@ export function PembimbingVerifikasi({
         )}
       </main>
 
+      {/* Bulk Revision Note Sheet */}
+      <BottomSheet
+        open={bulkReviseOpen}
+        onClose={() => {
+          if (!bulkBusy) setBulkReviseOpen(false);
+        }}
+        title={`Minta Revisi (${validSelectedIds.length} Jurnal)`}
+        subtitle="Catatan ini akan dikirim ke seluruh mahasiswa pada jurnal terpilih"
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="bulk-revise-note" className="block text-xs font-bold text-slate-700">
+              Catatan Revisi Bersama (minimal 5 karakter)
+            </label>
+            <textarea
+              id="bulk-revise-note"
+              rows={3}
+              value={bulkNote}
+              onChange={(e) => {
+                setBulkNote(e.target.value);
+                if (bulkNoteError) setBulkNoteError('');
+              }}
+              placeholder="Contoh: Mohon lengkapi rincian langkah kerja dan lampirkan dokumentasi kegiatan."
+              className="w-full p-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+            />
+            {bulkNoteError && <p className="text-xs font-medium text-rose-600">{bulkNoteError}</p>}
+          </div>
+
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onClick={() => void handleBulkReviseSubmit()}
+            className="w-full min-h-[48px] rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-bold transition-colors"
+          >
+            {bulkBusy ? 'Memproses...' : `Kirim Permintaan Revisi (${validSelectedIds.length})`}
+          </button>
+        </div>
+      </BottomSheet>
+
       {/* Journal Detail Sheet */}
       <BottomSheet
         open={Boolean(selectedJournal)}
@@ -272,10 +484,10 @@ export function PembimbingVerifikasi({
             </div>
 
             {selectedJournal.photoDataUrl && (
-              <img
-                src={selectedJournal.photoDataUrl}
+              <AuthenticatedMedia
+                url={selectedJournal.photoDataUrl}
+                fileName={selectedJournal.photoName}
                 alt={selectedJournal.activity}
-                className="w-full max-h-52 object-cover rounded-xl border border-slate-200"
               />
             )}
 
@@ -353,10 +565,10 @@ export function PembimbingVerifikasi({
             </div>
 
             {selectedLeave.attachmentPreviewUrl && (
-              <img
-                src={selectedLeave.attachmentPreviewUrl}
+              <AuthenticatedMedia
+                url={selectedLeave.attachmentPreviewUrl}
+                fileName={selectedLeave.attachmentName}
                 alt="Bukti pengajuan izin"
-                className="w-full max-h-52 object-cover rounded-xl border border-slate-200"
               />
             )}
 

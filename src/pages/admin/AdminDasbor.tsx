@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -7,6 +7,8 @@ import {
   FileSpreadsheet,
   FileWarning,
   QrCode,
+  Radio,
+  RefreshCw,
   ShieldCheck,
   UserPlus,
   Users,
@@ -20,10 +22,52 @@ import { buildWorkingDatesBeforeToday } from '../../data/mockData.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import {
   AttendanceStackedBarChart,
+  CheckInArrivalChart,
   HorizontalComparisonBarChart,
   StatusDonutChart,
+  type ArrivalBucketDatum,
 } from '../../components/ui/Charts.js';
+import {
+  AnimatedMetricValue,
+  StaggerContainer,
+  StaggerItem,
+} from '../../components/ui/MotionPrimitives.js';
 import { SkeletonDashboard } from '../../components/ui/StateViews.js';
+
+function formatWibClock(date: Date): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+function buildArrivalDistribution(
+  records: Array<{ date: string; checkInTime?: string }>,
+  todayIso: string
+): ArrivalBucketDatum[] {
+  const buckets = [
+    { slot: '< 07:30', count: 0, tone: '#0a7a5a' },
+    { slot: '07:30–08:00', count: 0, tone: '#10b981' },
+    { slot: '08:01–08:15', count: 0, tone: '#f59e0b' },
+    { slot: '> 08:15', count: 0, tone: '#f43f5e' },
+  ];
+
+  for (const r of records) {
+    if (r.date !== todayIso || !r.checkInTime) continue;
+    const [hStr, mStr] = r.checkInTime.split(':');
+    const mins = Number(hStr) * 60 + Number(mStr);
+    if (!Number.isFinite(mins)) continue;
+    if (mins < 7 * 60 + 30) buckets[0].count += 1;
+    else if (mins <= 8 * 60) buckets[1].count += 1;
+    else if (mins <= 8 * 60 + 15) buckets[2].count += 1;
+    else buckets[3].count += 1;
+  }
+
+  return buckets;
+}
 
 export function AdminDasbor({
   onOpenNotifications,
@@ -42,11 +86,28 @@ export function AdminDasbor({
     leaves,
     todayIso,
     isSimulatingLoad,
+    isSyncing,
+    refreshData,
     hasPermission,
   } = useApp();
 
   const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(30);
   const [unitFilter, setUnitFilter] = useState<string>('all');
+  const [liveSync, setLiveSync] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date>(() => new Date());
+
+  const handleManualSync = useCallback(async () => {
+    await refreshData();
+    setLastSyncedAt(new Date());
+  }, [refreshData]);
+
+  useEffect(() => {
+    if (!liveSync) return;
+    const timer = window.setInterval(() => {
+      void refreshData().then(() => setLastSyncedAt(new Date()));
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [liveSync, refreshData]);
 
   const students = useMemo(() => {
     const all = users.filter((u) => u.role === 'siswa');
@@ -72,6 +133,16 @@ export function AdminDasbor({
         (unitFilter === 'all' || a.locationId === unitFilter)
     );
   }, [attendance, trendDates, unitFilter]);
+
+  const todayArrivalBuckets = useMemo(
+    () => buildArrivalDistribution(scopedAttendance, todayIso),
+    [scopedAttendance, todayIso]
+  );
+
+  const todayCheckInTotal = useMemo(
+    () => todayArrivalBuckets.reduce((sum, b) => sum + b.count, 0),
+    [todayArrivalBuckets]
+  );
 
   const overallSummary = useMemo(
     () => summarizeAttendanceByStatus(scopedAttendance),
@@ -130,7 +201,7 @@ export function AdminDasbor({
       allowed: hasPermission('admin-pengguna'),
     },
     {
-      label: 'Unit Kerja & Barcode',
+      label: 'Unit Kerja & QR',
       Icon: QrCode,
       page: 'admin-lokasi' as const,
       allowed: hasPermission('admin-lokasi'),
@@ -159,7 +230,7 @@ export function AdminDasbor({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Dasbor Admin"
-        subtitle="Ringkasan PKL Kampus Universitas Mayasari Bakti"
+        subtitle="Pemantauan Kehadiran Real-Time Kampus Universitas Mayasari Bakti"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -169,50 +240,79 @@ export function AdminDasbor({
           <SkeletonDashboard />
         ) : (
           <>
-            {/* Interactive Filter Toolbar */}
+            {/* Interactive Filter & Live Sync Toolbar */}
             <section
               aria-label="Filter grafik dasbor"
               className="bg-white rounded-2xl p-3.5 shadow-xs border border-slate-200/70 flex flex-wrap items-center justify-between gap-3"
             >
-              <div className="inline-flex rounded-xl bg-slate-100 p-1">
-                {([7, 14, 30] as const).map((days) => (
-                  <button
-                    key={days}
-                    type="button"
-                    onClick={() => setRangeDays(days)}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
-                      rangeDays === days
-                        ? 'bg-white text-brand-700 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                  {([7, 14, 30] as const).map((days) => (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => setRangeDays(days)}
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors interactive-press ${
+                        rangeDays === days
+                          ? 'bg-white text-brand-700 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {days} Hari
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2 min-w-0">
+                  <label htmlFor="admin-unit-filter" className="text-xs font-semibold text-slate-500 shrink-0">
+                    Unit:
+                  </label>
+                  <select
+                    id="admin-unit-filter"
+                    value={unitFilter}
+                    onChange={(e) => setUnitFilter(e.target.value)}
+                    className="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 max-w-[220px]"
                   >
-                    {days} Hari
-                  </button>
-                ))}
+                    <option value="all">Semua Unit Kerja</option>
+                    {locations.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 min-w-0">
-                <label htmlFor="admin-unit-filter" className="text-xs font-semibold text-slate-500 shrink-0">
-                  Unit Kerja:
-                </label>
-                <select
-                  id="admin-unit-filter"
-                  value={unitFilter}
-                  onChange={(e) => setUnitFilter(e.target.value)}
-                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 max-w-[240px]"
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLiveSync((v) => !v)}
+                  aria-pressed={liveSync}
+                  className={`min-h-[36px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors interactive-press ${
+                    liveSync
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  <option value="all">Semua Unit Kerja</option>
-                  {locations.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>{liveSync ? 'Auto-Sync 30d' : 'Auto-Sync Nonaktif'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleManualSync()}
+                  disabled={isSyncing}
+                  aria-label="Segarkan statistik kehadiran sekarang"
+                  className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors interactive-press disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-brand-600' : ''}`} />
+                  <span className="tabular-nums">{formatWibClock(lastSyncedAt)} WIB</span>
+                </button>
               </div>
             </section>
 
             {/* KPI Cards */}
-            <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <StaggerContainer className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               {[
                 {
                   label: 'Mahasiswa PKL',
@@ -253,27 +353,27 @@ export function AdminDasbor({
               ].map((card) => {
                 const Icon = card.Icon;
                 return (
-                  <div
-                    key={card.label}
-                    className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 flex items-start justify-between gap-2"
-                  >
-                    <div>
-                      <span className="text-xs font-medium text-slate-500 block">
-                        {card.label}
-                      </span>
-                      <span className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1 block">
-                        {card.value}
-                      </span>
+                  <StaggerItem key={card.label}>
+                    <div className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 flex items-start justify-between gap-2 interactive-surface h-full">
+                      <div>
+                        <span className="text-xs font-medium text-slate-500 block">
+                          {card.label}
+                        </span>
+                        <AnimatedMetricValue
+                          value={card.value}
+                          className="text-2xl font-extrabold text-slate-900 mt-1"
+                        />
+                      </div>
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${card.tone}`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
                     </div>
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${card.tone}`}
-                    >
-                      <Icon className="w-4 h-4" />
-                    </div>
-                  </div>
+                  </StaggerItem>
                 );
               })}
-            </section>
+            </StaggerContainer>
 
             {/* Quick Action Shortcuts */}
             {shortcuts.length > 0 && (
@@ -282,48 +382,65 @@ export function AdminDasbor({
                 className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
               >
                 {shortcuts.map((sc) => {
-                const Icon = sc.Icon;
-                return (
-                  <button
-                    key={sc.page}
-                    type="button"
-                    onClick={() => onNavigate(sc.page)}
-                    className="min-h-[52px] px-4 py-3 rounded-2xl bg-white border border-slate-200/80 hover:border-brand-300 hover:bg-brand-50/40 shadow-xs flex items-center justify-between gap-2 text-left transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Icon className="w-4 h-4 text-brand-600 shrink-0" />
-                      <span className="text-xs sm:text-sm font-bold text-slate-800 truncate">
-                        {sc.label}
-                      </span>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
-                  </button>
-                );
-              })}
+                  const Icon = sc.Icon;
+                  return (
+                    <button
+                      key={sc.page}
+                      type="button"
+                      onClick={() => onNavigate(sc.page)}
+                      className="min-h-[52px] px-4 py-3 rounded-2xl bg-white border border-slate-200/80 hover:border-brand-300 hover:bg-brand-50/40 shadow-xs flex items-center justify-between gap-2 text-left transition-colors interactive-surface interactive-press"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 text-brand-600 shrink-0" />
+                        <span className="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                          {sc.label}
+                        </span>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })}
               </section>
             )}
 
             {/* Charts Row 1 */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <section className="lg:col-span-2 bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Tren Kehadiran {rangeDays} Hari Kerja
+                    Tren Kehadiran Real-Time ({rangeDays} Hari Kerja)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Ketuk status untuk menyaring atau beralih ke tampilan tren persentase (%)
+                    Grafik kombinasi status harian dan kurva rasio kehadiran (%) — ketuk filter untuk analisis
                   </p>
                 </div>
-                <AttendanceStackedBarChart data={trendSeries} height={240} />
+                <AttendanceStackedBarChart data={trendSeries} height={255} />
               </section>
 
-              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3">
+              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Gelombang Kedatangan Hari Ini
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Distribusi jam scan masuk mahasiswa ({todayCheckInTotal} tercatat)
+                    </p>
+                  </div>
+                </div>
+                <CheckInArrivalChart data={todayArrivalBuckets} height={225} />
+              </section>
+            </div>
+
+            {/* Charts Row 2 */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
                     Komposisi Status Kehadiran
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Ketuk segmen donat atau baris keterangan untuk menyorot detail proporsi
+                    Proporsi hadir, terlambat, izin, dan alpa selama {rangeDays} hari
                   </p>
                 </div>
                 <StatusDonutChart
@@ -336,17 +453,14 @@ export function AdminDasbor({
                   height={220}
                 />
               </section>
-            </div>
 
-            {/* Charts Row 2 */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3">
+              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
                     Kehadiran per Unit Kerja (%)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Perbandingan kedisiplinan antar unit kerja Kampus Universitas Mayasari Bakti
+                    Perbandingan kedisiplinan antar unit kerja Kampus UMB
                   </p>
                 </div>
                 <HorizontalComparisonBarChart
@@ -358,13 +472,13 @@ export function AdminDasbor({
                 />
               </section>
 
-              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3">
+              <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Jurnal &amp; Izin Menunggu per Pembimbing
+                    Antrean Verifikasi Pembimbing
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Antrean verifikasi aktif untuk setiap dosen pembimbing
+                    Jurnal dan pengajuan izin menunggu validasi dosen
                   </p>
                 </div>
                 <HorizontalComparisonBarChart

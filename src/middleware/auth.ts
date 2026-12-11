@@ -1,13 +1,13 @@
 import type { Request, Response, NextFunction } from 'express';
-import { adminAuth } from '../lib/firebase-admin.ts';
-import { verifySessionToken } from '../lib/security.ts';
+import { adminAuth } from '../lib/firebase-admin.js';
+import { verifySessionToken } from '../lib/security.js';
 import {
   ensureDatabaseSeeded,
   findUserById,
   getEffectivePermissionsForUser,
   upsertFirebaseUser,
-} from '../db/repository.ts';
-import type { PermissionKey, User, UserRole } from '../types/absenku.ts';
+} from '../db/repository.js';
+import type { PermissionKey, User, UserRole } from '../types/absenku.js';
 
 export interface AuthRequest extends Request {
   authUser?: User;

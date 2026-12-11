@@ -1,5 +1,5 @@
 import { desc, eq, or, sql } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db } from './index.js';
 import {
   appSettings,
   attendanceRecords,
@@ -13,7 +13,7 @@ import {
   roles,
   users,
   workUnits,
-} from './schema.ts';
+} from './schema.js';
 import {
   INITIAL_COHORTS,
   INITIAL_HOLIDAYS,
@@ -26,20 +26,20 @@ import {
   createInitialNotifications,
   createInitialPlacements,
   createInitialUsers,
-} from '../data/mockData.ts';
-import { hashPassword, verifyPassword } from '../lib/security.ts';
+} from '../data/mockData.js';
+import { hashPassword, verifyPassword } from '../lib/security.js';
 import {
   evaluateCheckInStatus,
   getWibTimeParts,
   validateScannedUnitBarcode,
-} from '../utils/attendanceLogic.ts';
+} from '../utils/attendanceLogic.js';
 import {
   ALL_PERMISSION_KEYS,
   DEFAULT_ROLE_PERMISSIONS,
   INITIAL_ROLES,
   getDefaultRoleIdForBase,
   resolveEffectivePermissions,
-} from '../utils/rbac.ts';
+} from '../utils/rbac.js';
 import type {
   AppNotification,
   AppSettings,
@@ -56,7 +56,7 @@ import type {
   PklLocation,
   User,
   UserRole,
-} from '../types/absenku.ts';
+} from '../types/absenku.js';
 
 function wrapDbError(context: string, error: unknown): Error {
   console.error(`[DB Error] ${context}:`, error);

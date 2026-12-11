@@ -2,9 +2,9 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { createSessionToken } from './src/lib/security.ts';
-import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.ts';
-import type { PermissionKey } from './src/types/absenku.ts';
+import { createSessionToken } from './src/lib/security.js';
+import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.js';
+import type { PermissionKey } from './src/types/absenku.js';
 import {
   adminDeleteCohort,
   adminDeleteHoliday,
@@ -38,7 +38,7 @@ import {
   reviewStudentJournal,
   reviewStudentLeave,
   saveStudentJournal,
-} from './src/db/repository.ts';
+} from './src/db/repository.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

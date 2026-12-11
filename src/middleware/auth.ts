@@ -34,7 +34,6 @@ export const requireAuth = async (
   try {
     await ensureDatabaseSeeded();
 
-    // 1. Check server-issued session token (Email/NIM + Password login)
     const session = verifySessionToken(token);
     if (session) {
       const dbUser = await findUserById(session.userId);
@@ -52,7 +51,6 @@ export const requireAuth = async (
       return;
     }
 
-    // 2. Fallback to Firebase ID Token cryptographic verification
     const decoded = await adminAuth.verifyIdToken(token);
     const dbUser = await upsertFirebaseUser({
       uid: decoded.uid,

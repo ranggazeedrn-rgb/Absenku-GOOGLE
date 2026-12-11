@@ -5,6 +5,7 @@ import express from 'express';
 import { createSessionToken } from './src/lib/security.js';
 import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.js';
 import type { PermissionKey } from './src/types/absenku.js';
+import { mapDatabaseError, sanitizeAdminUserPayload } from './src/utils/userPayload.js';
 import {
   adminDeleteCohort,
   adminDeleteHoliday,
@@ -18,6 +19,7 @@ import {
   adminSaveLocation,
   adminSavePlacement,
   adminSaveRole,
+  adminSaveUser,
   adminToggleCohortStatus,
   adminToggleLocationActive,
   adminTogglePlacementActive,
@@ -316,37 +318,13 @@ app.post(
   requirePermission('admin-pengguna', 'action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
-      const body = req.body ?? {};
-      if (typeof body.name !== 'string' || !body.name.trim() || typeof body.email !== 'string' || !body.email.trim()) {
-        res.status(400).json({ error: 'Nama dan email pengguna wajib diisi.' });
-        return;
-      }
-      if (body.role !== 'siswa' && body.role !== 'pembimbing' && body.role !== 'admin') {
-        res.status(400).json({ error: 'Peran pengguna tidak valid.' });
-        return;
-      }
-      const saved = await adminSaveUser(req.authUser!, {
-        id: typeof body.id === 'string' ? body.id : undefined,
-        name: body.name.trim(),
-        email: body.email.trim(),
-        password: typeof body.password === 'string' ? body.password : undefined,
-        role: body.role,
-        customRoleId: typeof body.customRoleId === 'string' ? body.customRoleId : undefined,
-        nis: typeof body.nis === 'string' ? body.nis : undefined,
-        kelas: typeof body.kelas === 'string' ? body.kelas : undefined,
-        jurusan: typeof body.jurusan === 'string' ? body.jurusan : undefined,
-        schoolOrigin: typeof body.schoolOrigin === 'string' ? body.schoolOrigin : undefined,
-        studentInfo: typeof body.studentInfo === 'string' ? body.studentInfo : undefined,
-        phone: typeof body.phone === 'string' ? body.phone : '-',
-        active: body.active !== false,
-        cohortId: typeof body.cohortId === 'string' ? body.cohortId : undefined,
-        pembimbingId: typeof body.pembimbingId === 'string' ? body.pembimbingId : undefined,
-        locationId: typeof body.locationId === 'string' ? body.locationId : undefined,
-      });
+      const sanitized = sanitizeAdminUserPayload(req.body);
+      const saved = await adminSaveUser(req.authUser!, sanitized);
       res.json({ user: saved });
     } catch (error) {
       console.error('Admin save user failed:', error);
-      res.status(500).json({ error: 'Gagal menyimpan data pengguna.' });
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan data pengguna.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -366,7 +344,8 @@ app.post(
       res.json({ users: inserted });
     } catch (error) {
       console.error('Admin import users failed:', error);
-      res.status(500).json({ error: 'Gagal mengimpor pengguna.' });
+      const mapped = mapDatabaseError(error, 'Gagal mengimpor pengguna.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -381,7 +360,8 @@ app.post(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin toggle user failed:', error);
-      res.status(500).json({ error: 'Gagal mengubah status pengguna.' });
+      const mapped = mapDatabaseError(error, 'Gagal mengubah status pengguna.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -396,7 +376,8 @@ app.delete(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin delete user failed:', error);
-      res.status(500).json({ error: 'Gagal menghapus pengguna.' });
+      const mapped = mapDatabaseError(error, 'Gagal menghapus pengguna.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -748,7 +729,7 @@ app.post('/api/audit-logs', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-async function setupVite() {
+async function startServer() {
   const isProd = process.env['NODE_ENV'] === 'production';
 
   if (!isProd) {
@@ -765,15 +746,15 @@ async function setupVite() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
-}
 
-await setupVite();
-
-if (!process.env.VERCEL) {
   const port = Number(process.env['PORT'] ?? 3000);
   app.listen(port, '0.0.0.0', () => {
     console.log(`AbsenKu server listening on http://0.0.0.0:${port}`);
   });
+}
+
+if (!process.env['VERCEL']) {
+  startServer();
 }
 
 export default app;

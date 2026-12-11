@@ -1,3 +1,4 @@
+import { RepositoryError, mapDatabaseError, type SanitizedAdminUserInput } from "../utils/userPayload.js";
 import { desc, eq, or, sql } from 'drizzle-orm';
 import { db } from './index.js';
 import {
@@ -58,10 +59,16 @@ import type {
   UserRole,
 } from '../types/absenku.js';
 
-function wrapDbError(context: string, error: unknown): Error {
+function wrapDbError(context: string, error: unknown, fallbackMessage?: string): RepositoryError {
+  if (error instanceof RepositoryError) return error;
   console.error(`[DB Error] ${context}:`, error);
-  return new Error('Terjadi gangguan koneksi basis data. Silakan coba beberapa saat lagi.', {
+  const mapped = mapDatabaseError(
+    error,
+    fallbackMessage ?? "Terjadi gangguan pada basis data. Silakan coba beberapa saat lagi."
+  );
+  return new RepositoryError(mapped.statusCode, mapped.message, {
     cause: error,
+    pgCode: mapped.pgCode,
   });
 }
 
@@ -1128,40 +1135,62 @@ export async function insertAuditLog(
 
 export async function adminSaveUser(
   actor: User,
-  input: Omit<User, 'id' | 'avatarInitials'> & { id?: string; password?: string }
+  input: SanitizedAdminUserInput | (Omit<User, "id" | "avatarInitials"> & { id?: string | null; password?: string | null })
 ): Promise<User> {
   try {
     await ensureRolesSeeded();
+    const userId = input.id && input.id.trim().length > 0 ? input.id.trim() : null;
+    const normalizedEmail = input.email.trim().toLowerCase();
     const initials = makeInitials(input.name);
-    const resolvedCustomRoleId = input.customRoleId ?? getDefaultRoleIdForBase(input.role);
 
-    if (input.id) {
+    const existingEmailRows = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${normalizedEmail}`)
+      .limit(1);
+    if (existingEmailRows[0] && existingEmailRows[0].id !== userId) {
+      throw new RepositoryError(409, "Email sudah terdaftar pada pengguna lain.");
+    }
+
+    const candidateRoleId = input.customRoleId?.trim() || getDefaultRoleIdForBase(input.role);
+    const roleRows = await db.select({ id: roles.id }).from(roles).where(eq(roles.id, candidateRoleId)).limit(1);
+    const resolvedCustomRoleId = roleRows[0] ? candidateRoleId : getDefaultRoleIdForBase(input.role);
+
+    const isSiswa = input.role === "siswa";
+    const cohortId = isSiswa && input.cohortId?.trim() ? input.cohortId.trim() : null;
+    const pembimbingId = isSiswa && input.pembimbingId?.trim() ? input.pembimbingId.trim() : null;
+    const locationId = isSiswa && input.locationId?.trim() ? input.locationId.trim() : null;
+
+    if (userId) {
       const updateSet: Partial<typeof users.$inferInsert> = {
-        name: input.name,
-        email: input.email.trim().toLowerCase(),
+        name: input.name.trim(),
+        email: normalizedEmail,
         role: input.role,
         customRoleId: resolvedCustomRoleId,
-        nis: input.nis ?? null,
-        kelas: input.kelas ?? null,
-        jurusan: input.jurusan ?? null,
-        schoolOrigin: input.schoolOrigin ?? null,
-        studentInfo: input.studentInfo ?? null,
-        phone: input.phone,
+        nis: isSiswa ? (input.nis?.trim() || null) : null,
+        kelas: isSiswa ? (input.kelas?.trim() || null) : null,
+        jurusan: input.jurusan?.trim() || null,
+        schoolOrigin: isSiswa ? (input.schoolOrigin?.trim() || null) : null,
+        studentInfo: isSiswa ? (input.studentInfo?.trim() || null) : null,
+        phone: input.phone?.trim() || "-",
         active: input.active,
-        cohortId: input.cohortId ?? null,
-        pembimbingId: input.pembimbingId ?? null,
-        locationId: input.locationId ?? null,
+        cohortId,
+        pembimbingId,
+        locationId,
         avatarInitials: initials,
       };
       if (input.password && input.password.trim().length > 0) {
-        updateSet.passwordHash = hashPassword(input.password);
+        updateSet.passwordHash = hashPassword(input.password.trim());
       }
       const updated = await db
         .update(users)
         .set(updateSet)
-        .where(eq(users.id, input.id))
+        .where(eq(users.id, userId))
         .returning();
-      await insertAuditLog(actor, 'Perbarui Pengguna', input.name, `Peran: ${input.role}`);
+      if (!updated[0]) {
+        throw new RepositoryError(404, "Data pengguna tidak ditemukan.");
+      }
+      await insertAuditLog(actor, "Perbarui Pengguna", input.name, `Peran: ${input.role}`);
       return toPublicUser(updated[0]);
     }
 
@@ -1170,31 +1199,32 @@ export async function adminSaveUser(
       .insert(users)
       .values({
         id: newId,
-        name: input.name,
-        email: input.email.trim().toLowerCase(),
-        passwordHash: hashPassword(input.password?.trim() || 'password'),
+        name: input.name.trim(),
+        email: normalizedEmail,
+        passwordHash: hashPassword(input.password?.trim() || "password"),
         role: input.role,
         customRoleId: resolvedCustomRoleId,
-        permissionOverrides: input.permissionOverrides ?? null,
-        nis: input.nis ?? null,
-        kelas: input.kelas ?? null,
-        jurusan: input.jurusan ?? null,
-        schoolOrigin: input.schoolOrigin ?? null,
-        studentInfo: input.studentInfo ?? null,
-        phone: input.phone,
+        permissionOverrides: "permissionOverrides" in input ? (input.permissionOverrides ?? null) : null,
+        nis: isSiswa ? (input.nis?.trim() || null) : null,
+        kelas: isSiswa ? (input.kelas?.trim() || null) : null,
+        jurusan: input.jurusan?.trim() || null,
+        schoolOrigin: isSiswa ? (input.schoolOrigin?.trim() || null) : null,
+        studentInfo: isSiswa ? (input.studentInfo?.trim() || null) : null,
+        phone: input.phone?.trim() || "-",
         active: input.active,
-        cohortId: input.cohortId ?? null,
-        pembimbingId: input.pembimbingId ?? null,
-        locationId: input.locationId ?? null,
+        cohortId,
+        pembimbingId,
+        locationId,
         avatarInitials: initials,
       })
       .returning();
-    await insertAuditLog(actor, 'Tambah Pengguna', input.name, `Email: ${input.email}`);
+    await insertAuditLog(actor, "Tambah Pengguna", input.name, `Email: ${normalizedEmail}`);
     return toPublicUser(inserted[0]);
   } catch (error) {
-    throw wrapDbError('adminSaveUser', error);
+    throw wrapDbError("adminSaveUser", error);
   }
 }
+
 
 export async function adminImportUsersBatch(
   actor: User,

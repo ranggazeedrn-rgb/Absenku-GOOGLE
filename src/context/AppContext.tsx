@@ -121,7 +121,7 @@ interface AppContextValue {
   ) => Promise<void>;
 
   // Admin actions
-  saveUser: (user: Omit<User, 'id' | 'avatarInitials'> & { id?: string }) => Promise<void>;
+  saveUser: (user: Omit<User, 'id' | 'avatarInitials'> & { id?: string; password?: string }) => Promise<{ ok: boolean; error?: string }>;
   importUsersBatch: (
     rows: Array<{
       name: string;
@@ -541,8 +541,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(
           input.id ? 'Data pengguna berhasil diperbarui.' : 'Pengguna baru berhasil ditambahkan.'
         );
+        return { ok: true };
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengguna.', 'error');
+        const message = err instanceof Error ? err.message : 'Gagal menyimpan pengguna.';
+        showToast(message, 'error');
+        return { ok: false, error: message };
       }
     },
     [apiFetch, refreshBootstrap, showToast]

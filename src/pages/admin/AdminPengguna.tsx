@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Building2,
   CheckCircle2,
   Eye,
   GraduationCap,
   Info,
+  KeyRound,
   Mail,
   Pencil,
   Phone,
@@ -66,6 +68,7 @@ export function AdminPengguna({
   const [editId, setEditId] = useState<string | undefined>(undefined);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>('siswa');
   const [customRoleId, setCustomRoleId] = useState<string>('role-siswa');
   const [nis, setNis] = useState('');
@@ -75,9 +78,11 @@ export function AdminPengguna({
   const [studentInfo, setStudentInfo] = useState('');
   const [phone, setPhone] = useState('');
   const [locationId, setLocationId] = useState(locations[0]?.id ?? '');
-  const [pembimbingId, setPembimbingId] = useState('pem-1');
+  const [pembimbingId, setPembimbingId] = useState('');
   const [cohortId, setCohortId] = useState(cohorts[0]?.id ?? '');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const [detailTarget, setDetailTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
@@ -109,21 +114,27 @@ export function AdminPengguna({
   const pagedUsers = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const openAdd = () => {
+    const defaultSiswaRole =
+      roles.find((r) => r.id === 'role-siswa') ??
+      roles.find((r) => r.baseRole === 'siswa' && r.active) ??
+      roles[0];
     setEditId(undefined);
     setName('');
     setEmail('');
-    setRole('siswa');
-    setCustomRoleId('role-siswa');
+    setPassword('');
+    setRole(defaultSiswaRole?.baseRole ?? 'siswa');
+    setCustomRoleId(defaultSiswaRole?.id ?? 'role-siswa');
     setNis('');
     setKelas('XII RPL 1');
     setJurusan('Rekayasa Perangkat Lunak');
     setSchoolOrigin('SMK Negeri 1 Tasikmalaya');
     setStudentInfo('');
-    setPhone('0812');
+    setPhone('');
     setLocationId(locations[0]?.id ?? '');
-    setPembimbingId(supervisors[0]?.id ?? 'pem-1');
+    setPembimbingId(supervisors[0]?.id ?? '');
     setCohortId(cohorts[0]?.id ?? '');
     setErrors({});
+    setSubmitError(null);
     setFormOpen(true);
   };
 
@@ -131,6 +142,7 @@ export function AdminPengguna({
     setEditId(u.id);
     setName(u.name);
     setEmail(u.email);
+    setPassword('');
     setRole(u.role);
     setCustomRoleId(u.customRoleId ?? getDefaultRoleIdForBase(u.role));
     setNis(u.nis ?? '');
@@ -138,65 +150,104 @@ export function AdminPengguna({
     setJurusan(u.jurusan ?? '');
     setSchoolOrigin(u.schoolOrigin ?? '');
     setStudentInfo(u.studentInfo ?? '');
-    setPhone(u.phone);
-    setLocationId(u.locationId ?? locations[0]?.id ?? '');
-    setPembimbingId(u.pembimbingId ?? supervisors[0]?.id ?? '');
-    setCohortId(u.cohortId ?? cohorts[0]?.id ?? '');
+    setPhone(u.phone === '-' ? '' : u.phone);
+    setLocationId(u.locationId ?? '');
+    setPembimbingId(u.pembimbingId ?? '');
+    setCohortId(u.cohortId ?? '');
     setErrors({});
+    setSubmitError(null);
     setFormOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const cleanOptional = (value: string): string | undefined => {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
+
     const nextErr: Record<string, string> = {};
-    if (name.trim().length < 3) nextErr.name = 'Nama minimal 3 karakter.';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedPassword = password.trim();
+    const trimmedNis = nis.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedSchool = schoolOrigin.trim();
+
+    if (trimmedName.length < 3) nextErr.name = 'Nama minimal 3 karakter.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       nextErr.email = 'Format email tidak valid.';
     } else if (
       users.some(
-        (u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.id !== editId
+        (u) => u.email.trim().toLowerCase() === trimmedEmail && u.id !== editId
       )
     ) {
-      nextErr.email = 'Email sudah terdaftar.';
+      nextErr.email = 'Email sudah terdaftar pada pengguna lain.';
     }
+
+    if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
+      nextErr.password = 'Kata sandi minimal 6 karakter.';
+    }
+
     if (role === 'siswa') {
-      if (!/^\d{6,12}$/.test(nis.trim())) {
-        nextErr.nis = 'NIS/NIM peserta PKL wajib 6-12 digit angka.';
-      } else if (users.some((u) => u.nis === nis.trim() && u.id !== editId)) {
-        nextErr.nis = 'NIS/NIM sudah digunakan peserta lain.';
+      if (trimmedNis.length > 0) {
+        if (!/^\d{6,12}$/.test(trimmedNis)) {
+          nextErr.nis = 'NIS/NIM peserta PKL wajib 6-12 digit angka.';
+        } else if (users.some((u) => u.nis === trimmedNis && u.id !== editId)) {
+          nextErr.nis = 'NIS/NIM sudah digunakan peserta lain.';
+        }
       }
-      if (schoolOrigin.trim().length < 3) {
-        nextErr.schoolOrigin = 'Asal sekolah wajib diisi minimal 3 karakter.';
+      if (trimmedSchool.length > 0 && trimmedSchool.length < 3) {
+        nextErr.schoolOrigin = 'Asal sekolah minimal 3 karakter.';
       }
     }
-    if (phone.trim().length < 8) nextErr.phone = 'Nomor telepon minimal 8 digit.';
+
+    if (trimmedPhone.length > 0 && trimmedPhone.length < 8) {
+      nextErr.phone = 'Nomor telepon minimal 8 digit.';
+    }
 
     if (Object.keys(nextErr).length > 0) {
       setErrors(nextErr);
       return;
     }
 
+    setErrors({});
     const existing = editId ? users.find((u) => u.id === editId) : undefined;
+    const matchedRole = roles.find((r) => r.id === customRoleId);
+    const effectiveBaseRole: UserRole = matchedRole?.baseRole ?? role;
+    const isSiswa = effectiveBaseRole === 'siswa';
 
-    saveUser({
-      id: editId,
-      name: name.trim(),
-      email: email.trim(),
-      password: existing?.password ?? 'password',
-      role,
-      customRoleId,
-      nis: role === 'siswa' ? nis.trim() : undefined,
-      kelas: role === 'siswa' ? kelas.trim() : undefined,
-      jurusan: jurusan.trim(),
-      schoolOrigin: role === 'siswa' ? schoolOrigin.trim() : undefined,
-      studentInfo: role === 'siswa' ? studentInfo.trim() || undefined : undefined,
-      phone: phone.trim(),
-      active: existing?.active ?? true,
-      locationId: role === 'siswa' ? locationId : undefined,
-      pembimbingId: role === 'siswa' ? pembimbingId : undefined,
-      cohortId: role === 'siswa' ? cohortId : undefined,
-    });
-    setFormOpen(false);
+    setIsSaving(true);
+    try {
+      const result = await saveUser({
+        id: editId,
+        name: trimmedName,
+        email: trimmedEmail,
+        password: cleanOptional(password),
+        role: effectiveBaseRole,
+        customRoleId: cleanOptional(customRoleId),
+        nis: isSiswa ? cleanOptional(nis) : undefined,
+        kelas: isSiswa ? cleanOptional(kelas) : undefined,
+        jurusan: cleanOptional(jurusan),
+        schoolOrigin: isSiswa ? cleanOptional(schoolOrigin) : undefined,
+        studentInfo: isSiswa ? cleanOptional(studentInfo) : undefined,
+        phone: trimmedPhone || '-',
+        active: existing?.active ?? true,
+        locationId: isSiswa ? cleanOptional(locationId) : undefined,
+        pembimbingId: isSiswa ? cleanOptional(pembimbingId) : undefined,
+        cohortId: isSiswa ? cleanOptional(cohortId) : undefined,
+      });
+
+      if (result.ok) {
+        setFormOpen(false);
+      } else {
+        setSubmitError(result.error ?? 'Gagal menyimpan data pengguna.');
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handlePreviewCsv = () => {
@@ -495,11 +546,23 @@ export function AdminPengguna({
       {/* Add/Edit Form Sheet */}
       <BottomSheet
         open={formOpen}
-        onClose={() => setFormOpen(false)}
+        onClose={() => {
+          if (!isSaving) setFormOpen(false);
+        }}
         title={editId ? 'Edit Pengguna' : 'Tambah Pengguna Baru'}
         subtitle="Lengkapi identitas akun dengan validasi otomatis"
       >
         <form onSubmit={handleSave} className="space-y-3.5" noValidate>
+          {submitError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           <div>
             <label htmlFor="usr-name" className="block text-xs font-semibold text-slate-700 mb-1">
               Nama Lengkap
@@ -555,6 +618,29 @@ export function AdminPengguna({
             </div>
           </div>
 
+          <div>
+            <label htmlFor="usr-password" className="block text-xs font-semibold text-slate-700 mb-1">
+              <span className="inline-flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                {editId ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi (Opsional)'}
+              </span>
+            </label>
+            <input
+              id="usr-password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={
+                editId
+                  ? 'Kosongkan jika tidak ingin mengubah kata sandi'
+                  : 'Kosongkan untuk sandi bawaan: password'
+              }
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+            />
+            {errors.password && <p className="text-xs text-rose-600 mt-1">{errors.password}</p>}
+          </div>
+
           {role === 'siswa' && (
             <>
               <div>
@@ -584,6 +670,7 @@ export function AdminPengguna({
                     type="text"
                     value={nis}
                     onChange={(e) => setNis(e.target.value)}
+                    placeholder="Opsional (6-12 digit angka)"
                     className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600"
                   />
                   {errors.nis && <p className="text-xs text-rose-600 mt-1">{errors.nis}</p>}
@@ -614,6 +701,7 @@ export function AdminPengguna({
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
+                placeholder="Opsional (mis. 081234567890)"
                 className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-brand-600"
               />
               {errors.phone && <p className="text-xs text-rose-600 mt-1">{errors.phone}</p>}
@@ -645,6 +733,7 @@ export function AdminPengguna({
                     onChange={(e) => setLocationId(e.target.value)}
                     className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm bg-white"
                   >
+                    <option value="">-- Belum ditentukan --</option>
                     {locations.map((l) => (
                       <option key={l.id} value={l.id}>
                         {l.name}
@@ -662,6 +751,7 @@ export function AdminPengguna({
                     onChange={(e) => setPembimbingId(e.target.value)}
                     className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm bg-white"
                   >
+                    <option value="">-- Belum ditentukan --</option>
                     {supervisors.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
@@ -669,6 +759,25 @@ export function AdminPengguna({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="usr-cohort" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Angkatan PKL
+                </label>
+                <select
+                  id="usr-cohort"
+                  value={cohortId}
+                  onChange={(e) => setCohortId(e.target.value)}
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm bg-white"
+                >
+                  <option value="">-- Belum ditentukan --</option>
+                  {cohorts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.academicYear})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -689,9 +798,10 @@ export function AdminPengguna({
 
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold transition-colors"
+            disabled={isSaving}
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-sm font-bold transition-colors"
           >
-            {editId ? 'Simpan Perubahan' : 'Simpan Pengguna'}
+            {isSaving ? 'Menyimpan...' : editId ? 'Simpan Perubahan' : 'Simpan Pengguna'}
           </button>
         </form>
       </BottomSheet>
@@ -868,38 +978,4 @@ export function AdminPengguna({
                 </span>
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
                   <Phone className="w-3.5 h-3.5 text-brand-600" />
-                  {detailTarget.phone}
-                </span>
-              </div>
-            </div>
-
-            {detailTarget.role === 'siswa' && (
-              <div className="rounded-2xl bg-brand-50/50 border border-brand-200/70 p-4 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-brand-900">
-                  <Info className="w-4 h-4 text-brand-600 shrink-0" />
-                  <span>Informasi Tentang Siswa</span>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-                  {detailTarget.studentInfo ??
-                    'Belum ada catatan tambahan mengenai profil dan kompetensi siswa.'}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-      </BottomSheet>
-
-      <Dialog
-        open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          if (deleteTarget) deleteUser(deleteTarget.id);
-        }}
-        title="Hapus Pengguna?"
-        description={`Akun ${deleteTarget?.name ?? ''} akan dihapus permanen dari daftar pengguna.`}
-        confirmLabel="Ya, Hapus"
-        tone="danger"
-      />
-    </div>
-  );
-}
+                  {detailTarget

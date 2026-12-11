@@ -1,15 +1,15 @@
-<div align="center">
+<!-- Banner 1280×400 · light/dark auto-switch · sumber SVG ada di docs/assets/readme/ -->
+<p align="center">
+  <a href="https://absenku-rangga.vercel.app">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/absenku-banner-dark.png" />
+      <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/absenku-banner-light.png" />
+      <img src="docs/assets/readme/absenku-banner-light.png" alt="AbsenKu — Kehadiran, jurnal, dan izin PKL dalam satu tempat" width="100%" />
+    </picture>
+  </a>
+</p>
 
-<img src="src/assets/images/absenku_logo_1796917103580.jpg" width="84" alt="AbsenKu" />
-
-# AbsenKu
-
-**Kehadiran, jurnal, dan izin PKL dalam satu tempat.**
-
-Sistem presensi untuk mahasiswa Praktik Kerja Lapangan
-di lingkungan Kampus Universitas Mayasari Bakti.
-
-<p>
+<p align="center">
   <img alt="React 19" src="https://img.shields.io/badge/React-19-0a7a5a?style=flat-square&logo=react&logoColor=white" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-7-0a7a5a?style=flat-square&logo=typescript&logoColor=white" />
   <img alt="Tailwind CSS 4" src="https://img.shields.io/badge/Tailwind_CSS-4-0a7a5a?style=flat-square&logo=tailwindcss&logoColor=white" />
@@ -17,9 +17,7 @@ di lingkungan Kampus Universitas Mayasari Bakti.
   <img alt="Vercel" src="https://img.shields.io/badge/Deploy-Vercel-0a7a5a?style=flat-square&logo=vercel&logoColor=white" />
 </p>
 
-<sub>**Live** · [absenku-rangga.vercel.app](https://absenku-rangga.vercel.app)</sub>
-
-</div>
+<p align="center"><sub><strong>Live</strong> · <a href="https://absenku-rangga.vercel.app">absenku-rangga.vercel.app</a></sub></p>
 
 ---
 

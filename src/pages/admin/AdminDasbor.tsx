@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   FileWarning,
   QrCode,
+  ShieldCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ export function AdminDasbor({
     leaves,
     todayIso,
     isSimulatingLoad,
+    hasPermission,
   } = useApp();
 
   const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(30);
@@ -121,11 +123,37 @@ export function AdminDasbor({
   }, [supervisors, journals, leaves]);
 
   const shortcuts = [
-    { label: 'Kelola Pengguna', Icon: UserPlus, page: 'admin-pengguna' },
-    { label: 'Unit Kerja & Barcode', Icon: QrCode, page: 'admin-lokasi' },
-    { label: 'Penempatan Mahasiswa', Icon: Building2, page: 'admin-penempatan' },
-    { label: 'Unduh Laporan', Icon: FileSpreadsheet, page: 'admin-laporan' },
-  ];
+    {
+      label: 'Kelola Pengguna',
+      Icon: UserPlus,
+      page: 'admin-pengguna' as const,
+      allowed: hasPermission('admin-pengguna'),
+    },
+    {
+      label: 'Unit Kerja & Barcode',
+      Icon: QrCode,
+      page: 'admin-lokasi' as const,
+      allowed: hasPermission('admin-lokasi'),
+    },
+    {
+      label: 'Penempatan Mahasiswa',
+      Icon: Building2,
+      page: 'admin-penempatan' as const,
+      allowed: hasPermission('admin-penempatan'),
+    },
+    {
+      label: 'Manajemen Peran',
+      Icon: ShieldCheck,
+      page: 'admin-peran' as const,
+      allowed: hasPermission('admin-peran') || hasPermission('action.manage_roles'),
+    },
+    {
+      label: 'Unduh Laporan',
+      Icon: FileSpreadsheet,
+      page: 'admin-laporan' as const,
+      allowed: hasPermission('admin-laporan'),
+    },
+  ].filter((s) => s.allowed);
 
   return (
     <div className="min-h-dvh pb-floating-nav">
@@ -248,8 +276,12 @@ export function AdminDasbor({
             </section>
 
             {/* Quick Action Shortcuts */}
-            <section aria-label="Pintasan aksi" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {shortcuts.map((sc) => {
+            {shortcuts.length > 0 && (
+              <section
+                aria-label="Pintasan aksi"
+                className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
+              >
+                {shortcuts.map((sc) => {
                 const Icon = sc.Icon;
                 return (
                   <button
@@ -268,7 +300,8 @@ export function AdminDasbor({
                   </button>
                 );
               })}
-            </section>
+              </section>
+            )}
 
             {/* Charts Row 1 */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

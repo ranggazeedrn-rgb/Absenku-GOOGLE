@@ -3,6 +3,7 @@ import { Eye, EyeOff, GraduationCap, Loader2, ShieldCheck, UserCheck } from 'luc
 import { useApp } from '../context/AppContext';
 import { BottomSheet } from '../components/ui/BottomSheet';
 import { CampusBuildingVector } from '../components/ui/CampusBuildingVector';
+import { AbsenKuLogo } from '../components/ui/AbsenKuLogo';
 
 const DEMO_ACCOUNTS = [
   {
@@ -40,7 +41,7 @@ export function LoginPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const [forgotOpen, setForgotOpen] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -54,15 +55,16 @@ export function LoginPage() {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      const res = login(identifier, password);
-      setIsLoading(false);
+    try {
+      const res = await login(identifier, password);
       if (!res.ok) {
         setErrorMsg(res.error ?? 'Gagal masuk.');
       } else {
         showToast('Selamat datang di AbsenKu UMB.');
       }
-    }, 350);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleSelectDemo = (email: string) => {
@@ -84,20 +86,23 @@ export function LoginPage() {
           />
 
           {/* Top Brand Lockup */}
-          <div className="relative z-10 flex items-center gap-3.5">
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5">
+              <AbsenKuLogo size="md" />
+              <div>
+                <span className="text-lg font-extrabold tracking-tight text-slate-900 block leading-none">
+                  AbsenKu
+                </span>
+                <span className="text-xs font-semibold text-brand-700 mt-1 block">
+                  Universitas Mayasari Bakti
+                </span>
+              </div>
+            </div>
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"
-              className="w-11 h-11 rounded-full object-contain bg-white p-0.5 shadow-xs"
+              className="w-9 h-9 rounded-full object-contain bg-white p-0.5 shadow-xs ring-1 ring-slate-200/80 shrink-0"
             />
-            <div>
-              <span className="text-lg font-extrabold tracking-tight text-slate-900 block leading-none">
-                AbsenKu
-              </span>
-              <span className="text-xs font-semibold text-brand-700 mt-1 block">
-                Universitas Mayasari Bakti
-              </span>
-            </div>
           </div>
 
           {/* Vector Campus Building Illustration */}
@@ -122,20 +127,23 @@ export function LoginPage() {
       {/* Mobile Top Gradient + Vector Building seamlessly blending into form below (zero border) */}
       <div className="lg:hidden relative absenku-gradient-soft text-white pt-7 pb-14 px-5 overflow-hidden">
         <div className="max-w-md mx-auto space-y-3.5 relative z-10">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <AbsenKuLogo size="sm" className="ring-1 ring-white/25" />
+              <div>
+                <span className="text-base font-extrabold tracking-tight block leading-none">
+                  AbsenKu
+                </span>
+                <span className="text-[11px] font-medium text-emerald-100 block mt-0.5">
+                  Universitas Mayasari Bakti
+                </span>
+              </div>
+            </div>
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"
-              className="w-9 h-9 rounded-full object-contain bg-white p-0.5 shadow-xs"
+              className="w-8 h-8 rounded-full object-contain bg-white p-0.5 shadow-xs shrink-0"
             />
-            <div>
-              <span className="text-base font-extrabold tracking-tight block leading-none">
-                AbsenKu
-              </span>
-              <span className="text-[11px] font-medium text-emerald-100 block mt-0.5">
-                Universitas Mayasari Bakti
-              </span>
-            </div>
           </div>
 
           <h1 className="text-lg font-bold leading-snug tracking-tight text-balance">

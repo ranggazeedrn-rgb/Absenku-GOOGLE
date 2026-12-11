@@ -8,11 +8,21 @@ import {
   History,
   Search,
   Settings,
+  ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { TopHeader } from '../../components/layout/TopHeader';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { EmptyState } from '../../components/ui/StateViews';
+
+export type AdminSubpageId =
+  | 'admin-peran'
+  | 'admin-penempatan'
+  | 'admin-angkatan'
+  | 'admin-libur'
+  | 'admin-pengaturan'
+  | 'admin-backup'
+  | 'admin-audit';
 
 /* ========================= ADMIN LAINNYA SHEET ========================= */
 export function AdminMoreSheet({
@@ -22,61 +32,68 @@ export function AdminMoreSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  onSelectSubpage: (
-    page:
-      | 'admin-penempatan'
-      | 'admin-angkatan'
-      | 'admin-libur'
-      | 'admin-pengaturan'
-      | 'admin-backup'
-      | 'admin-audit'
-  ) => void;
+  onSelectSubpage: (page: AdminSubpageId) => void;
 }) {
+  const { hasPermission } = useApp();
+
   const menuItems = [
+    {
+      id: 'admin-peran' as const,
+      label: 'Manajemen Peran',
+      desc: 'Buat role baru, izin per menu & hak akses user',
+      Icon: ShieldCheck,
+      allowed: hasPermission('admin-peran') || hasPermission('action.manage_roles'),
+    },
     {
       id: 'admin-penempatan' as const,
       label: 'Penempatan',
       desc: 'Atur unit kerja kampus & pembimbing mahasiswa',
       Icon: Building2,
+      allowed: hasPermission('admin-penempatan'),
     },
     {
       id: 'admin-angkatan' as const,
       label: 'Angkatan',
       desc: 'Kelola periode PKL kampus aktif dan arsip',
       Icon: GraduationCap,
+      allowed: hasPermission('admin-angkatan'),
     },
     {
       id: 'admin-libur' as const,
       label: 'Hari Libur',
       desc: 'Kalender libur nasional & dispensasi kampus UMB',
       Icon: CalendarDays,
+      allowed: hasPermission('admin-libur'),
     },
     {
       id: 'admin-pengaturan' as const,
       label: 'Pengaturan',
       desc: 'Toggle absen manual & jam kerja default',
       Icon: Settings,
+      allowed: hasPermission('admin-pengaturan'),
     },
     {
       id: 'admin-backup' as const,
       label: 'Backup',
       desc: 'Unduh cadangan data operasional PKL',
       Icon: DatabaseBackup,
+      allowed: hasPermission('admin-backup'),
     },
     {
       id: 'admin-audit' as const,
       label: 'Audit Log',
       desc: 'Riwayat aktivitas administrator & pembimbing',
       Icon: History,
+      allowed: hasPermission('admin-audit'),
     },
-  ];
+  ].filter((item) => item.allowed);
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
       title="Menu Lainnya"
-      subtitle="Manajemen master data, pengaturan, dan keamanan sistem"
+      subtitle="Manajemen peran, master data, pengaturan, dan keamanan sistem"
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {menuItems.map((item) => {

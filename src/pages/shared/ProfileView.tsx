@@ -27,7 +27,7 @@ export function ProfileView() {
   const location = locations.find((l) => l.id === currentUser.locationId);
   const supervisor = users.find((u) => u.id === currentUser.pembimbingId);
 
-  const handlePassSubmit = (e: React.FormEvent) => {
+  const handlePassSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPassError('');
     if (!oldPass || !newPass || !confirmPass) {
@@ -42,7 +42,7 @@ export function ProfileView() {
       setPassError('Konfirmasi kata sandi baru tidak cocok.');
       return;
     }
-    const res = changePassword(oldPass, newPass);
+    const res = await changePassword(oldPass, newPass);
     if (!res.ok) {
       setPassError(res.error ?? 'Gagal mengganti kata sandi.');
       return;

@@ -13,7 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { MotionConfig, motion } from 'motion/react';
-import type { UserRole } from '../../types/absenku';
+import type { PermissionKey, UserRole } from '../../types/absenku';
 
 export type NavTabId =
   // Siswa PKL
@@ -37,6 +37,7 @@ export type NavTabId =
 
 interface FloatingNavProps {
   role: UserRole;
+  permissions?: Set<PermissionKey>;
   activeTab: string;
   pendingVerificationCount?: number;
   onSelectTab: (tab: NavTabId) => void;
@@ -62,6 +63,7 @@ const LIQUID_SPRING = {
 
 export function FloatingNav({
   role,
+  permissions,
   activeTab,
   pendingVerificationCount = 0,
   onSelectTab,
@@ -79,49 +81,106 @@ export function FloatingNav({
   const [dragLeftPx, setDragLeftPx] = useState<number | null>(null);
   const [dragTiltStretch, setDragTiltStretch] = useState(0);
 
-  const items: NavItemDef[] = useMemo(
-    () =>
-      role === 'siswa'
-        ? [
-            { id: 'siswa-beranda', label: 'Beranda', Icon: Home },
-            { id: 'siswa-jurnal', label: 'Jurnal', Icon: BookOpen },
-            { id: 'siswa-absen', label: 'Absen', Icon: ScanLine, isCenterAction: true },
-            { id: 'siswa-riwayat', label: 'Riwayat', Icon: CalendarClock },
-            { id: 'siswa-izin', label: 'Izin', Icon: FileSpreadsheet },
-          ]
-        : role === 'pembimbing'
-        ? [
-            { id: 'pembimbing-beranda', label: 'Beranda', Icon: Home },
-            { id: 'pembimbing-siswa', label: 'Siswa PKL', Icon: Users },
-            {
-              id: 'pembimbing-verifikasi',
-              label: 'Verifikasi',
-              Icon: CheckSquare,
-              badgeCount: pendingVerificationCount,
-            },
-            { id: 'pembimbing-rekap', label: 'Rekap', Icon: FileSpreadsheet },
-            { id: 'pembimbing-profil', label: 'Profil', Icon: UserCircle2 },
-          ]
-        : [
-            { id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard },
-            { id: 'admin-pengguna', label: 'Pengguna', Icon: Users },
-            { id: 'admin-lokasi', label: 'Unit Kerja', Icon: Building2 },
-            { id: 'admin-laporan', label: 'Laporan', Icon: FileSpreadsheet },
-            { id: 'admin-lainnya', label: 'Lainnya', Icon: MoreHorizontal },
-          ],
-    [role, pendingVerificationCount]
-  );
+  const hasAnyAdminSubpage = useMemo(() => {
+    if (!permissions) return role === 'admin';
+    return (
+      permissions.has('admin-peran') ||
+      permissions.has('action.manage_roles') ||
+      permissions.has('admin-penempatan') ||
+      permissions.has('admin-angkatan') ||
+      permissions.has('admin-libur') ||
+      permissions.has('admin-pengaturan') ||
+      permissions.has('admin-backup') ||
+      permissions.has('admin-audit')
+    );
+  }, [permissions, role]);
 
-  const isAdminMoreSubpage =
-    role === 'admin' &&
-    [
-      'admin-penempatan',
-      'admin-angkatan',
-      'admin-libur',
-      'admin-pengaturan',
-      'admin-backup',
-      'admin-audit',
-    ].includes(activeTab);
+  const items: NavItemDef[] = useMemo(() => {
+    const can = (perm: PermissionKey) => !permissions || permissions.has(perm);
+
+    const extraAdminTabs: NavItemDef[] = (
+      [
+        { id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard },
+        { id: 'admin-pengguna', label: 'Pengguna', Icon: Users },
+        { id: 'admin-lokasi', label: 'Unit Kerja', Icon: Building2 },
+        { id: 'admin-laporan', label: 'Laporan', Icon: FileSpreadsheet },
+      ] as NavItemDef[]
+    ).filter((it) => can(it.id as PermissionKey));
+
+    if (role === 'siswa') {
+      const base: NavItemDef[] = [
+        { id: 'siswa-beranda', label: 'Beranda', Icon: Home },
+        { id: 'siswa-jurnal', label: 'Jurnal', Icon: BookOpen },
+        { id: 'siswa-absen', label: 'Absen', Icon: ScanLine, isCenterAction: true },
+        { id: 'siswa-riwayat', label: 'Riwayat', Icon: CalendarClock },
+        { id: 'siswa-izin', label: 'Izin', Icon: FileSpreadsheet },
+      ];
+      const filtered = base.filter((it) => can(it.id as PermissionKey));
+      for (const extra of extraAdminTabs) {
+        if (filtered.length < 6 && !filtered.some((it) => it.id === extra.id)) {
+          filtered.push(extra);
+        }
+      }
+      if (hasAnyAdminSubpage && filtered.length < 6) {
+        filtered.push({ id: 'admin-lainnya', label: 'Lainnya', Icon: MoreHorizontal });
+      }
+      return filtered.length > 0 ? filtered : [base[0]];
+    }
+
+    if (role === 'pembimbing') {
+      const base: NavItemDef[] = [
+        { id: 'pembimbing-beranda', label: 'Beranda', Icon: Home },
+        { id: 'pembimbing-siswa', label: 'Siswa PKL', Icon: Users },
+        {
+          id: 'pembimbing-verifikasi',
+          label: 'Verifikasi',
+          Icon: CheckSquare,
+          badgeCount: pendingVerificationCount,
+        },
+        { id: 'pembimbing-rekap', label: 'Rekap', Icon: FileSpreadsheet },
+        { id: 'pembimbing-profil', label: 'Profil', Icon: UserCircle2 },
+      ];
+      const filtered = base.filter((it) => can(it.id as PermissionKey));
+      for (const extra of extraAdminTabs) {
+        if (filtered.length < 6 && !filtered.some((it) => it.id === extra.id)) {
+          const profilIdx = filtered.findIndex((it) => it.id === 'pembimbing-profil');
+          if (profilIdx >= 0) filtered.splice(profilIdx, 0, extra);
+          else filtered.push(extra);
+        }
+      }
+      if (hasAnyAdminSubpage && filtered.length < 6) {
+        filtered.push({ id: 'admin-lainnya', label: 'Lainnya', Icon: MoreHorizontal });
+      }
+      return filtered.length > 0 ? filtered : [base[base.length - 1]];
+    }
+
+    const adminCandidates: NavItemDef[] = [
+      { id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard },
+      { id: 'admin-pengguna', label: 'Pengguna', Icon: Users },
+      { id: 'admin-lokasi', label: 'Unit Kerja', Icon: Building2 },
+      { id: 'admin-laporan', label: 'Laporan', Icon: FileSpreadsheet },
+    ];
+    const adminBase: NavItemDef[] = adminCandidates.filter((it) =>
+      can(it.id as PermissionKey)
+    );
+
+    if (hasAnyAdminSubpage) {
+      adminBase.push({ id: 'admin-lainnya', label: 'Lainnya', Icon: MoreHorizontal });
+    }
+    return adminBase.length > 0
+      ? adminBase
+      : [{ id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard }];
+  }, [role, permissions, pendingVerificationCount, hasAnyAdminSubpage]);
+
+  const isAdminMoreSubpage = [
+    'admin-peran',
+    'admin-penempatan',
+    'admin-angkatan',
+    'admin-libur',
+    'admin-pengaturan',
+    'admin-backup',
+    'admin-audit',
+  ].includes(activeTab);
 
   const activeIndex = useMemo(() => {
     const idx = items.findIndex(
@@ -239,14 +298,16 @@ export function FloatingNav({
   };
 
   const targetIndex = hoveredIndex ?? activeIndex;
+  const slotPercent = 100 / items.length;
   const lensLeftStyle =
     isDragging && dragLeftPx !== null
       ? `${dragLeftPx}px`
-      : `${targetIndex * 20}%`;
+      : `${targetIndex * slotPercent}%`;
 
   const lensScaleX = isDragging ? 1 + dragTiltStretch : isPressing ? 1.04 : 1;
   const lensScaleY = isDragging ? Math.max(0.94, 1 - dragTiltStretch * 0.55) : isPressing ? 1.04 : 1;
-  const showLensOnCenter = role !== 'siswa' || targetIndex !== 2 || isDragging;
+  const isTargetCenter = Boolean(items[targetIndex]?.isCenterAction);
+  const showLensOnCenter = !isTargetCenter || isDragging;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -265,7 +326,8 @@ export function FloatingNav({
             onPointerLeave={() => {
               if (!isPressing) setHoveredIndex(null);
             }}
-            className="relative grid grid-cols-5 items-center gap-0.5"
+            style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+            className="relative grid items-center gap-0.5"
           >
             {/* Moving Liquid Glass Droplet Pill */}
             <div
@@ -273,7 +335,8 @@ export function FloatingNav({
               className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
             >
               <motion.div
-                className="liquid-glass-lens absolute top-0 bottom-0 w-1/5 rounded-full"
+                style={{ width: `${slotPercent}%` }}
+                className="liquid-glass-lens absolute top-0 bottom-0 rounded-full"
                 animate={{
                   left: lensLeftStyle,
                   scaleX: lensScaleX,

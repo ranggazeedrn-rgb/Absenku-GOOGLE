@@ -143,25 +143,25 @@ export function AbsenSheet({
     }
   };
 
-  const handlePrimaryAbsen = () => {
+  const handlePrimaryAbsen = async () => {
     if (!scanValidation?.valid || !scannedCode) return;
     if (!hasCheckedIn) {
-      const res = checkIn({ scannedBarcode: scannedCode });
+      const res = await checkIn({ scannedBarcode: scannedCode });
       if (res.ok) onClose();
     } else if (!hasCheckedOut) {
-      const res = checkOut({ scannedBarcode: scannedCode });
+      const res = await checkOut({ scannedBarcode: scannedCode });
       if (res.ok) onClose();
     }
   };
 
-  const handleManualSubmit = () => {
+  const handleManualSubmit = async () => {
     setManualError('');
     if (manualReason.trim().length < 10) {
       setManualError('Alasan absen manual minimal 10 karakter.');
       return;
     }
     if (!hasCheckedIn) {
-      const res = checkIn({
+      const res = await checkIn({
         isManual: true,
         manualReason: manualReason.trim(),
       });
@@ -170,7 +170,7 @@ export function AbsenSheet({
         onClose();
       }
     } else if (!hasCheckedOut) {
-      const res = checkOut({
+      const res = await checkOut({
         isManual: true,
         manualReason: manualReason.trim(),
       });

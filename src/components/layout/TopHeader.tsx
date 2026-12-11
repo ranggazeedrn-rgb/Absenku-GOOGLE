@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, ChevronDown, LogOut, User as UserIcon } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { getEffectiveRoleName } from '../../utils/rbac';
+import { AbsenKuLogo } from '../ui/AbsenKuLogo';
 
 export function AvatarMenu({
   onOpenProfile,
@@ -9,7 +11,7 @@ export function AvatarMenu({
   onOpenProfile: () => void;
   compact?: boolean;
 }) {
-  const { currentUser, logout } = useApp();
+  const { currentUser, roles, logout } = useApp();
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -56,8 +58,8 @@ export function AvatarMenu({
         >
           <div className="px-3.5 py-2 border-b border-slate-100">
             <p className="text-xs font-bold text-slate-900 truncate">{currentUser.name}</p>
-            <p className="text-[11px] text-slate-500 truncate capitalize">
-              {currentUser.role} · {currentUser.email}
+            <p className="text-[11px] text-slate-500 truncate">
+              {getEffectiveRoleName(currentUser, roles)} · {currentUser.email}
             </p>
           </div>
           <button
@@ -113,11 +115,14 @@ export function TopHeader({
   return (
     <header className="sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md border-b border-slate-200/70">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">{title}</h1>
-          {subtitle && (
-            <p className="text-xs text-slate-500 truncate">{subtitle}</p>
-          )}
+        <div className="flex items-center gap-3 min-w-0">
+          <AbsenKuLogo size="sm" />
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">{title}</h1>
+            {subtitle && (
+              <p className="text-xs text-slate-500 truncate">{subtitle}</p>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

@@ -9,12 +9,57 @@ export type BarcodeSimulationMode =
   | 'wrong_unit'
   | 'camera_denied';
 
+export type PermissionKey =
+  | 'siswa-beranda'
+  | 'siswa-absen'
+  | 'siswa-jurnal'
+  | 'siswa-riwayat'
+  | 'siswa-izin'
+  | 'pembimbing-beranda'
+  | 'pembimbing-siswa'
+  | 'pembimbing-verifikasi'
+  | 'pembimbing-rekap'
+  | 'pembimbing-profil'
+  | 'admin-dasbor'
+  | 'admin-pengguna'
+  | 'admin-lokasi'
+  | 'admin-laporan'
+  | 'admin-penempatan'
+  | 'admin-angkatan'
+  | 'admin-libur'
+  | 'admin-pengaturan'
+  | 'admin-backup'
+  | 'admin-audit'
+  | 'admin-peran'
+  | 'action.manage_users'
+  | 'action.verify_submissions'
+  | 'action.export_reports'
+  | 'action.manage_roles';
+
+export interface PermissionOverrides {
+  grant: PermissionKey[];
+  revoke: PermissionKey[];
+}
+
+export interface CustomRole {
+  id: string;
+  name: string;
+  description: string;
+  baseRole: UserRole;
+  permissions: PermissionKey[];
+  isSystem: boolean;
+  active: boolean;
+  createdAt?: string;
+}
+
 export interface User {
   id: string;
   name: string;
   email: string;
-  password: string;
+  password?: string;
   role: UserRole;
+  customRoleId?: string;
+  permissionOverrides?: PermissionOverrides;
   nis?: string; // NIS / Nomor Induk Siswa PKL
   kelas?: string; // Kelas / Tingkat
   jurusan?: string; // Jurusan / Kompetensi Keahlian

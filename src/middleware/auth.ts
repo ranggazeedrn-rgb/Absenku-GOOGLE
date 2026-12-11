@@ -1,0 +1,104 @@
+import type { Request, Response, NextFunction } from 'express';
+import { adminAuth } from '../lib/firebase-admin.ts';
+import { verifySessionToken } from '../lib/security.ts';
+import {
+  ensureDatabaseSeeded,
+  findUserById,
+  getEffectivePermissionsForUser,
+  upsertFirebaseUser,
+} from '../db/repository.ts';
+import type { PermissionKey, User, UserRole } from '../types/absenku.ts';
+
+export interface AuthRequest extends Request {
+  authUser?: User;
+  permissions?: Set<PermissionKey>;
+}
+
+export const requireAuth = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Sesi tidak ditemukan. Silakan masuk kembali.' });
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    res.status(401).json({ error: 'Token autentikasi kosong.' });
+    return;
+  }
+
+  try {
+    await ensureDatabaseSeeded();
+
+    // 1. Check server-issued session token (Email/NIM + Password login)
+    const session = verifySessionToken(token);
+    if (session) {
+      const dbUser = await findUserById(session.userId);
+      if (!dbUser) {
+        res.status(401).json({ error: 'Akun pengguna tidak ditemukan.' });
+        return;
+      }
+      if (!dbUser.active) {
+        res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh administrator.' });
+        return;
+      }
+      req.authUser = dbUser;
+      req.permissions = await getEffectivePermissionsForUser(dbUser);
+      next();
+      return;
+    }
+
+    // 2. Fallback to Firebase ID Token cryptographic verification
+    const decoded = await adminAuth.verifyIdToken(token);
+    const dbUser = await upsertFirebaseUser({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      name: decoded.name ?? decoded.email?.split('@')[0] ?? 'Pengguna UMB',
+    });
+    if (!dbUser.active) {
+      res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh administrator.' });
+      return;
+    }
+    req.authUser = dbUser;
+    req.permissions = await getEffectivePermissionsForUser(dbUser);
+    next();
+  } catch (error) {
+    console.error('Auth verification failed:', error);
+    res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk ulang.' });
+  }
+};
+
+export const requireRole = (...allowedRoles: UserRole[]) => {
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Autentikasi diperlukan.' });
+      return;
+    }
+    if (!allowedRoles.includes(req.authUser.role)) {
+      res.status(403).json({ error: 'Anda tidak memiliki hak akses untuk tindakan ini.' });
+      return;
+    }
+    next();
+  };
+};
+
+export const requirePermission = (...requiredAny: PermissionKey[]) => {
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.authUser || !req.permissions) {
+      res.status(401).json({ error: 'Autentikasi diperlukan.' });
+      return;
+    }
+    const allowed = requiredAny.some((perm) => req.permissions!.has(perm));
+    if (!allowed) {
+      res.status(403).json({
+        error: 'Hak akses menu atau tindakan ini tidak diizinkan untuk peran Anda.',
+      });
+      return;
+    }
+    next();
+  };
+};

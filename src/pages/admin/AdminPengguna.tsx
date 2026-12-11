@@ -24,6 +24,7 @@ import {
   parseAndValidateUserCsv,
   type CsvImportRowResult,
 } from '../../utils/attendanceLogic';
+import { getDefaultRoleIdForBase, getEffectiveRoleName } from '../../utils/rbac';
 import { TopHeader } from '../../components/layout/TopHeader';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { ResponsiveTable } from '../../components/ui/ResponsiveTable';
@@ -47,6 +48,7 @@ export function AdminPengguna({
   onOpenProfile: () => void;
 }) {
   const {
+    roles,
     users,
     locations,
     cohorts,
@@ -65,6 +67,7 @@ export function AdminPengguna({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('siswa');
+  const [customRoleId, setCustomRoleId] = useState<string>('role-siswa');
   const [nis, setNis] = useState('');
   const [kelas, setKelas] = useState('XII RPL 1');
   const [jurusan, setJurusan] = useState('Rekayasa Perangkat Lunak');
@@ -110,6 +113,7 @@ export function AdminPengguna({
     setName('');
     setEmail('');
     setRole('siswa');
+    setCustomRoleId('role-siswa');
     setNis('');
     setKelas('XII RPL 1');
     setJurusan('Rekayasa Perangkat Lunak');
@@ -128,6 +132,7 @@ export function AdminPengguna({
     setName(u.name);
     setEmail(u.email);
     setRole(u.role);
+    setCustomRoleId(u.customRoleId ?? getDefaultRoleIdForBase(u.role));
     setNis(u.nis ?? '');
     setKelas(u.kelas ?? '');
     setJurusan(u.jurusan ?? '');
@@ -179,6 +184,7 @@ export function AdminPengguna({
       email: email.trim(),
       password: existing?.password ?? 'password',
       role,
+      customRoleId,
       nis: role === 'siswa' ? nis.trim() : undefined,
       kelas: role === 'siswa' ? kelas.trim() : undefined,
       jurusan: jurusan.trim(),
@@ -329,18 +335,30 @@ export function AdminPengguna({
               {
                 key: 'role',
                 header: 'Peran / Identitas',
-                render: (u) => (
-                  <div className="text-xs">
-                    <span className="font-semibold capitalize text-slate-800">
-                      {u.role === 'siswa' ? 'Siswa PKL' : u.role}
-                    </span>
-                    {u.nis && (
-                      <div className="text-slate-500 tabular-nums">
-                        NIS {u.nis} {u.kelas ? `· ${u.kelas}` : ''}
+                render: (u) => {
+                  const hasOverride =
+                    (u.permissionOverrides?.grant?.length ?? 0) > 0 ||
+                    (u.permissionOverrides?.revoke?.length ?? 0) > 0;
+                  return (
+                    <div className="text-xs">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-slate-800">
+                          {getEffectiveRoleName(u, roles)}
+                        </span>
+                        {hasOverride && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">
+                            Akses Khusus
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </div>
-                ),
+                      {u.nis && (
+                        <div className="text-slate-500 tabular-nums">
+                          NIS {u.nis} {u.kelas ? `· ${u.kelas}` : ''}
+                        </div>
+                      )}
+                    </div>
+                  );
+                },
               },
               {
                 key: 'status',
@@ -404,7 +422,7 @@ export function AdminPengguna({
                       </p>
                     )}
                     <p className="text-xs text-slate-500 truncate">
-                      {u.email} · <span className="capitalize">{u.role === 'siswa' ? 'Siswa PKL' : u.role}</span>
+                      {u.email} · <span className="font-semibold text-slate-700">{getEffectiveRoleName(u, roles)}</span>
                       {u.nis ? ` (${u.nis})` : ''}
                     </p>
                   </div>
@@ -513,17 +531,26 @@ export function AdminPengguna({
 
             <div>
               <label htmlFor="usr-role" className="block text-xs font-semibold text-slate-700 mb-1">
-                Peran
+                Peran / Role Akses
               </label>
               <select
                 id="usr-role"
-                value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
+                value={customRoleId}
+                onChange={(e) => {
+                  const pickedId = e.target.value;
+                  setCustomRoleId(pickedId);
+                  const pickedRole = roles.find((r) => r.id === pickedId);
+                  if (pickedRole) setRole(pickedRole.baseRole);
+                }}
                 className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-600"
               >
-                <option value="siswa">Siswa PKL</option>
-                <option value="pembimbing">Pembimbing</option>
-                <option value="admin">Admin</option>
+                {roles
+                  .filter((r) => r.active || r.id === customRoleId)
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>

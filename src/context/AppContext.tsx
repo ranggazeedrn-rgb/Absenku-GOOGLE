@@ -1,28 +1,50 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { createInitialSnapshot } from '../data/mockData';
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { INITIAL_SETTINGS } from '../data/mockData';
+import { logOutFirebase } from '../lib/firebase';
 import type {
   AppNotification,
   AppSettings,
   AttendanceRecord,
   AuditLogEntry,
   Cohort,
+  CustomRole,
   Holiday,
   JournalEntry,
   LeaveRequest,
+  PermissionKey,
+  PermissionOverrides,
   Placement,
   PklLocation,
   ToastItem,
   User,
+  UserRole,
 } from '../types/absenku';
-import {
-  evaluateCheckInStatus,
-  getWibTimeParts,
-  validateScannedUnitBarcode,
-} from '../utils/attendanceLogic';
+import { getWibTimeParts } from '../utils/attendanceLogic';
+import { INITIAL_ROLES, resolveEffectivePermissions } from '../utils/rbac';
+
+interface BootstrapPayload {
+  todayIso: string;
+  currentUser: User;
+  roles?: CustomRole[];
+  users: User[];
+  locations: PklLocation[];
+  cohorts: Cohort[];
+  placements: Placement[];
+  holidays: Holiday[];
+  attendance: AttendanceRecord[];
+  journals: JournalEntry[];
+  leaves: LeaveRequest[];
+  notifications: AppNotification[];
+  auditLogs: AuditLogEntry[];
+  settings: AppSettings;
+}
 
 interface AppContextValue {
   todayIso: string;
   currentUser: User | null;
+  roles: CustomRole[];
+  effectivePermissions: Set<PermissionKey>;
+  hasPermission: (permission: PermissionKey) => boolean;
   users: User[];
   locations: PklLocation[];
   cohorts: Cohort[];
@@ -46,21 +68,24 @@ interface AppContextValue {
   setSimulatedError: (msg: string | null) => void;
 
   // Auth
-  login: (identifier: string, password: string) => { ok: boolean; error?: string };
+  login: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
-  changePassword: (oldPassword: string, newPassword: string) => { ok: boolean; error?: string };
+  changePassword: (
+    oldPassword: string,
+    newPassword: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 
   // Mahasiswa actions
   checkIn: (params: {
     scannedBarcode?: string;
     isManual?: boolean;
     manualReason?: string;
-  }) => { ok: boolean; message: string };
+  }) => Promise<{ ok: boolean; message: string }>;
   checkOut: (params: {
     scannedBarcode?: string;
     isManual?: boolean;
     manualReason?: string;
-  }) => { ok: boolean; message: string };
+  }) => Promise<{ ok: boolean; message: string }>;
   submitJournal: (input: {
     id?: string;
     date: string;
@@ -69,7 +94,7 @@ interface AppContextValue {
     durationMinutes: number;
     photoDataUrl?: string;
     photoName?: string;
-  }) => void;
+  }) => Promise<void>;
   submitLeave: (input: {
     type: 'izin' | 'sakit';
     startDate: string;
@@ -78,25 +103,25 @@ interface AppContextValue {
     attachmentName?: string;
     attachmentSizeBytes?: number;
     attachmentPreviewUrl?: string;
-  }) => void;
-  cancelLeave: (leaveId: string) => void;
-  markNotificationRead: (notifId: string) => void;
-  markAllNotificationsRead: () => void;
+  }) => Promise<void>;
+  cancelLeave: (leaveId: string) => Promise<void>;
+  markNotificationRead: (notifId: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
 
   // Pembimbing actions
   reviewJournal: (
     journalId: string,
     decision: 'disetujui' | 'revisi',
     note?: string
-  ) => void;
+  ) => Promise<void>;
   reviewLeave: (
     leaveId: string,
     decision: 'disetujui' | 'ditolak',
     note?: string
-  ) => void;
+  ) => Promise<void>;
 
   // Admin actions
-  saveUser: (user: Omit<User, 'id' | 'avatarInitials'> & { id?: string }) => void;
+  saveUser: (user: Omit<User, 'id' | 'avatarInitials'> & { id?: string }) => Promise<void>;
   importUsersBatch: (
     rows: Array<{
       name: string;
@@ -108,62 +133,97 @@ interface AppContextValue {
       schoolOrigin?: string;
       studentInfo?: string;
     }>
-  ) => void;
-  toggleUserActive: (userId: string) => void;
-  deleteUser: (userId: string) => void;
+  ) => Promise<void>;
+  toggleUserActive: (userId: string) => Promise<void>;
+  deleteUser: (userId: string) => Promise<void>;
 
-  saveLocation: (loc: Omit<PklLocation, 'id'> & { id?: string }) => void;
-  toggleLocationActive: (locId: string) => void;
-  deleteLocation: (locId: string) => void;
+  saveLocation: (loc: Omit<PklLocation, 'id'> & { id?: string }) => Promise<void>;
+  toggleLocationActive: (locId: string) => Promise<void>;
+  deleteLocation: (locId: string) => Promise<void>;
 
-  savePlacement: (plc: Omit<Placement, 'id'> & { id?: string }) => void;
-  togglePlacementActive: (plcId: string) => void;
-  deletePlacement: (plcId: string) => void;
+  savePlacement: (plc: Omit<Placement, 'id'> & { id?: string }) => Promise<void>;
+  togglePlacementActive: (plcId: string) => Promise<void>;
+  deletePlacement: (plcId: string) => Promise<void>;
 
-  saveCohort: (coh: Omit<Cohort, 'id'> & { id?: string }) => void;
-  toggleCohortStatus: (cohId: string) => void;
-  deleteCohort: (cohId: string) => void;
+  saveCohort: (coh: Omit<Cohort, 'id'> & { id?: string }) => Promise<void>;
+  toggleCohortStatus: (cohId: string) => Promise<void>;
+  deleteCohort: (cohId: string) => Promise<void>;
 
-  saveHoliday: (hol: Omit<Holiday, 'id'> & { id?: string }) => void;
-  deleteHoliday: (holId: string) => void;
+  saveHoliday: (hol: Omit<Holiday, 'id'> & { id?: string }) => Promise<void>;
+  deleteHoliday: (holId: string) => Promise<void>;
 
-  updateSettings: (next: AppSettings) => void;
-  recordAuditLog: (action: string, target: string, detail: string) => void;
+  updateSettings: (next: AppSettings) => Promise<void>;
+  recordAuditLog: (action: string, target: string, detail: string) => Promise<void>;
+
+  // Role & access management actions
+  saveRole: (role: {
+    id?: string;
+    name: string;
+    description: string;
+    baseRole: UserRole;
+    permissions: PermissionKey[];
+    active?: boolean;
+  }) => Promise<boolean>;
+  toggleRoleActive: (roleId: string) => Promise<void>;
+  deleteRole: (roleId: string) => Promise<void>;
+  updateUserAccess: (
+    userId: string,
+    input: { customRoleId?: string; permissionOverrides?: PermissionOverrides }
+  ) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-function makeInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
-}
-
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const initial = useMemo(() => createInitialSnapshot(), []);
-  const [todayIso] = useState(initial.todayIso);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
 
-  const [users, setUsers] = useState<User[]>(initial.users);
-  const [locations, setLocations] = useState<PklLocation[]>(initial.locations);
-  const [cohorts, setCohorts] = useState<Cohort[]>(initial.cohorts);
-  const [placements, setPlacements] = useState<Placement[]>(initial.placements);
-  const [holidays, setHolidays] = useState<Holiday[]>(initial.holidays);
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>(initial.attendance);
-  const [journals, setJournals] = useState<JournalEntry[]>(initial.journals);
-  const [leaves, setLeaves] = useState<LeaveRequest[]>(initial.leaves);
-  const [notifications, setNotifications] = useState<AppNotification[]>(initial.notifications);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(initial.auditLogs);
-  const [settings, setSettings] = useState<AppSettings>(initial.settings);
+  const [todayIso, setTodayIso] = useState(() => getWibTimeParts().dateIso);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [roles, setRoles] = useState<CustomRole[]>(INITIAL_ROLES);
+  const [users, setUsers] = useState<User[]>([]);
+  const [locations, setLocations] = useState<PklLocation[]>([]);
+  const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  const [placements, setPlacements] = useState<Placement[]>([]);
+  const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [journals, setJournals] = useState<JournalEntry[]>([]);
+  const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isSimulatingLoad, setIsSimulatingLoad] = useState(false);
   const [simulatedError, setSimulatedError] = useState<string | null>(null);
 
-  const currentUser = useMemo(
-    () => users.find((u) => u.id === currentUserId) ?? null,
-    [users, currentUserId]
+  const effectivePermissions = useMemo(
+    () => resolveEffectivePermissions(currentUser, roles),
+    [currentUser, roles]
   );
+
+  const hasPermission = useCallback(
+    (permission: PermissionKey) => effectivePermissions.has(permission),
+    [effectivePermissions]
+  );
+
+  const applyBootstrap = useCallback((data: BootstrapPayload) => {
+    setTodayIso(data.todayIso);
+    setCurrentUser(data.currentUser);
+    if (Array.isArray(data.roles) && data.roles.length > 0) {
+      setRoles(data.roles);
+    }
+    setUsers(data.users);
+    setLocations(data.locations);
+    setCohorts(data.cohorts);
+    setPlacements(data.placements);
+    setHolidays(data.holidays);
+    setAttendance(data.attendance);
+    setJournals(data.journals);
+    setLeaves(data.leaves);
+    setNotifications(data.notifications);
+    setAuditLogs(data.auditLogs);
+    setSettings(data.settings);
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -180,717 +240,641 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const apiFetch = useCallback(async <T,>(url: string, init: RequestInit = {}): Promise<T> => {
+    const headers = new Headers(init.headers);
+    if (tokenRef.current) {
+      headers.set('Authorization', `Bearer ${tokenRef.current}`);
+    }
+    if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    const response = await fetch(url, { ...init, headers });
+    const text = await response.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      parsed = {};
+    }
+    if (!response.ok) {
+      const msg =
+        (typeof parsed['error'] === 'string' && parsed['error']) ||
+        (typeof parsed['message'] === 'string' && parsed['message']) ||
+        'Terjadi kesalahan pada server.';
+      throw new Error(msg);
+    }
+    return parsed as T;
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    if (!tokenRef.current) return;
+    const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
+    applyBootstrap(data);
+  }, [apiFetch, applyBootstrap]);
+
   const triggerSkeletonDemo = useCallback(() => {
     setIsSimulatingLoad(true);
-    setTimeout(() => setIsSimulatingLoad(false), 450);
-  }, []);
+    void refreshBootstrap().finally(() => {
+      setTimeout(() => setIsSimulatingLoad(false), 350);
+    });
+  }, [refreshBootstrap]);
 
   const clearSimulatedError = useCallback(() => {
     setSimulatedError(null);
   }, []);
 
   const recordAuditLog = useCallback(
-    (action: string, target: string, detail: string) => {
-      const wib = getWibTimeParts();
-      const actorName = currentUser?.name ?? 'Sistem';
-      const actorRole = currentUser?.role ?? 'admin';
-      setAuditLogs((prev) => [
-        {
-          id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          actorName,
-          actorRole,
-          action,
-          target,
-          detail,
-          timestamp: `${wib.dateIso} ${wib.hmFormatted}`,
-        },
-        ...prev,
-      ]);
+    async (action: string, target: string, detail: string) => {
+      try {
+        const res = await apiFetch<{ log: AuditLogEntry }>('/api/audit-logs', {
+          method: 'POST',
+          body: JSON.stringify({ action, target, detail }),
+        });
+        setAuditLogs((prev) => [res.log, ...prev]);
+      } catch {
+        // Silently ignore audit log failure on UI-only exports
+      }
     },
-    [currentUser]
+    [apiFetch]
   );
 
   const login = useCallback(
-    (identifier: string, password: string) => {
-      const cleanId = identifier.trim().toLowerCase();
-      const found = users.find(
-        (u) =>
-          (u.email.toLowerCase() === cleanId || (u.nis && u.nis === identifier.trim())) &&
-          u.password === password
-      );
-      if (!found) {
-        return { ok: false, error: 'Email/NIM atau kata sandi tidak sesuai.' };
+    async (identifier: string, password: string) => {
+      try {
+        const res = await apiFetch<{ token: string; bootstrap: BootstrapPayload }>(
+          '/api/auth/login',
+          {
+            method: 'POST',
+            body: JSON.stringify({ identifier, password }),
+          }
+        );
+        tokenRef.current = res.token;
+        applyBootstrap(res.bootstrap);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Email/NIM atau kata sandi tidak sesuai.',
+        };
       }
-      if (!found.active) {
-        return { ok: false, error: 'Akun Anda sedang dinonaktifkan. Hubungi administrator kampus.' };
-      }
-      setCurrentUserId(found.id);
-      return { ok: true };
     },
-    [users]
+    [apiFetch, applyBootstrap]
   );
 
   const logout = useCallback(() => {
-    setCurrentUserId(null);
+    tokenRef.current = null;
+    setCurrentUser(null);
+    setRoles(INITIAL_ROLES);
+    setUsers([]);
+    setAttendance([]);
+    setJournals([]);
+    setLeaves([]);
+    setNotifications([]);
+    setAuditLogs([]);
+    setPlacements([]);
+    void logOutFirebase().catch(() => {});
   }, []);
 
   const changePassword = useCallback(
-    (oldPassword: string, newPassword: string) => {
-      if (!currentUser) return { ok: false, error: 'Sesi tidak ditemukan.' };
-      if (currentUser.password !== oldPassword) {
-        return { ok: false, error: 'Kata sandi saat ini tidak cocok.' };
+    async (oldPassword: string, newPassword: string) => {
+      try {
+        await apiFetch('/api/auth/change-password', {
+          method: 'POST',
+          body: JSON.stringify({ oldPassword, newPassword }),
+        });
+        showToast('Kata sandi berhasil diperbarui.');
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.',
+        };
       }
-      setUsers((prev) =>
-        prev.map((u) => (u.id === currentUser.id ? { ...u, password: newPassword } : u))
-      );
-      showToast('Kata sandi berhasil diperbarui.');
-      return { ok: true };
     },
-    [currentUser, showToast]
+    [apiFetch, showToast]
   );
 
   const checkIn: AppContextValue['checkIn'] = useCallback(
-    ({ scannedBarcode, isManual, manualReason }) => {
-      if (!currentUser) return { ok: false, message: 'Pengguna tidak ditemukan.' };
-      const wib = getWibTimeParts();
-      const existing = attendance.find(
-        (a) => a.studentId === currentUser.id && a.date === wib.dateIso
-      );
-      if (existing && existing.checkInTime) {
-        return { ok: false, message: 'Anda sudah melakukan absen masuk hari ini.' };
-      }
-      if (existing && (existing.status === 'izin' || existing.status === 'sakit')) {
-        return {
-          ok: false,
-          message: 'Anda tercatat Izin/Sakit hari ini sehingga tidak perlu absen masuk.',
-        };
-      }
-
-      const unit = locations.find((l) => l.id === currentUser.locationId);
-      let validatedCode: string | undefined;
-
-      if (isManual) {
-        if (!manualReason || manualReason.trim().length < 10) {
-          return { ok: false, message: 'Alasan absen manual minimal 10 karakter.' };
+    async (params) => {
+      try {
+        const res = await apiFetch<{ ok: boolean; message: string; record?: AttendanceRecord }>(
+          '/api/attendance/check-in',
+          {
+            method: 'POST',
+            body: JSON.stringify(params),
+          }
+        );
+        if (res.record) {
+          setAttendance((prev) => [
+            res.record!,
+            ...prev.filter((a) => a.id !== res.record!.id),
+          ]);
         }
-      } else {
-        const validation = validateScannedUnitBarcode(scannedBarcode ?? '', unit, locations);
-        if (!validation.valid) {
-          const errMsg = validation.reason ?? 'Barcode unit kerja tidak sesuai.';
-          showToast(errMsg, 'error');
-          return { ok: false, message: errMsg };
-        }
-        validatedCode = validation.scannedCode;
+        showToast(res.message, 'success');
+        return { ok: true, message: res.message };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal mencatat absen masuk.';
+        showToast(msg, 'error');
+        return { ok: false, message: msg };
       }
-
-      const workStart = unit?.workStart ?? settings.defaultWorkStart;
-      const tolerance = unit?.toleranceMinutes ?? settings.defaultToleranceMinutes;
-      const status = evaluateCheckInStatus(wib.hmFormatted, workStart, tolerance);
-
-      const newRecord: AttendanceRecord = {
-        id: existing?.id ?? `att-${Date.now()}`,
-        studentId: currentUser.id,
-        locationId: currentUser.locationId ?? 'unit-1',
-        date: wib.dateIso,
-        status,
-        checkInTime: wib.hmFormatted,
-        scannedBarcode: validatedCode,
-        isManual,
-        manualReason: isManual ? manualReason?.trim() : undefined,
-      };
-
-      setAttendance((prev) => {
-        const filtered = prev.filter((a) => a.id !== newRecord.id);
-        return [newRecord, ...filtered];
-      });
-
-      const statusText = status === 'hadir' ? 'Hadir tepat waktu' : 'Terlambat';
-      const msg = isManual
-        ? `Absen masuk manual berhasil dicatat (${wib.hmFormatted} WIB · ${statusText}).`
-        : `Scan barcode berhasil · Absen masuk ${wib.hmFormatted} WIB (${statusText}).`;
-
-      showToast(msg, 'success');
-      return { ok: true, message: msg };
     },
-    [attendance, currentUser, locations, settings, showToast]
+    [apiFetch, showToast]
   );
 
   const checkOut: AppContextValue['checkOut'] = useCallback(
-    ({ scannedBarcode, isManual, manualReason }) => {
-      if (!currentUser) return { ok: false, message: 'Pengguna tidak ditemukan.' };
-      const wib = getWibTimeParts();
-      const existing = attendance.find(
-        (a) => a.studentId === currentUser.id && a.date === wib.dateIso
-      );
-      if (!existing || !existing.checkInTime) {
-        return { ok: false, message: 'Anda belum melakukan absen masuk hari ini.' };
-      }
-      if (existing.checkOutTime) {
-        return { ok: false, message: 'Anda sudah melakukan absen pulang hari ini.' };
-      }
-
-      const unit = locations.find((l) => l.id === currentUser.locationId);
-      let validatedCode: string | undefined;
-
-      if (isManual) {
-        if (!manualReason || manualReason.trim().length < 10) {
-          return { ok: false, message: 'Alasan absen manual minimal 10 karakter.' };
+    async (params) => {
+      try {
+        const res = await apiFetch<{ ok: boolean; message: string; record?: AttendanceRecord }>(
+          '/api/attendance/check-out',
+          {
+            method: 'POST',
+            body: JSON.stringify(params),
+          }
+        );
+        if (res.record) {
+          setAttendance((prev) =>
+            prev.map((a) => (a.id === res.record!.id ? res.record! : a))
+          );
         }
-      } else {
-        const validation = validateScannedUnitBarcode(scannedBarcode ?? '', unit, locations);
-        if (!validation.valid) {
-          const errMsg = validation.reason ?? 'Barcode unit kerja tidak sesuai.';
-          showToast(errMsg, 'error');
-          return { ok: false, message: errMsg };
-        }
-        validatedCode = validation.scannedCode;
+        showToast(res.message, 'success');
+        return { ok: true, message: res.message };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal mencatat absen pulang.';
+        showToast(msg, 'error');
+        return { ok: false, message: msg };
       }
-
-      setAttendance((prev) =>
-        prev.map((a) =>
-          a.id === existing.id
-            ? {
-                ...a,
-                checkOutTime: wib.hmFormatted,
-                checkOutBarcode: isManual ? a.checkOutBarcode : validatedCode,
-                isManual: a.isManual || isManual,
-                manualReason: manualReason
-                  ? `${a.manualReason ? a.manualReason + ' | ' : ''}Pulang: ${manualReason.trim()}`
-                  : a.manualReason,
-              }
-            : a
-        )
-      );
-
-      const msg = isManual
-        ? `Absen pulang manual dicatat pukul ${wib.hmFormatted} WIB.`
-        : `Scan barcode berhasil · Absen pulang pukul ${wib.hmFormatted} WIB.`;
-      showToast(msg, 'success');
-      return { ok: true, message: msg };
     },
-    [attendance, currentUser, locations, showToast]
+    [apiFetch, showToast]
   );
 
   const submitJournal: AppContextValue['submitJournal'] = useCallback(
-    (input) => {
-      if (!currentUser) return;
-      const wib = getWibTimeParts();
-      if (input.id) {
-        setJournals((prev) =>
-          prev.map((j) =>
-            j.id === input.id
-              ? {
-                  ...j,
-                  date: input.date,
-                  activity: input.activity.trim(),
-                  description: input.description.trim(),
-                  durationMinutes: input.durationMinutes,
-                  photoDataUrl: input.photoDataUrl,
-                  photoName: input.photoName,
-                  status: 'menunggu',
-                }
-              : j
-          )
-        );
-        showToast('Jurnal berhasil diperbarui dan dikirim ulang untuk verifikasi.');
-        return;
+    async (input) => {
+      try {
+        const res = await apiFetch<{ journal: JournalEntry; isEdit: boolean }>('/api/journals', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        if (res.isEdit) {
+          setJournals((prev) => prev.map((j) => (j.id === res.journal.id ? res.journal : j)));
+          showToast('Jurnal berhasil diperbarui dan dikirim ulang untuk verifikasi.');
+        } else {
+          setJournals((prev) => [res.journal, ...prev]);
+          showToast('Jurnal kegiatan berhasil ditambahkan.');
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan jurnal.', 'error');
       }
-
-      const newJournal: JournalEntry = {
-        id: `jrn-${Date.now()}`,
-        studentId: currentUser.id,
-        pembimbingId: currentUser.pembimbingId ?? 'pem-1',
-        date: input.date,
-        activity: input.activity.trim(),
-        description: input.description.trim(),
-        durationMinutes: input.durationMinutes,
-        photoDataUrl: input.photoDataUrl,
-        photoName: input.photoName,
-        status: 'menunggu',
-        createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
-      };
-      setJournals((prev) => [newJournal, ...prev]);
-
-      setNotifications((prev) => [
-        {
-          id: `notif-${Date.now()}`,
-          userId: currentUser.pembimbingId ?? 'pem-1',
-          title: 'Jurnal Baru Masuk',
-          message: `${currentUser.name} mengirim jurnal "${newJournal.activity}".`,
-          category: 'jurnal',
-          createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
-          read: false,
-        },
-        ...prev,
-      ]);
-
-      showToast('Jurnal kegiatan berhasil ditambahkan.');
     },
-    [currentUser, showToast]
+    [apiFetch, showToast]
   );
 
   const submitLeave: AppContextValue['submitLeave'] = useCallback(
-    (input) => {
-      if (!currentUser) return;
-      const wib = getWibTimeParts();
-      const newLeave: LeaveRequest = {
-        id: `lve-${Date.now()}`,
-        studentId: currentUser.id,
-        pembimbingId: currentUser.pembimbingId ?? 'pem-1',
-        type: input.type,
-        startDate: input.startDate,
-        endDate: input.endDate,
-        reason: input.reason.trim(),
-        attachmentName: input.attachmentName,
-        attachmentSizeBytes: input.attachmentSizeBytes,
-        attachmentPreviewUrl: input.attachmentPreviewUrl,
-        status: 'menunggu',
-        createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
-      };
-      setLeaves((prev) => [newLeave, ...prev]);
-
-      setNotifications((prev) => [
-        {
-          id: `notif-${Date.now()}`,
-          userId: currentUser.pembimbingId ?? 'pem-1',
-          title: `Pengajuan ${input.type === 'sakit' ? 'Sakit' : 'Izin'} Baru`,
-          message: `${currentUser.name} mengajukan ${input.type} untuk tanggal ${input.startDate}.`,
-          category: 'izin',
-          createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
-          read: false,
-        },
-        ...prev,
-      ]);
-
-      showToast('Pengajuan izin berhasil dikirim ke pembimbing.');
+    async (input) => {
+      try {
+        const res = await apiFetch<{ leave: LeaveRequest }>('/api/leaves', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        setLeaves((prev) => [res.leave, ...prev]);
+        showToast('Pengajuan izin berhasil dikirim ke pembimbing.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal mengirim pengajuan izin.', 'error');
+      }
     },
-    [currentUser, showToast]
+    [apiFetch, showToast]
   );
 
   const cancelLeave = useCallback(
-    (leaveId: string) => {
-      setLeaves((prev) =>
-        prev.map((l) => (l.id === leaveId ? { ...l, status: 'dibatalkan' } : l))
-      );
-      showToast('Pengajuan izin dibatalkan.', 'info');
+    async (leaveId: string) => {
+      try {
+        await apiFetch(`/api/leaves/${encodeURIComponent(leaveId)}/cancel`, {
+          method: 'POST',
+        });
+        setLeaves((prev) =>
+          prev.map((l) => (l.id === leaveId ? { ...l, status: 'dibatalkan' } : l))
+        );
+        showToast('Pengajuan izin dibatalkan.', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal membatalkan izin.', 'error');
+      }
     },
-    [showToast]
+    [apiFetch, showToast]
   );
 
-  const markNotificationRead = useCallback((notifId: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === notifId ? { ...n, read: true } : n))
-    );
-  }, []);
+  const markNotificationRead = useCallback(
+    async (notifId: string) => {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notifId ? { ...n, read: true } : n))
+      );
+      try {
+        await apiFetch(`/api/notifications/${encodeURIComponent(notifId)}/read`, {
+          method: 'POST',
+        });
+      } catch {
+        // Ignore transient failure
+      }
+    },
+    [apiFetch]
+  );
 
-  const markAllNotificationsRead = useCallback(() => {
+  const markAllNotificationsRead = useCallback(async () => {
     if (!currentUser) return;
     setNotifications((prev) =>
       prev.map((n) => (n.userId === currentUser.id ? { ...n, read: true } : n))
     );
-    showToast('Semua notifikasi ditandai sudah dibaca.', 'info');
-  }, [currentUser, showToast]);
+    try {
+      await apiFetch('/api/notifications/read-all', { method: 'POST' });
+      showToast('Semua notifikasi ditandai sudah dibaca.', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memperbarui notifikasi.', 'error');
+    }
+  }, [apiFetch, currentUser, showToast]);
 
   const reviewJournal = useCallback(
-    (journalId: string, decision: 'disetujui' | 'revisi', note?: string) => {
-      const wib = getWibTimeParts();
-      const target = journals.find((j) => j.id === journalId);
-      setJournals((prev) =>
-        prev.map((j) =>
-          j.id === journalId
-            ? {
-                ...j,
-                status: decision,
-                supervisorNote: note?.trim() || j.supervisorNote,
-                reviewedAt: `${wib.dateIso} ${wib.hmFormatted}`,
-              }
-            : j
-        )
-      );
-      if (target) {
-        setNotifications((prev) => [
-          {
-            id: `notif-${Date.now()}`,
-            userId: target.studentId,
-            title: decision === 'disetujui' ? 'Jurnal Disetujui' : 'Jurnal Perlu Revisi',
-            message:
-              decision === 'disetujui'
-                ? `Jurnal "${target.activity}" telah disetujui pembimbing.`
-                : `Jurnal "${target.activity}" memerlukan revisi: ${note}`,
-            category: 'jurnal',
-            createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
-            read: false,
-          },
-          ...prev,
-        ]);
-        recordAuditLog(
-          decision === 'disetujui' ? 'Setujui Jurnal' : 'Minta Revisi Jurnal',
-          target.activity,
-          note ? `Catatan: ${note}` : 'Disetujui oleh dosen pembimbing'
+    async (journalId: string, decision: 'disetujui' | 'revisi', note?: string) => {
+      try {
+        await apiFetch(`/api/journals/${encodeURIComponent(journalId)}/review`, {
+          method: 'POST',
+          body: JSON.stringify({ decision, note }),
+        });
+        await refreshBootstrap();
+        showToast(
+          decision === 'disetujui'
+            ? 'Jurnal mahasiswa berhasil disetujui.'
+            : 'Permintaan revisi jurnal telah dikirim.'
         );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal memverifikasi jurnal.', 'error');
       }
-      showToast(
-        decision === 'disetujui'
-          ? 'Jurnal mahasiswa berhasil disetujui.'
-          : 'Permintaan revisi jurnal telah dikirim.'
-      );
     },
-    [journals, recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const reviewLeave = useCallback(
-    (leaveId: string, decision: 'disetujui' | 'ditolak', note?: string) => {
-      const wib = getWibTimeParts();
-      const target = leaves.find((l) => l.id === leaveId);
-      setLeaves((prev) =>
-        prev.map((l) =>
-          l.id === leaveId
-            ? {
-                ...l,
-                status: decision,
-                supervisorNote: note?.trim() || l.supervisorNote,
-                reviewedAt: `${wib.dateIso} ${wib.hmFormatted}`,
-              }
-            : l
-        )
-      );
-
-      if (target && decision === 'disetujui') {
-        const stu = users.find((u) => u.id === target.studentId);
-        setAttendance((prev) => {
-          const existsToday = prev.find(
-            (a) => a.studentId === target.studentId && a.date === target.startDate
-          );
-          if (existsToday) {
-            return prev.map((a) =>
-              a.id === existsToday.id ? { ...a, status: target.type } : a
-            );
-          }
-          return [
-            {
-              id: `att-${Date.now()}`,
-              studentId: target.studentId,
-              locationId: stu?.locationId ?? 'unit-1',
-              date: target.startDate,
-              status: target.type,
-            },
-            ...prev,
-          ];
+    async (leaveId: string, decision: 'disetujui' | 'ditolak', note?: string) => {
+      try {
+        await apiFetch(`/api/leaves/${encodeURIComponent(leaveId)}/review`, {
+          method: 'POST',
+          body: JSON.stringify({ decision, note }),
         });
-      }
-
-      if (target) {
-        setNotifications((prev) => [
-          {
-            id: `notif-${Date.now()}`,
-            userId: target.studentId,
-            title: decision === 'disetujui' ? 'Pengajuan Izin Disetujui' : 'Pengajuan Izin Ditolak',
-            message:
-              decision === 'disetujui'
-                ? `Pengajuan ${target.type} tanggal ${target.startDate} telah disetujui.`
-                : `Pengajuan ${target.type} tanggal ${target.startDate} ditolak: ${note}`,
-            category: 'izin',
-            createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
-            read: false,
-          },
-          ...prev,
-        ]);
-        recordAuditLog(
-          decision === 'disetujui' ? 'Setujui Izin' : 'Tolak Izin',
-          `Pengajuan ${target.type}`,
-          note ? `Catatan: ${note}` : 'Disetujui pembimbing'
+        await refreshBootstrap();
+        showToast(
+          decision === 'disetujui'
+            ? 'Pengajuan izin disetujui.'
+            : 'Pengajuan izin ditolak dengan catatan.'
         );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal memverifikasi izin.', 'error');
       }
-
-      showToast(
-        decision === 'disetujui'
-          ? 'Pengajuan izin disetujui.'
-          : 'Pengajuan izin ditolak dengan catatan.'
-      );
     },
-    [leaves, recordAuditLog, showToast, users]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
-  // Admin CRUD
   const saveUser: AppContextValue['saveUser'] = useCallback(
-    (input) => {
-      if (input.id) {
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.id === input.id
-              ? {
-                  ...u,
-                  ...input,
-                  avatarInitials: makeInitials(input.name),
-                }
-              : u
-          )
+    async (input) => {
+      try {
+        await apiFetch('/api/admin/users', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast(
+          input.id ? 'Data pengguna berhasil diperbarui.' : 'Pengguna baru berhasil ditambahkan.'
         );
-        recordAuditLog('Perbarui Pengguna', input.name, `Peran: ${input.role}`);
-        showToast('Data pengguna berhasil diperbarui.');
-        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengguna.', 'error');
       }
-      const newUser: User = {
-        ...input,
-        id: `usr-${Date.now()}`,
-        avatarInitials: makeInitials(input.name),
-      };
-      setUsers((prev) => [newUser, ...prev]);
-      recordAuditLog('Tambah Pengguna', newUser.name, `Email: ${newUser.email}`);
-      showToast('Pengguna baru berhasil ditambahkan.');
     },
-    [recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const importUsersBatch: AppContextValue['importUsersBatch'] = useCallback(
-    (rows) => {
-      const created: User[] = rows.map((r, i) => ({
-        id: `usr-imp-${Date.now()}-${i}`,
-        name: r.name,
-        email: r.email,
-        password: 'password',
-        role: r.role,
-        nis: r.role === 'siswa' ? r.nis : undefined,
-        kelas: r.role === 'siswa' ? r.kelas || 'XII RPL 1' : undefined,
-        jurusan: r.role === 'siswa' ? 'Rekayasa Perangkat Lunak' : undefined,
-        schoolOrigin: r.role === 'siswa' ? r.schoolOrigin || 'SMK Mitra UMB' : undefined,
-        studentInfo: r.role === 'siswa' ? r.studentInfo : undefined,
-        phone: r.phone,
-        active: true,
-        cohortId: r.role === 'siswa' ? 'coh-1' : undefined,
-        pembimbingId: r.role === 'siswa' ? 'pem-1' : undefined,
-        locationId: r.role === 'siswa' ? 'unit-1' : undefined,
-        avatarInitials: makeInitials(r.name),
-      }));
-      setUsers((prev) => [...created, ...prev]);
-      recordAuditLog('Impor CSV Pengguna', `${created.length} pengguna`, 'Impor massal valid');
-      showToast(`${created.length} pengguna berhasil diimpor.`);
+    async (rows) => {
+      try {
+        const res = await apiFetch<{ users: User[] }>('/api/admin/users/import', {
+          method: 'POST',
+          body: JSON.stringify({ rows }),
+        });
+        await refreshBootstrap();
+        showToast(`${res.users.length} pengguna berhasil diimpor.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal mengimpor pengguna.', 'error');
+      }
     },
-    [recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const toggleUserActive = useCallback(
-    (userId: string) => {
-      const target = users.find((u) => u.id === userId);
-      setUsers((prev) =>
-        prev.map((u) => (u.id === userId ? { ...u, active: !u.active } : u))
-      );
-      if (target) {
-        recordAuditLog(
-          target.active ? 'Nonaktifkan Pengguna' : 'Aktifkan Pengguna',
-          target.name,
-          `Status diubah menjadi ${target.active ? 'Nonaktif' : 'Aktif'}`
-        );
-        showToast(
-          `${target.name} ${target.active ? 'dinonaktifkan' : 'diaktifkan'}.`,
-          'info'
-        );
+    async (userId: string) => {
+      try {
+        const target = users.find((u) => u.id === userId);
+        await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/toggle`, {
+          method: 'POST',
+        });
+        await refreshBootstrap();
+        if (target) {
+          showToast(
+            `${target.name} ${target.active ? 'dinonaktifkan' : 'diaktifkan'}.`,
+            'info'
+          );
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal mengubah status.', 'error');
       }
     },
-    [recordAuditLog, showToast, users]
+    [apiFetch, refreshBootstrap, showToast, users]
   );
 
   const deleteUser = useCallback(
-    (userId: string) => {
-      const target = users.find((u) => u.id === userId);
-      setUsers((prev) => prev.filter((u) => u.id !== userId));
-      setPlacements((prev) => prev.filter((p) => p.studentId !== userId));
-      if (target) {
-        recordAuditLog('Hapus Pengguna', target.name, `Email: ${target.email}`);
-        showToast(`Pengguna ${target.name} dihapus.`);
+    async (userId: string) => {
+      try {
+        const target = users.find((u) => u.id === userId);
+        await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+          method: 'DELETE',
+        });
+        await refreshBootstrap();
+        if (target) showToast(`Pengguna ${target.name} dihapus.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menghapus pengguna.', 'error');
       }
     },
-    [recordAuditLog, showToast, users]
+    [apiFetch, refreshBootstrap, showToast, users]
   );
 
   const saveLocation: AppContextValue['saveLocation'] = useCallback(
-    (input) => {
-      if (input.id) {
-        setLocations((prev) =>
-          prev.map((l) => (l.id === input.id ? { ...l, ...input } : l))
+    async (input) => {
+      try {
+        await apiFetch('/api/admin/locations', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast(
+          input.id
+            ? 'Unit kerja kampus berhasil diperbarui.'
+            : 'Unit kerja baru berhasil ditambahkan.'
         );
-        recordAuditLog('Perbarui Unit Kerja', input.name, `Kode barcode ${input.barcodeCode}`);
-        showToast('Unit kerja kampus berhasil diperbarui.');
-        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan unit kerja.', 'error');
       }
-      const newLoc: PklLocation = { ...input, id: `unit-${Date.now()}` };
-      setLocations((prev) => [newLoc, ...prev]);
-      recordAuditLog('Tambah Unit Kerja', newLoc.name, `Barcode ${newLoc.barcodeCode}`);
-      showToast('Unit kerja baru berhasil ditambahkan.');
     },
-    [recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const toggleLocationActive = useCallback(
-    (locId: string) => {
-      const target = locations.find((l) => l.id === locId);
-      setLocations((prev) =>
-        prev.map((l) => (l.id === locId ? { ...l, active: !l.active } : l))
-      );
-      if (target) {
-        recordAuditLog(
-          target.active ? 'Nonaktifkan Unit Kerja' : 'Aktifkan Unit Kerja',
-          target.name,
-          'Status operasional unit kerja diperbarui'
-        );
-        showToast(`Unit kerja ${target.name} diperbarui.`, 'info');
+    async (locId: string) => {
+      try {
+        const target = locations.find((l) => l.id === locId);
+        await apiFetch(`/api/admin/locations/${encodeURIComponent(locId)}/toggle`, {
+          method: 'POST',
+        });
+        await refreshBootstrap();
+        if (target) showToast(`Unit kerja ${target.name} diperbarui.`, 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal mengubah status unit kerja.', 'error');
       }
     },
-    [locations, recordAuditLog, showToast]
+    [apiFetch, locations, refreshBootstrap, showToast]
   );
 
   const deleteLocation = useCallback(
-    (locId: string) => {
-      const target = locations.find((l) => l.id === locId);
-      setLocations((prev) => prev.filter((l) => l.id !== locId));
-      if (target) {
-        recordAuditLog('Hapus Unit Kerja', target.name, target.address);
-        showToast(`Unit kerja ${target.name} dihapus.`);
+    async (locId: string) => {
+      try {
+        const target = locations.find((l) => l.id === locId);
+        await apiFetch(`/api/admin/locations/${encodeURIComponent(locId)}`, {
+          method: 'DELETE',
+        });
+        await refreshBootstrap();
+        if (target) showToast(`Unit kerja ${target.name} dihapus.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menghapus unit kerja.', 'error');
       }
     },
-    [locations, recordAuditLog, showToast]
+    [apiFetch, locations, refreshBootstrap, showToast]
   );
 
   const savePlacement: AppContextValue['savePlacement'] = useCallback(
-    (input) => {
-      if (input.id) {
-        setPlacements((prev) =>
-          prev.map((p) => (p.id === input.id ? { ...p, ...input } : p))
-        );
-      } else {
-        setPlacements((prev) => [{ ...input, id: `plc-${Date.now()}` }, ...prev]);
+    async (input) => {
+      try {
+        await apiFetch('/api/admin/placements', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast('Data penempatan unit kerja berhasil disimpan.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan penempatan.', 'error');
       }
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.id === input.studentId
-            ? {
-                ...u,
-                locationId: input.locationId,
-                pembimbingId: input.pembimbingId,
-                cohortId: input.cohortId,
-              }
-            : u
-        )
-      );
-      const stuName = users.find((u) => u.id === input.studentId)?.name ?? input.studentId;
-      recordAuditLog(
-        input.id ? 'Perbarui Penempatan' : 'Tambah Penempatan',
-        stuName,
-        'Penempatan unit kerja kampus & pembimbing diperbarui'
-      );
-      showToast('Data penempatan unit kerja berhasil disimpan.');
     },
-    [recordAuditLog, showToast, users]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const togglePlacementActive = useCallback(
-    (plcId: string) => {
-      setPlacements((prev) =>
-        prev.map((p) => (p.id === plcId ? { ...p, active: !p.active } : p))
-      );
-      showToast('Status penempatan diperbarui.', 'info');
+    async (plcId: string) => {
+      try {
+        await apiFetch(`/api/admin/placements/${encodeURIComponent(plcId)}/toggle`, {
+          method: 'POST',
+        });
+        await refreshBootstrap();
+        showToast('Status penempatan diperbarui.', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal memperbarui penempatan.', 'error');
+      }
     },
-    [showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const deletePlacement = useCallback(
-    (plcId: string) => {
-      setPlacements((prev) => prev.filter((p) => p.id !== plcId));
-      recordAuditLog('Hapus Penempatan', plcId, 'Penempatan unit kerja dihapus');
-      showToast('Penempatan dihapus.');
+    async (plcId: string) => {
+      try {
+        await apiFetch(`/api/admin/placements/${encodeURIComponent(plcId)}`, {
+          method: 'DELETE',
+        });
+        await refreshBootstrap();
+        showToast('Penempatan dihapus.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menghapus penempatan.', 'error');
+      }
     },
-    [recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const saveCohort: AppContextValue['saveCohort'] = useCallback(
-    (input) => {
-      if (input.id) {
-        setCohorts((prev) =>
-          prev.map((c) => (c.id === input.id ? { ...c, ...input } : c))
+    async (input) => {
+      try {
+        await apiFetch('/api/admin/cohorts', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast(
+          input.id ? 'Angkatan berhasil diperbarui.' : 'Angkatan baru berhasil ditambahkan.'
         );
-        recordAuditLog('Perbarui Angkatan', input.name, input.academicYear);
-        showToast('Angkatan berhasil diperbarui.');
-        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan angkatan.', 'error');
       }
-      setCohorts((prev) => [{ ...input, id: `coh-${Date.now()}` }, ...prev]);
-      recordAuditLog('Tambah Angkatan', input.name, input.academicYear);
-      showToast('Angkatan baru berhasil ditambahkan.');
     },
-    [recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const toggleCohortStatus = useCallback(
-    (cohId: string) => {
-      const target = cohorts.find((c) => c.id === cohId);
-      setCohorts((prev) =>
-        prev.map((c) =>
-          c.id === cohId ? { ...c, status: c.status === 'aktif' ? 'arsip' : 'aktif' } : c
-        )
-      );
-      if (target) {
-        recordAuditLog(
-          'Ubah Status Angkatan',
-          target.name,
-          `Menjadi ${target.status === 'aktif' ? 'Arsip' : 'Aktif'}`
-        );
+    async (cohId: string) => {
+      try {
+        await apiFetch(`/api/admin/cohorts/${encodeURIComponent(cohId)}/toggle`, {
+          method: 'POST',
+        });
+        await refreshBootstrap();
         showToast('Status angkatan diperbarui.', 'info');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal mengubah status angkatan.', 'error');
       }
     },
-    [cohorts, recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const deleteCohort = useCallback(
-    (cohId: string) => {
-      const target = cohorts.find((c) => c.id === cohId);
-      setCohorts((prev) => prev.filter((c) => c.id !== cohId));
-      if (target) {
-        recordAuditLog('Hapus Angkatan', target.name, target.academicYear);
-        showToast(`Angkatan ${target.name} dihapus.`);
+    async (cohId: string) => {
+      try {
+        const target = cohorts.find((c) => c.id === cohId);
+        await apiFetch(`/api/admin/cohorts/${encodeURIComponent(cohId)}`, {
+          method: 'DELETE',
+        });
+        await refreshBootstrap();
+        if (target) showToast(`Angkatan ${target.name} dihapus.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menghapus angkatan.', 'error');
       }
     },
-    [cohorts, recordAuditLog, showToast]
+    [apiFetch, cohorts, refreshBootstrap, showToast]
   );
 
   const saveHoliday: AppContextValue['saveHoliday'] = useCallback(
-    (input) => {
-      if (input.id) {
-        setHolidays((prev) =>
-          prev.map((h) => (h.id === input.id ? { ...h, ...input } : h))
+    async (input) => {
+      try {
+        await apiFetch('/api/admin/holidays', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast(
+          input.id ? 'Hari libur berhasil diperbarui.' : 'Hari libur berhasil ditambahkan.'
         );
-        recordAuditLog('Perbarui Hari Libur', input.name, input.date);
-        showToast('Hari libur berhasil diperbarui.');
-        return;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan hari libur.', 'error');
       }
-      setHolidays((prev) => [{ ...input, id: `hol-${Date.now()}` }, ...prev]);
-      recordAuditLog('Tambah Hari Libur', input.name, input.date);
-      showToast('Hari libur berhasil ditambahkan.');
     },
-    [recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const deleteHoliday = useCallback(
-    (holId: string) => {
-      const target = holidays.find((h) => h.id === holId);
-      setHolidays((prev) => prev.filter((h) => h.id !== holId));
-      if (target) {
-        recordAuditLog('Hapus Hari Libur', target.name, target.date);
+    async (holId: string) => {
+      try {
+        await apiFetch(`/api/admin/holidays/${encodeURIComponent(holId)}`, {
+          method: 'DELETE',
+        });
+        await refreshBootstrap();
         showToast('Hari libur dihapus.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menghapus hari libur.', 'error');
       }
     },
-    [holidays, recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const updateSettings = useCallback(
-    (next: AppSettings) => {
-      setSettings(next);
-      recordAuditLog(
-        'Perbarui Pengaturan',
-        'Sistem AbsenKu UMB',
-        `Absen manual: ${next.allowManualAttendance ? 'Aktif' : 'Nonaktif'}, Jam masuk ${next.defaultWorkStart}`
-      );
-      showToast('Pengaturan sistem berhasil disimpan.');
+    async (next: AppSettings) => {
+      try {
+        await apiFetch('/api/admin/settings', {
+          method: 'PUT',
+          body: JSON.stringify(next),
+        });
+        await refreshBootstrap();
+        showToast('Pengaturan sistem berhasil disimpan.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', 'error');
+      }
     },
-    [recordAuditLog, showToast]
+    [apiFetch, refreshBootstrap, showToast]
+  );
+
+  const saveRole: AppContextValue['saveRole'] = useCallback(
+    async (input) => {
+      try {
+        await apiFetch('/api/admin/roles', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast(
+          input.id
+            ? `Peran "${input.name}" berhasil diperbarui.`
+            : `Peran baru "${input.name}" berhasil dibuat.`
+        );
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan peran.', 'error');
+        return false;
+      }
+    },
+    [apiFetch, refreshBootstrap, showToast]
+  );
+
+  const toggleRoleActive = useCallback(
+    async (roleId: string) => {
+      try {
+        const target = roles.find((r) => r.id === roleId);
+        await apiFetch(`/api/admin/roles/${encodeURIComponent(roleId)}/toggle`, {
+          method: 'POST',
+        });
+        await refreshBootstrap();
+        if (target) {
+          showToast(
+            `Peran ${target.name} ${target.active ? 'dinonaktifkan' : 'diaktifkan'}.`,
+            'info'
+          );
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal mengubah status peran.', 'error');
+      }
+    },
+    [apiFetch, refreshBootstrap, roles, showToast]
+  );
+
+  const deleteRole = useCallback(
+    async (roleId: string) => {
+      try {
+        const target = roles.find((r) => r.id === roleId);
+        await apiFetch(`/api/admin/roles/${encodeURIComponent(roleId)}`, {
+          method: 'DELETE',
+        });
+        await refreshBootstrap();
+        if (target) showToast(`Peran "${target.name}" dihapus.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menghapus peran.', 'error');
+      }
+    },
+    [apiFetch, refreshBootstrap, roles, showToast]
+  );
+
+  const updateUserAccess: AppContextValue['updateUserAccess'] = useCallback(
+    async (userId, input) => {
+      try {
+        await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/access`, {
+          method: 'PUT',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast('Hak akses pengguna berhasil diperbarui.');
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal memperbarui hak akses pengguna.',
+          'error'
+        );
+        return false;
+      }
+    },
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   return (
@@ -898,6 +882,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         todayIso,
         currentUser,
+        roles,
+        effectivePermissions,
+        hasPermission,
         users,
         locations,
         cohorts,
@@ -946,6 +933,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         deleteHoliday,
         updateSettings,
         recordAuditLog,
+        saveRole,
+        toggleRoleActive,
+        deleteRole,
+        updateUserAccess,
       }}
     >
       {children}

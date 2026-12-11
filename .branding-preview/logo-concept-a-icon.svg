@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <!-- Konsep A: Tech & Precision - Geometric "A" with QR/checkmark accent -->
+  <!-- Primary brand color: #0d946d (emerald-500) -->
+  
+  <!-- Background circle for favicon context (optional, remove for transparent) -->
+  <circle cx="128" cy="128" r="120" fill="#0d946d"/>
+  
+  <!-- Geometric "A" construction -->
+  <!-- Left stem -->
+  <path d="M64 184 L104 72" stroke="#ffffff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Right stem -->
+  <path d="M192 184 L152 72" stroke="#ffffff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Crossbar -->
+  <path d="M82 130 L174 130" stroke="#ffffff" stroke-width="24" stroke-linecap="round"/>
+  
+  <!-- QR dot / checkmark accent at apex -->
+  <!-- QR position marker style square at top -->
+  <rect x="116" y="52" width="24" height="24" rx="4" fill="#ffffff"/>
+  <rect x="120" y="56" width="16" height="16" rx="2" fill="#0d946d"/>
+  <rect x="124" y="60" width="8" height="8" fill="#ffffff"/>
+  
+  <!-- Subtle checkmark integration in crossbar right end -->
+  <path d="M160 124 L170 134 L184 116" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.9"/>
+</svg>

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, ChevronDown, LogOut, User as UserIcon } from 'lucide-react';
+import { Bell, ChevronDown, KeyRound, LogOut, User as UserIcon } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import { getEffectiveRoleName } from '../../utils/rbac.js';
+import { getPendingResetSummary } from '../../utils/passwordResetTimer.js';
 import { AbsenKuLogo } from '../ui/AbsenKuLogo.js';
 import { SMOOTH_EASE } from '../ui/MotionPrimitives.js';
+import { useNowTick } from '../ui/ResetCountdownBadge.js';
 
 export function AvatarMenu({
   onOpenProfile,
@@ -38,7 +40,7 @@ export function AvatarMenu({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={`Menu akun ${currentUser.name}`}
-        className="min-h-[48px] min-w-[48px] flex items-center justify-center gap-2 rounded-full pl-1 pr-1 sm:pr-2.5 py-1 hover:bg-slate-200/60 transition-colors focus-visible:outline-2 focus-visible:outline-brand-600 interactive-press"
+        className="min-h-[48px] min-w-[48px] flex items-center justify-center gap-2 rounded-full pl-1 pr-1 sm:pr-2.5 py-1 border border-transparent hover:border-white/85 hover:bg-white/55 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-brand-600 interactive-press"
       >
         <span className="w-9 h-9 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-xs">
           {currentUser.avatarInitials}
@@ -119,13 +121,30 @@ export function TopHeader({
   showBell?: boolean;
   rightSlot?: React.ReactNode;
 }) {
-  const { currentUser, notifications, isSyncing, refreshData } = useApp();
+  const {
+    currentUser,
+    notifications,
+    passwordResetRequests,
+    hasPermission,
+    triggerOpenResetTab,
+    isSyncing,
+    refreshData,
+  } = useApp();
   const unreadCount = notifications.filter(
     (n) => n.userId === currentUser?.id && !n.read
   ).length;
+  const canMonitorResets = Boolean(
+    currentUser && (hasPermission('admin-pengguna') || hasPermission('action.manage_users'))
+  );
+  const hasPendingResets =
+    canMonitorResets && passwordResetRequests.some((r) => r.status === 'pending');
+  const nowMs = useNowTick(hasPendingResets);
+  const pendingSummary = canMonitorResets
+    ? getPendingResetSummary(passwordResetRequests, nowMs)
+    : { count: 0, urgentRequest: null, countdown: null };
 
   return (
-    <header className="sticky top-0 z-20 bg-slate-50/90 backdrop-blur-md border-b border-slate-200/70">
+    <header className="sticky top-0 z-20 desktop-glass-header">
       {isSyncing && (
         <div
           aria-hidden="true"
@@ -148,6 +167,35 @@ export function TopHeader({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {pendingSummary.count > 0 && pendingSummary.countdown && (
+            <button
+              type="button"
+              data-testid="header-reset-countdown-badge"
+              onClick={triggerOpenResetTab}
+              title={`${pendingSummary.count} permintaan reset kata sandi menunggu (${pendingSummary.countdown.formatted})`}
+              aria-label={`${pendingSummary.count} permintaan reset sandi menunggu, sisa waktu respon ${pendingSummary.countdown.formatted}`}
+              className={`min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-extrabold inline-flex items-center gap-1.5 tabular-nums transition-all duration-200 interactive-press ${
+                pendingSummary.countdown.urgency === 'urgent' ||
+                pendingSummary.countdown.urgency === 'expired'
+                  ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100 shadow-xs'
+                  : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100 shadow-xs'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  pendingSummary.countdown.urgency === 'urgent' ||
+                  pendingSummary.countdown.urgency === 'expired'
+                    ? 'bg-rose-500'
+                    : 'bg-amber-500'
+                } animate-pulse`}
+              />
+              <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{pendingSummary.count} Reset ·</span>
+              <span className="sm:hidden">{pendingSummary.count} ·</span>
+              <span>{pendingSummary.countdown.formatted}</span>
+            </button>
+          )}
           {rightSlot}
           <button
             type="button"
@@ -155,7 +203,7 @@ export function TopHeader({
             disabled={isSyncing}
             aria-label="Segarkan data dari server"
             title="Segarkan data"
-            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 transition-colors disabled:opacity-50"
+            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-slate-500 border border-transparent hover:border-white/85 hover:bg-white/55 hover:text-brand-700 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-all duration-200 disabled:opacity-50"
           >
             <svg
               className={`w-4 h-4 ${isSyncing ? 'animate-spin text-brand-600' : ''}`}
@@ -182,7 +230,7 @@ export function TopHeader({
                   ? `Notifikasi (${unreadCount} belum dibaca)`
                   : 'Notifikasi'
               }
-              className="relative min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 transition-colors focus-visible:outline-2 focus-visible:outline-brand-600"
+              className="relative min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-slate-600 border border-transparent hover:border-white/85 hover:bg-white/55 hover:text-brand-700 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-brand-600"
             >
               <Bell className="w-5 h-5" />
               {unreadCount > 0 && (

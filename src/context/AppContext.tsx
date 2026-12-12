@@ -25,6 +25,13 @@ import type {
 } from '../types/absenku.js';
 import { getWibTimeParts } from '../utils/attendanceLogic.js';
 import { INITIAL_ROLES, resolveEffectivePermissions } from '../utils/rbac.js';
+import { findNewlyArrivedPendingResets } from '../utils/passwordResetTimer.js';
+import {
+  attachResetAudioUnlock,
+  getResetSoundEnabled,
+  playResetAlertChime,
+  setResetSoundEnabled,
+} from '../utils/resetSound.js';
 
 export interface KioskQrData {
   unit: PklLocation;
@@ -90,10 +97,18 @@ interface AppContextValue {
   isSimulatingLoad: boolean;
   isSyncing: boolean;
   simulatedError: string | null;
+  latestRealtimeReset: PasswordResetRequestItem | null;
+  recentResetIds: string[];
+  resetSoundEnabled: boolean;
+  openResetTabSignal: number;
 
   // Toast & UI helpers
   showToast: (message: string, type?: ToastItem['type']) => void;
   dismissToast: (id: string) => void;
+  dismissRealtimeReset: () => void;
+  toggleResetSound: () => void;
+  testResetSound: () => Promise<boolean>;
+  triggerOpenResetTab: () => void;
   triggerSkeletonDemo: () => void;
   refreshData: () => Promise<void>;
   getAuthToken: () => string | null;
@@ -275,6 +290,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isSimulatingLoad, setIsSimulatingLoad] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [simulatedError, setSimulatedError] = useState<string | null>(null);
+  const [latestRealtimeReset, setLatestRealtimeReset] =
+    useState<PasswordResetRequestItem | null>(null);
+  const [recentResetIds, setRecentResetIds] = useState<string[]>([]);
+  const [resetSoundEnabled, setResetSoundEnabledState] = useState<boolean>(() =>
+    getResetSoundEnabled()
+  );
+  const [openResetTabSignal, setOpenResetTabSignal] = useState(0);
+
+  const knownPendingResetIdsRef = useRef<Set<string>>(new Set());
+  const hasHydratedResetsRef = useRef(false);
 
   const effectivePermissions = useMemo(
     () => resolveEffectivePermissions(currentUser, roles),
@@ -288,31 +313,93 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const getAuthToken = useCallback(() => tokenRef.current, []);
 
-  const applyBootstrap = useCallback((data: BootstrapPayload) => {
-    setTodayIso(data.todayIso);
-    setCurrentUser(data.currentUser);
-    if (Array.isArray(data.roles) && data.roles.length > 0) {
-      setRoles(data.roles);
-    }
-    setUsers(data.users);
-    setLocations(data.locations);
-    setCohorts(data.cohorts);
-    setPlacements(data.placements);
-    setHolidays(data.holidays);
-    setAttendance(data.attendance);
-    setJournals(data.journals);
-    setLeaves(data.leaves);
-    setEvaluations(Array.isArray(data.evaluations) ? data.evaluations : []);
-    setPasswordResetRequests(
-      Array.isArray(data.passwordResetRequests) ? data.passwordResetRequests : []
-    );
-    setNotifications(data.notifications);
-    setAuditLogs(data.auditLogs);
-    setSettings(data.settings);
+  const triggerRealtimeResetAlert = useCallback((incoming: PasswordResetRequestItem[]) => {
+    if (incoming.length === 0) return;
+    const newest = incoming[0];
+    setLatestRealtimeReset(newest);
+    setRecentResetIds((prev) => {
+      const merged = new Set(prev);
+      for (const item of incoming) merged.add(item.id);
+      return Array.from(merged);
+    });
+    void playResetAlertChime();
   }, []);
+
+  const applyBootstrap = useCallback(
+    (data: BootstrapPayload) => {
+      const nextResets = Array.isArray(data.passwordResetRequests)
+        ? data.passwordResetRequests
+        : [];
+      const canManageResets =
+        data.currentUser.role === 'admin' ||
+        resolveEffectivePermissions(
+          data.currentUser,
+          Array.isArray(data.roles) && data.roles.length > 0 ? data.roles : INITIAL_ROLES
+        ).has('admin-pengguna');
+
+      if (canManageResets) {
+        if (hasHydratedResetsRef.current) {
+          const arrived = findNewlyArrivedPendingResets(
+            knownPendingResetIdsRef.current,
+            nextResets
+          );
+          if (arrived.length > 0) {
+            triggerRealtimeResetAlert(arrived);
+          }
+        }
+        knownPendingResetIdsRef.current = new Set(
+          nextResets.filter((r) => r.status === 'pending').map((r) => r.id)
+        );
+        hasHydratedResetsRef.current = true;
+      }
+
+      setTodayIso(data.todayIso);
+      setCurrentUser(data.currentUser);
+      if (Array.isArray(data.roles) && data.roles.length > 0) {
+        setRoles(data.roles);
+      }
+      setUsers(data.users);
+      setLocations(data.locations);
+      setCohorts(data.cohorts);
+      setPlacements(data.placements);
+      setHolidays(data.holidays);
+      setAttendance(data.attendance);
+      setJournals(data.journals);
+      setLeaves(data.leaves);
+      setEvaluations(Array.isArray(data.evaluations) ? data.evaluations : []);
+      setPasswordResetRequests(nextResets);
+      setNotifications(data.notifications);
+      setAuditLogs(data.auditLogs);
+      setSettings(data.settings);
+    },
+    [triggerRealtimeResetAlert]
+  );
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const dismissRealtimeReset = useCallback(() => {
+    setLatestRealtimeReset(null);
+  }, []);
+
+  const toggleResetSound = useCallback(() => {
+    setResetSoundEnabledState((prev) => {
+      const next = !prev;
+      setResetSoundEnabled(next);
+      if (next) {
+        void playResetAlertChime(true);
+      }
+      return next;
+    });
+  }, []);
+
+  const testResetSound = useCallback(async () => {
+    return playResetAlertChime(true);
+  }, []);
+
+  const triggerOpenResetTab = useCallback(() => {
+    setOpenResetTabSignal((s) => s + 1);
   }, []);
 
   const showToast = useCallback(
@@ -326,31 +413,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const apiFetch = useCallback(async <T,>(url: string, init: RequestInit = {}): Promise<T> => {
-    const headers = new Headers(init.headers);
-    if (tokenRef.current) {
-      headers.set('Authorization', `Bearer ${tokenRef.current}`);
-    }
-    if (typeof init.body === 'string' && !headers.has('Content-Type')) {
-      headers.set('Content-Type', 'application/json');
-    }
-    const response = await fetch(url, { ...init, headers });
-    const text = await response.text();
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-    } catch {
-      parsed = {};
-    }
-    if (!response.ok) {
-      const msg =
-        (typeof parsed['error'] === 'string' && parsed['error']) ||
-        (typeof parsed['message'] === 'string' && parsed['message']) ||
-        'Terjadi kesalahan pada server.';
-      throw new Error(msg);
-    }
-    return parsed as T;
+  const clearSessionState = useCallback(() => {
+    tokenRef.current = null;
+    hasHydratedResetsRef.current = false;
+    knownPendingResetIdsRef.current = new Set();
+    setLatestRealtimeReset(null);
+    setRecentResetIds([]);
+    setCurrentUser(null);
+    setRoles(INITIAL_ROLES);
+    setUsers([]);
+    setAttendance([]);
+    setJournals([]);
+    setLeaves([]);
+    setEvaluations([]);
+    setPasswordResetRequests([]);
+    setNotifications([]);
+    setAuditLogs([]);
+    setPlacements([]);
+    void logOutFirebase().catch(() => {});
   }, []);
+
+  const apiFetch = useCallback(
+    async <T,>(url: string, init: RequestInit = {}): Promise<T> => {
+      const headers = new Headers(init.headers);
+      if (tokenRef.current) {
+        headers.set('Authorization', `Bearer ${tokenRef.current}`);
+      }
+      if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      const response = await fetch(url, { ...init, headers });
+      const text = await response.text();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        parsed = {};
+      }
+      if (!response.ok) {
+        const msg =
+          (typeof parsed['error'] === 'string' && parsed['error']) ||
+          (typeof parsed['message'] === 'string' && parsed['message']) ||
+          'Terjadi kesalahan pada server.';
+        if (response.status === 401 && !url.startsWith('/api/auth/login')) {
+          const hadSession = Boolean(tokenRef.current);
+          clearSessionState();
+          if (hadSession) {
+            showToast('Sesi berakhir. Silakan masuk ulang.', 'info');
+          }
+        }
+        throw new Error(msg);
+      }
+      return parsed as T;
+    },
+    [clearSessionState, showToast]
+  );
 
   const refreshBootstrap = useCallback(async () => {
     if (!tokenRef.current) return;
@@ -358,10 +475,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
       applyBootstrap(data);
+    } catch (err) {
+      if (tokenRef.current) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal menyegarkan data dari server.',
+          'error'
+        );
+      }
     } finally {
       setIsSyncing(false);
     }
-  }, [apiFetch, applyBootstrap]);
+  }, [apiFetch, applyBootstrap, showToast]);
 
   const triggerSkeletonDemo = useCallback(() => {
     setIsSimulatingLoad(true);
@@ -413,20 +537,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
-    tokenRef.current = null;
-    setCurrentUser(null);
-    setRoles(INITIAL_ROLES);
-    setUsers([]);
-    setAttendance([]);
-    setJournals([]);
-    setLeaves([]);
-    setEvaluations([]);
-    setPasswordResetRequests([]);
-    setNotifications([]);
-    setAuditLogs([]);
-    setPlacements([]);
-    void logOutFirebase().catch(() => {});
-  }, []);
+    clearSessionState();
+  }, [clearSessionState]);
 
   const changePassword = useCallback(
     async (oldPassword: string, newPassword: string) => {
@@ -1125,6 +1237,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setPasswordResetRequests((prev) =>
           prev.map((r) => (r.id === res.request.id ? res.request : r))
         );
+        if (res.request.status !== 'pending') {
+          knownPendingResetIdsRef.current.delete(res.request.id);
+          setLatestRealtimeReset((cur) => (cur?.id === res.request.id ? null : cur));
+        }
         showToast(
           action === 'approve'
             ? 'Kode reset kata sandi berhasil diterbitkan (berlaku 30 menit).'
@@ -1141,6 +1257,154 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [apiFetch, showToast]
   );
+
+  const canMonitorResets = Boolean(
+    currentUser &&
+      (effectivePermissions.has('admin-pengguna') ||
+        effectivePermissions.has('action.manage_users'))
+  );
+
+  useEffect(() => {
+    if (!canMonitorResets) return;
+    return attachResetAudioUnlock();
+  }, [canMonitorResets]);
+
+  // Realtime SSE stream + quiet background fallback for admin password reset requests
+  useEffect(() => {
+    if (!canMonitorResets || !tokenRef.current) return;
+
+    let cancelled = false;
+    let controller: AbortController | null = null;
+    let reconnectTimer: number | null = null;
+    let sseConnected = false;
+
+    const silentSync = async () => {
+      if (cancelled || !tokenRef.current) return;
+      try {
+        const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
+        if (!cancelled) {
+          applyBootstrap(data);
+        }
+      } catch {
+        // Ignore transient background sync errors
+      }
+    };
+
+    const handleSsePayload = (eventType: string, rawData: string) => {
+      try {
+        const parsed = JSON.parse(rawData) as
+          | { type: 'password_reset_new'; request: PasswordResetRequestItem }
+          | { type: 'password_reset_updated'; requestId: string; status: PasswordResetRequestItem['status'] };
+
+        if (eventType === 'password_reset_new' && parsed.type === 'password_reset_new') {
+          const reqItem = parsed.request;
+          const isNew = !knownPendingResetIdsRef.current.has(reqItem.id);
+          knownPendingResetIdsRef.current.add(reqItem.id);
+
+          setPasswordResetRequests((prev) => {
+            const updatedPrev = prev.map((r) => {
+              if (
+                r.userId === reqItem.userId &&
+                (r.status === 'pending' || r.status === 'approved') &&
+                r.id !== reqItem.id
+              ) {
+                knownPendingResetIdsRef.current.delete(r.id);
+                return { ...r, status: 'rejected' as const, resolvedAt: reqItem.createdAt };
+              }
+              return r;
+            });
+            return [reqItem, ...updatedPrev.filter((r) => r.id !== reqItem.id)];
+          });
+
+          if (isNew) {
+            triggerRealtimeResetAlert([reqItem]);
+          }
+          void silentSync();
+        } else if (
+          eventType === 'password_reset_updated' &&
+          parsed.type === 'password_reset_updated'
+        ) {
+          if (parsed.status !== 'pending') {
+            knownPendingResetIdsRef.current.delete(parsed.requestId);
+            setLatestRealtimeReset((cur) => (cur?.id === parsed.requestId ? null : cur));
+          }
+          void silentSync();
+        }
+      } catch {
+        // Ignore malformed SSE event payload
+      }
+    };
+
+    const connectSse = async () => {
+      if (cancelled || !tokenRef.current) return;
+      controller = new AbortController();
+      try {
+        const response = await fetch('/api/admin/events', {
+          headers: { Authorization: `Bearer ${tokenRef.current}` },
+          signal: controller.signal,
+        });
+        if (!response.ok || !response.body) {
+          throw new Error(`SSE HTTP ${response.status}`);
+        }
+        sseConnected = true;
+        void silentSync();
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!cancelled) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            if (!frame.trim() || frame.startsWith(':')) continue;
+            let evName = 'message';
+            const dataLines: string[] = [];
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('event:')) {
+                evName = line.slice('event:'.length).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice('data:'.length).trim());
+              }
+            }
+            if (dataLines.length > 0 && evName !== 'ready') {
+              handleSsePayload(evName, dataLines.join('\n'));
+            }
+          }
+        }
+      } catch {
+        // Reconnect below if still active
+      } finally {
+        sseConnected = false;
+        if (!cancelled && tokenRef.current) {
+          reconnectTimer = window.setTimeout(() => {
+            void connectSse();
+          }, 3000);
+        }
+      }
+    };
+
+    void connectSse();
+
+    // Fallback poll when SSE is disconnected, plus gentle 15s safety sync
+    let tickCount = 0;
+    const fallbackTimer = window.setInterval(() => {
+      tickCount += 1;
+      if (!sseConnected || tickCount % 3 === 0) {
+        void silentSync();
+      }
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      window.clearInterval(fallbackTimer);
+      controller?.abort();
+    };
+  }, [canMonitorResets, currentUser?.id, apiFetch, applyBootstrap, triggerRealtimeResetAlert]);
 
   return (
     <AppContext.Provider
@@ -1167,8 +1431,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isSimulatingLoad,
         isSyncing,
         simulatedError,
+        latestRealtimeReset,
+        recentResetIds,
+        resetSoundEnabled,
+        openResetTabSignal,
         showToast,
         dismissToast,
+        dismissRealtimeReset,
+        toggleResetSound,
+        testResetSound,
+        triggerOpenResetTab,
         triggerSkeletonDemo,
         refreshData: refreshBootstrap,
         getAuthToken,

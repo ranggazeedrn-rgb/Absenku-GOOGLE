@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, MapPin, Pencil, Plus, Power, QrCode, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Building2, Pencil, Plus, Power, QrCode, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../../context/AppContext.js';
 import type { PklLocation } from '../../types/absenku.js';
@@ -50,9 +50,6 @@ export function AdminLokasi({
   const [workStart, setWorkStart] = useState('08:00');
   const [workEnd, setWorkEnd] = useState('16:00');
   const [tolerance, setTolerance] = useState('15');
-  const [lat, setLat] = useState('-7.3308');
-  const [lng, setLng] = useState('108.2236');
-  const [radiusMeters, setRadiusMeters] = useState('100');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const [deleteTarget, setDeleteTarget] = useState<PklLocation | null>(null);
@@ -91,9 +88,6 @@ export function AdminLokasi({
     setWorkStart('08:00');
     setWorkEnd('16:00');
     setTolerance('15');
-    setLat('-7.3308');
-    setLng('108.2236');
-    setRadiusMeters('100');
     setErrors({});
     setFormOpen(true);
   };
@@ -106,9 +100,6 @@ export function AdminLokasi({
     setWorkStart(loc.workStart);
     setWorkEnd(loc.workEnd);
     setTolerance(String(loc.toleranceMinutes));
-    setLat(String(loc.lat));
-    setLng(String(loc.lng));
-    setRadiusMeters(String(loc.radiusMeters));
     setErrors({});
     setFormOpen(true);
   };
@@ -119,19 +110,6 @@ export function AdminLokasi({
     if (name.trim().length < 3) nextErr.name = 'Nama unit kerja minimal 3 karakter.';
     if (address.trim().length < 6) nextErr.address = 'Keterangan gedung / ruangan minimal 6 karakter.';
     if (barcodeCode.trim().length < 5) nextErr.barcodeCode = 'Kode barcode minimal 5 karakter.';
-
-    const parsedLat = Number(lat);
-    const parsedLng = Number(lng);
-    const parsedRadius = Number(radiusMeters);
-    if (!Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90) {
-      nextErr.lat = 'Latitude tidak valid (-90 s.d. 90).';
-    }
-    if (!Number.isFinite(parsedLng) || parsedLng < -180 || parsedLng > 180) {
-      nextErr.lng = 'Longitude tidak valid (-180 s.d. 180).';
-    }
-    if (!Number.isFinite(parsedRadius) || parsedRadius < 15 || parsedRadius > 5000) {
-      nextErr.radiusMeters = 'Radius GPS harus antara 15 hingga 5000 meter.';
-    }
 
     if (Object.keys(nextErr).length > 0) {
       setErrors(nextErr);
@@ -144,9 +122,9 @@ export function AdminLokasi({
       name: name.trim(),
       address: address.trim(),
       barcodeCode: barcodeCode.trim().toUpperCase(),
-      lat: parsedLat,
-      lng: parsedLng,
-      radiusMeters: Math.round(parsedRadius),
+      lat: existing?.lat ?? -7.3308,
+      lng: existing?.lng ?? 108.2236,
+      radiusMeters: existing?.radiusMeters ?? 100,
       workStart,
       workEnd,
       toleranceMinutes: Number(tolerance) || 15,
@@ -159,7 +137,7 @@ export function AdminLokasi({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Unit Kerja & QR Absensi"
-        subtitle="Kelola unit penempatan PKL, radius GPS geofence, generator QR, dan log penerbitan"
+        subtitle="Kelola unit penempatan PKL, generator QR, dan log penerbitan"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -291,12 +269,12 @@ export function AdminLokasi({
               },
               {
                 key: 'barcode',
-                header: 'Barcode, Jam & Geofence',
+                header: 'Barcode & Jam Kerja',
                 render: (l) => (
                   <div className="text-xs tabular-nums space-y-0.5">
                     <div className="font-mono font-bold text-brand-700">{l.barcodeCode}</div>
                     <div className="text-slate-500">
-                      {l.workStart}–{l.workEnd} WIB (+{l.toleranceMinutes}m) · Radius {l.radiusMeters}m
+                      {l.workStart}–{l.workEnd} WIB (+{l.toleranceMinutes}m)
                     </div>
                   </div>
                 ),
@@ -369,7 +347,7 @@ export function AdminLokasi({
                     <p className="text-sm font-bold text-slate-900">{l.name}</p>
                     <p className="text-xs text-slate-500 mt-0.5">{l.address}</p>
                     <p className="text-xs font-mono font-bold text-brand-700 mt-1 tabular-nums">
-                      {l.barcodeCode} · {l.workStart}–{l.workEnd} WIB · {l.radiusMeters}m
+                      {l.barcodeCode} · {l.workStart}–{l.workEnd} WIB
                     </p>
                   </div>
                   <StatusBadge status={l.active ? 'aktif' : 'nonaktif'} size="xs" />
@@ -433,7 +411,7 @@ export function AdminLokasi({
         open={formOpen}
         onClose={() => setFormOpen(false)}
         title={editId ? 'Edit Unit Kerja Kampus' : 'Tambah Unit Kerja Kampus'}
-        subtitle="Atur ruangan, kode barcode meja unit kerja, koordinat GPS, dan jam presensi"
+        subtitle="Atur ruangan, kode barcode meja unit kerja, dan jam presensi"
       >
         <form onSubmit={handleSave} className="space-y-3.5" noValidate>
           <div>
@@ -534,61 +512,6 @@ export function AdminLokasi({
                 onChange={(e) => setTolerance(e.target.value)}
                 className="w-full min-h-[48px] px-2.5 rounded-xl border border-slate-200 text-sm tabular-nums"
               />
-            </div>
-          </div>
-
-          {/* GPS Geofence Coordinates */}
-          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-              <MapPin className="w-3.5 h-3.5 text-brand-600" />
-              <span>Koordinat GPS & Radius Geofence</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label htmlFor="loc-lat" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Latitude
-                </label>
-                <input
-                  id="loc-lat"
-                  type="number"
-                  step="0.0001"
-                  value={lat}
-                  onChange={(e) => setLat(e.target.value)}
-                  className="w-full min-h-[42px] px-2.5 rounded-lg bg-white border border-slate-200 text-xs tabular-nums"
-                />
-                {errors.lat && <p className="text-[11px] text-rose-600 mt-0.5">{errors.lat}</p>}
-              </div>
-              <div>
-                <label htmlFor="loc-lng" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Longitude
-                </label>
-                <input
-                  id="loc-lng"
-                  type="number"
-                  step="0.0001"
-                  value={lng}
-                  onChange={(e) => setLng(e.target.value)}
-                  className="w-full min-h-[42px] px-2.5 rounded-lg bg-white border border-slate-200 text-xs tabular-nums"
-                />
-                {errors.lng && <p className="text-[11px] text-rose-600 mt-0.5">{errors.lng}</p>}
-              </div>
-              <div>
-                <label htmlFor="loc-rad" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Radius (m)
-                </label>
-                <input
-                  id="loc-rad"
-                  type="number"
-                  min={15}
-                  max={5000}
-                  value={radiusMeters}
-                  onChange={(e) => setRadiusMeters(e.target.value)}
-                  className="w-full min-h-[42px] px-2.5 rounded-lg bg-white border border-slate-200 text-xs tabular-nums"
-                />
-                {errors.radiusMeters && (
-                  <p className="text-[11px] text-rose-600 mt-0.5">{errors.radiusMeters}</p>
-                )}
-              </div>
             </div>
           </div>
 

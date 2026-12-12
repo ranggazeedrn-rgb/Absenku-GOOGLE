@@ -92,7 +92,6 @@ export function exportAttendanceToExcel(ctx: AttendanceExportContext): string {
           : r.isManual
           ? 'Manual'
           : 'Barcode Unit',
-      'Jarak GPS (m)': r.distanceMeters !== undefined ? `${r.distanceMeters} m` : '-',
       Catatan: r.manualReason ?? '-',
     };
   });
@@ -117,7 +116,6 @@ export function exportAttendanceToExcel(ctx: AttendanceExportContext): string {
     { wch: 14 },
     { wch: 14 },
     { wch: 12 },
-    { wch: 14 },
     { wch: 14 },
     { wch: 28 },
   ];

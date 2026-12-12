@@ -43,12 +43,13 @@ import {
   verifyPassword,
   verifyResetCode,
 } from '../lib/security.js';
+import { broadcastAdminRealtimeEvent } from '../lib/realtime.js';
 import {
   evaluateCheckInStatus,
   getWibTimeParts,
   validateScannedUnitBarcode,
 } from '../utils/attendanceLogic.js';
-import { evaluateGeofence, parseDynamicQrPayload } from '../utils/geofence.js';
+import { parseDynamicQrPayload } from '../utils/geofence.js';
 import { clampScore, computeFinalScore, scoreToGrade } from '../utils/pklEvaluation.js';
 import {
   QR_DURATION_LABELS,
@@ -895,40 +896,11 @@ async function validateScanAndGeofence(params: {
     scannedCode = validation.scannedCode;
   }
 
-  let distanceMeters: number | undefined;
-  const hasCoords =
-    typeof params.lat === 'number' &&
-    Number.isFinite(params.lat) &&
-    typeof params.lng === 'number' &&
-    Number.isFinite(params.lng);
-
-  if (hasCoords) {
-    const geo = evaluateGeofence(
-      params.lat!,
-      params.lng!,
-      params.unit.lat,
-      params.unit.lng,
-      params.unit.radiusMeters
-    );
-    distanceMeters = geo.distanceMeters;
-    if (params.requireGeofence && !geo.withinRadius) {
-      return {
-        ok: false,
-        reason: `Lokasi Anda (${geo.distanceMeters} m) berada di luar radius area ${params.unit.name} (maks. ${geo.radiusMeters} m).`,
-      };
-    }
-  } else if (params.requireGeofence) {
-    return {
-      ok: false,
-      reason: 'Verifikasi lokasi GPS aktif wajib diizinkan untuk melakukan presensi di unit kerja.',
-    };
-  }
-
   return {
     ok: true,
     scannedCode,
     verificationMethod,
-    distanceMeters,
+    distanceMeters: undefined,
   };
 }
 
@@ -975,7 +947,6 @@ export async function recordCheckIn(
     const unit = allUnits.find((u) => u.id === authUser.locationId);
     let validatedCode: string | undefined;
     let verificationMethod: 'dynamic_qr' | 'unit_qr' | 'static_barcode' | 'manual' = 'manual';
-    let distanceMeters: number | undefined;
 
     if (params.isManual) {
       if (!settings.allowManualAttendance) {
@@ -993,16 +964,13 @@ export async function recordCheckIn(
         unit,
         allUnits,
         requireDynamicQr: Boolean(settings.requireDynamicQr),
-        requireGeofence: Boolean(settings.requireGeofence),
-        lat: params.lat,
-        lng: params.lng,
+        requireGeofence: false,
       });
       if (!scanCheck.ok) {
         return { ok: false, message: scanCheck.reason ?? 'Verifikasi presensi gagal.' };
       }
       validatedCode = scanCheck.scannedCode;
       verificationMethod = scanCheck.verificationMethod ?? 'static_barcode';
-      distanceMeters = scanCheck.distanceMeters;
     }
 
     const workStart = unit?.workStart ?? settings.defaultWorkStart;
@@ -1022,9 +990,9 @@ export async function recordCheckIn(
       checkOutBarcode: existing?.checkOutBarcode ?? null,
       isManual: Boolean(params.isManual),
       manualReason: params.isManual ? params.manualReason!.trim() : null,
-      checkInLat: typeof params.lat === 'number' && Number.isFinite(params.lat) ? params.lat : null,
-      checkInLng: typeof params.lng === 'number' && Number.isFinite(params.lng) ? params.lng : null,
-      distanceMeters: distanceMeters ?? null,
+      checkInLat: null,
+      checkInLng: null,
+      distanceMeters: null,
       verificationMethod,
     };
 
@@ -1045,8 +1013,7 @@ export async function recordCheckIn(
         : params.isManual
         ? 'Absen masuk manual'
         : 'Barcode unit terverifikasi';
-    const geoSuffix = distanceMeters !== undefined ? ` · GPS ${distanceMeters} m` : '';
-    const message = `${methodLabel} · Masuk ${wib.hmFormatted} WIB (${statusText}${geoSuffix}).`;
+    const message = `${methodLabel} · Masuk ${wib.hmFormatted} WIB (${statusText}).`;
 
     return {
       ok: true,
@@ -1128,9 +1095,7 @@ export async function recordCheckOut(
         unit,
         allUnits,
         requireDynamicQr: Boolean(settings.requireDynamicQr),
-        requireGeofence: Boolean(settings.requireGeofence),
-        lat: params.lat,
-        lng: params.lng,
+        requireGeofence: false,
       });
       if (!scanCheck.ok) {
         return { ok: false, message: scanCheck.reason ?? 'Verifikasi presensi pulang gagal.' };
@@ -2697,8 +2662,11 @@ export async function requestPasswordReset(
 
     const target = matched[0];
     if (target && target.active) {
+      const nowMs = Date.now();
       const wib = getWibTimeParts();
       const createdAt = `${wib.dateIso} ${wib.hmFormatted}`;
+      const pendingSlaExpiresAt = new Date(nowMs + 15 * 60 * 1000).toISOString();
+      const reqId = `pwr-${nowMs}-${crypto.randomUUID().slice(0, 6)}`;
 
       // Mark any older pending/approved requests for this user as rejected/superseded
       await db
@@ -2709,12 +2677,12 @@ export async function requestPasswordReset(
         );
 
       await db.insert(passwordResetRequests).values({
-        id: `pwr-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+        id: reqId,
         userId: target.id,
         email: target.email,
         tokenHash: null,
         status: 'pending',
-        expiresAt: null,
+        expiresAt: pendingSlaExpiresAt,
         createdAt,
         resolvedBy: null,
         resolvedAt: null,
@@ -2735,6 +2703,21 @@ export async function requestPasswordReset(
           read: false,
         });
       }
+
+      broadcastAdminRealtimeEvent({
+        type: 'password_reset_new',
+        timestampMs: nowMs,
+        request: {
+          id: reqId,
+          userId: target.id,
+          userName: target.name,
+          email: target.email,
+          role: target.role as UserRole,
+          status: 'pending',
+          createdAt,
+          expiresAt: pendingSlaExpiresAt,
+        },
+      });
     }
 
     return {
@@ -2787,6 +2770,13 @@ export async function adminResolvePasswordReset(
         'Permintaan reset ditolak administrator'
       );
 
+      broadcastAdminRealtimeEvent({
+        type: 'password_reset_updated',
+        requestId: reqRow.id,
+        status: 'rejected',
+        timestampMs: Date.now(),
+      });
+
       return {
         request: {
           id: reqRow.id,
@@ -2821,6 +2811,13 @@ export async function adminResolvePasswordReset(
       targetUser?.name ?? reqRow.email,
       'Kode sekali pakai berlaku 30 menit'
     );
+
+    broadcastAdminRealtimeEvent({
+      type: 'password_reset_updated',
+      requestId: reqRow.id,
+      status: 'approved',
+      timestampMs: Date.now(),
+    });
 
     return {
       oneTimeCode,
@@ -2911,6 +2908,13 @@ export async function confirmPasswordReset(
       targetUser.name,
       'Kata sandi diperbarui menggunakan kode reset sekali pakai'
     );
+
+    broadcastAdminRealtimeEvent({
+      type: 'password_reset_updated',
+      requestId: activeReq.id,
+      status: 'completed',
+      timestampMs: Date.now(),
+    });
 
     return {
       ok: true,

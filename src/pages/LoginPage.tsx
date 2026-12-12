@@ -6,7 +6,9 @@ import {
   GraduationCap,
   KeyRound,
   Loader2,
+  Lock,
   ShieldCheck,
+  User,
   UserCheck,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -197,21 +199,26 @@ export function LoginPage() {
 
   return (
     <div className="min-h-dvh bg-white flex flex-col lg:flex-row">
-      {/* Desktop Left Panel: Minimalist modern showcase canvas */}
-      <div className="hidden lg:flex lg:w-[46%] xl:w-[48%] p-6 bg-white">
-        <motion.div
-          initial={{ opacity: 0, x: -16 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.42, ease: SMOOTH_EASE }}
-          className="w-full rounded-[28px] bg-[#f3f8f5] border border-brand-200/60 p-10 flex flex-col justify-between relative overflow-hidden"
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-28 -right-28 w-80 h-80 rounded-full bg-brand-300/20 blur-3xl"
-          />
+      {/* Desktop Left Showcase: Seamless borderless editorial canvas dissolving into white */}
+      <div className="hidden lg:flex lg:w-[49%] xl:w-[50%] relative overflow-hidden bg-[linear-gradient(155deg,#e9f6ef_0%,#f3faf6_56%,#fafdfc_84%,#ffffff_100%)]">
+        {/* Soft atmospheric daylight bloom */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-28 -left-24 w-96 h-96 rounded-full bg-brand-200/35 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-10 right-12 w-72 h-72 rounded-full bg-emerald-100/50 blur-3xl"
+        />
 
+        <motion.div
+          initial={{ opacity: 0, x: -12 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.45, ease: SMOOTH_EASE }}
+          className="w-full px-10 py-10 xl:px-14 xl:py-12 flex flex-col justify-between relative z-10"
+        >
           {/* Top Brand Lockup */}
-          <div className="relative z-10 flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5">
               <AbsenKuLogo size="md" />
               <div>
@@ -226,40 +233,58 @@ export function LoginPage() {
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"
-              className="w-9 h-9 rounded-full object-contain bg-white p-0.5 shadow-xs ring-1 ring-slate-200/80 shrink-0"
+              className="w-10 h-10 rounded-full object-contain bg-white/85 p-1 ring-1 ring-brand-900/10 shrink-0"
             />
           </div>
 
-          {/* Vector Campus Building Illustration */}
-          <div className="relative z-10 my-auto py-8">
-            <div className="rounded-2xl overflow-hidden bg-white p-2 shadow-[0_20px_48px_rgba(6,78,59,0.08)] border border-white">
-              <CampusBuildingVector className="w-full h-auto rounded-xl" />
-            </div>
-          </div>
+          {/* Borderless Campus Building Vector seamlessly integrated into the showcase canvas */}
+          <motion.div
+            initial={{ opacity: 0, y: 10, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.55, delay: 0.08, ease: SMOOTH_EASE }}
+            className="my-auto py-2 w-full max-w-[650px] mx-auto"
+          >
+            <CampusBuildingVector
+              variant="desktop"
+              className="w-full h-auto block select-none"
+            />
+          </motion.div>
 
-          {/* Minimalist Bottom Copy */}
-          <div className="relative z-10 max-w-md space-y-2">
-            <h1 className="text-[28px] font-extrabold leading-[1.2] tracking-tight text-slate-900 text-balance">
+          {/* Editorial Bottom Copy */}
+          <div className="max-w-lg space-y-3">
+            <h1 className="text-[28px] xl:text-[31px] font-extrabold leading-[1.18] tracking-tight text-slate-900 text-balance">
               Kehadiran, jurnal, dan izin PKL dalam satu tempat
             </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
+            <p className="text-sm text-slate-600 leading-relaxed max-w-md">
               Sistem presensi barcode unit kerja khusus mahasiswa PKL di lingkungan Kampus Universitas Mayasari Bakti.
             </p>
+            <div className="pt-3 border-t border-brand-900/10 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-brand-800/85">
+              <span>Presensi Barcode Unit</span>
+              <span aria-hidden="true" className="text-brand-400">·</span>
+              <span>Jurnal Harian Terverifikasi</span>
+              <span aria-hidden="true" className="text-brand-400">·</span>
+              <span>Persetujuan Pembimbing</span>
+            </div>
           </div>
         </motion.div>
       </div>
 
-      {/* Mobile Top Gradient + Vector Building seamlessly blending into form below (zero border) */}
-      <div className="lg:hidden relative absenku-gradient-soft text-white pt-7 pb-14 px-5 overflow-hidden">
-        <div className="max-w-md mx-auto space-y-3.5 relative z-10">
+      {/* Mobile Top Header + Borderless Campus Vector seamlessly fading into the white form */}
+      <div className="lg:hidden relative bg-gradient-to-b from-[#e8f5ee] via-[#f4fbf7] to-white pt-5 pb-2 px-5 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-brand-200/35 blur-3xl"
+        />
+
+        <div className="max-w-md mx-auto space-y-2.5 relative z-10">
           <div className="flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
-              <AbsenKuLogo size="sm" className="ring-1 ring-white/25" />
+              <AbsenKuLogo size="sm" />
               <div>
-                <span className="text-base font-extrabold tracking-tight block leading-none">
+                <span className="text-base font-extrabold tracking-tight text-slate-900 block leading-none">
                   AbsenKu
                 </span>
-                <span className="text-[11px] font-medium text-emerald-100 block mt-0.5">
+                <span className="text-[11px] font-semibold text-brand-700 block mt-0.5">
                   Universitas Mayasari Bakti
                 </span>
               </div>
@@ -267,35 +292,34 @@ export function LoginPage() {
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"
-              className="w-8 h-8 rounded-full object-contain bg-white p-0.5 shadow-xs shrink-0"
+              className="w-8 h-8 rounded-full object-contain bg-white/85 p-0.5 ring-1 ring-brand-900/10 shrink-0"
             />
           </div>
 
-          <h1 className="text-lg font-bold leading-snug tracking-tight text-balance">
+          <h1 className="text-lg font-extrabold leading-snug tracking-tight text-slate-900 text-balance">
             Kehadiran, jurnal, dan izin PKL dalam satu tempat
           </h1>
 
-          <div className="rounded-2xl overflow-hidden bg-white p-1.5 shadow-sm">
-            <CampusBuildingVector className="w-full h-auto rounded-xl" />
+          {/* Borderless mobile vector sitting directly over soft mist-to-white gradient */}
+          <div className="-mx-1">
+            <CampusBuildingVector
+              variant="mobile"
+              className="w-full max-w-[430px] mx-auto h-auto block select-none"
+            />
           </div>
         </div>
-
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-b from-transparent via-white/80 to-white"
-        />
       </div>
 
-      {/* Minimalist Form Panel */}
-      <main className="flex-1 flex items-start lg:items-center justify-center px-5 pb-10 pt-2 lg:px-14 lg:py-12 -mt-6 lg:mt-0 relative z-10 bg-white">
+      {/* Form Panel */}
+      <main className="flex-1 lg:w-[51%] xl:w-[50%] flex items-start lg:items-center justify-center px-5 pb-6 pt-1 lg:px-14 lg:py-12 relative z-10 bg-white">
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.36, delay: 0.06, ease: SMOOTH_EASE }}
-          className="w-full max-w-[400px] space-y-6"
+          className="w-full max-w-[404px] space-y-5 lg:space-y-6"
         >
           <div className="space-y-1.5">
-            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+            <h2 className="text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight">
               Masuk ke Akun
             </h2>
             <p className="text-sm text-slate-500">
@@ -320,15 +344,21 @@ export function LoginPage() {
               >
                 Email atau NIM
               </label>
-              <input
-                id="login-identifier"
-                type="text"
-                autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="siswa1@absenku.test atau 2401001"
-                className="w-full min-h-[48px] px-4 rounded-xl bg-slate-50/70 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 transition-colors"
-              />
+              <div className="relative group">
+                <User
+                  aria-hidden="true"
+                  className="w-4 h-4 text-slate-400 group-focus-within:text-brand-600 transition-colors pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                />
+                <input
+                  id="login-identifier"
+                  type="text"
+                  autoComplete="username"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="siswa1@absenku.test atau 2401001"
+                  className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-slate-50/75 border border-slate-200/90 hover:border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/10 focus:border-brand-600 transition-all"
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -338,7 +368,11 @@ export function LoginPage() {
               >
                 Password
               </label>
-              <div className="relative">
+              <div className="relative group">
+                <Lock
+                  aria-hidden="true"
+                  className="w-4 h-4 text-slate-400 group-focus-within:text-brand-600 transition-colors pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
+                />
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
@@ -346,13 +380,13 @@ export function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan kata sandi"
-                  className="w-full min-h-[48px] pl-4 pr-12 rounded-xl bg-slate-50/70 border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 transition-colors"
+                  className="w-full min-h-[48px] pl-10 pr-12 rounded-xl bg-slate-50/75 border border-slate-200/90 hover:border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/10 focus:border-brand-600 transition-all"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((s) => !s)}
                   aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-brand-600"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-brand-600 transition-colors"
                 >
                   {showPassword ? (
                     <EyeOff className="w-4 h-4" />
@@ -377,7 +411,7 @@ export function LoginPage() {
               <button
                 type="button"
                 onClick={openForgotModal}
-                className="min-h-[44px] px-2 text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 focus-visible:outline-2 focus-visible:outline-brand-600 rounded-lg"
+                className="min-h-[44px] px-2 text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 focus-visible:outline-2 focus-visible:outline-brand-600 rounded-lg transition-colors"
               >
                 Lupa password?
               </button>
@@ -386,7 +420,7 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:bg-brand-400 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm shadow-brand-600/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 transition-colors"
+              className="w-full min-h-[50px] rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] disabled:bg-brand-400 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md shadow-brand-700/15 hover:shadow-lg hover:shadow-brand-700/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 transition-all"
             >
               {isLoading ? (
                 <>
@@ -416,10 +450,10 @@ export function LoginPage() {
                       type="button"
                       onClick={() => handleSelectDemo(acc.email)}
                       aria-label={`Isi akun demo ${acc.label} (${acc.email})`}
-                      className={`min-h-[48px] px-2 py-2 rounded-xl border text-center flex flex-col items-center justify-center gap-1 transition-colors ${
+                      className={`min-h-[48px] px-2 py-2 rounded-xl border text-center flex flex-col items-center justify-center gap-1 transition-all interactive-press ${
                         selected
-                          ? 'bg-brand-50 border-brand-400 text-brand-800'
-                          : 'bg-slate-50/60 border-slate-200/80 hover:border-brand-200 hover:bg-white text-slate-700'
+                          ? 'bg-brand-50/90 border-brand-500/70 text-brand-900 ring-1 ring-brand-500/20'
+                          : 'bg-slate-50/60 border-slate-200/80 hover:border-slate-300 hover:bg-white text-slate-700'
                       }`}
                     >
                       <Icon className={`w-4 h-4 ${selected ? 'text-brand-600' : 'text-slate-500'}`} />
@@ -435,6 +469,10 @@ export function LoginPage() {
               )}
             </div>
           )}
+
+          <p className="text-[11px] text-slate-400 text-center pt-1">
+            Universitas Mayasari Bakti · Portal Presensi PKL
+          </p>
         </motion.div>
       </main>
 

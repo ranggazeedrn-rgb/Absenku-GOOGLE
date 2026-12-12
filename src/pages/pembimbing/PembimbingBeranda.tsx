@@ -32,8 +32,10 @@ import {
   WeeklyAttendanceRecapChart,
   type ArrivalBucketDatum,
 } from '../../components/ui/Charts.js';
+import { motion } from 'motion/react';
 import {
   AnimatedMetricValue,
+  SNAPPY_SPRING,
   StaggerContainer,
   StaggerItem,
 } from '../../components/ui/MotionPrimitives.js';
@@ -386,40 +388,59 @@ export function PembimbingBeranda({
             </section>
 
             {/* Summary Strip */}
-            <StaggerContainer className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <StaggerContainer
+              stagger={0.055}
+              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"
+            >
               {summaryCards.map((c) => {
                 const Icon = c.Icon;
                 const inner = (
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-medium text-slate-500 block">
-                        {c.label}
-                      </span>
-                      <AnimatedMetricValue
-                        value={c.value}
-                        className="text-2xl font-extrabold text-slate-900 mt-1"
-                      />
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-3 top-0 h-px bg-gradient-to-r from-transparent via-brand-400/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200"
+                    />
+                    <div className="flex items-start justify-between gap-2 relative z-10">
+                      <div>
+                        <span className="text-xs font-medium text-slate-500 group-hover:text-slate-700 transition-colors block">
+                          {c.label}
+                        </span>
+                        <AnimatedMetricValue
+                          value={c.value}
+                          className="text-2xl font-extrabold text-slate-900 mt-1"
+                        />
+                      </div>
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-3 ${c.tone}`}
+                      >
+                        <Icon className="w-4 h-4" aria-hidden="true" />
+                      </div>
                     </div>
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${c.tone}`}>
-                      <Icon className="w-4 h-4" aria-hidden="true" />
-                    </div>
-                  </div>
+                  </>
                 );
 
                 return (
                   <StaggerItem key={c.label}>
                     {c.onClick ? (
-                      <button
+                      <motion.button
                         type="button"
                         onClick={c.onClick}
-                        className="w-full h-full bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 hover:border-brand-300 text-left transition-colors interactive-surface interactive-press"
+                        whileHover={{ y: -4, scale: 1.025 }}
+                        whileTap={{ scale: 0.97 }}
+                        transition={SNAPPY_SPRING}
+                        className="group relative w-full h-full bg-white rounded-2xl p-4 shadow-xs hover:shadow-lg hover:shadow-brand-900/10 border border-slate-200/70 hover:border-brand-300/90 text-left transition-[box-shadow,border-color] duration-200 overflow-hidden focus-visible:outline-2 focus-visible:outline-brand-600"
                       >
                         {inner}
-                      </button>
+                      </motion.button>
                     ) : (
-                      <div className="h-full bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 interactive-surface">
+                      <motion.div
+                        whileHover={{ y: -4, scale: 1.025 }}
+                        whileTap={{ scale: 0.985 }}
+                        transition={SNAPPY_SPRING}
+                        className="group relative h-full bg-white rounded-2xl p-4 shadow-xs hover:shadow-lg hover:shadow-brand-900/10 border border-slate-200/70 hover:border-brand-200/90 transition-[box-shadow,border-color] duration-200 overflow-hidden"
+                      >
                         {inner}
-                      </div>
+                      </motion.div>
                     )}
                   </StaggerItem>
                 );

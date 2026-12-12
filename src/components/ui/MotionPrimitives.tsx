@@ -32,14 +32,23 @@ export function PageTransition({
   );
 }
 
+export const GENTLE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 340,
+  damping: 26,
+  mass: 0.85,
+};
+
 export function StaggerContainer({
   children,
   className = '',
-  stagger = 0.04,
+  stagger = 0.05,
+  delayChildren = 0.02,
 }: {
   children: React.ReactNode;
   className?: string;
   stagger?: number;
+  delayChildren?: number;
 }) {
   return (
     <motion.div
@@ -50,6 +59,7 @@ export function StaggerContainer({
         visible: {
           transition: {
             staggerChildren: stagger,
+            delayChildren,
           },
         },
       }}
@@ -70,11 +80,12 @@ export function StaggerItem({
   return (
     <motion.div
       variants={{
-        hidden: { opacity: 0, y: 10 },
+        hidden: { opacity: 0, y: 14, scale: 0.96 },
         visible: {
           opacity: 1,
           y: 0,
-          transition: { duration: 0.26, ease: SMOOTH_EASE },
+          scale: 1,
+          transition: GENTLE_SPRING,
         },
       }}
       className={className}
@@ -94,9 +105,9 @@ export function AnimatedMetricValue({
   return (
     <motion.span
       key={String(value)}
-      initial={{ opacity: 0.4, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: SMOOTH_EASE }}
+      initial={{ opacity: 0.35, y: 6, scale: 0.92 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={GENTLE_SPRING}
       className={`inline-block tabular-nums ${className}`}
     >
       {value}

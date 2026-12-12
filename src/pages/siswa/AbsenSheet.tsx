@@ -5,8 +5,6 @@ import {
   Building2,
   Camera,
   CheckCircle2,
-  LocateFixed,
-  MapPin,
   QrCode,
   RefreshCw,
   ScanBarcode,
@@ -23,11 +21,7 @@ import {
   getWibTimeParts,
   validateScannedUnitBarcode,
 } from '../../utils/attendanceLogic.js';
-import {
-  evaluateGeofence,
-  parseDynamicQrPayload,
-  type GeofenceCheckResult,
-} from '../../utils/geofence.js';
+import { parseDynamicQrPayload } from '../../utils/geofence.js';
 import { parseManagedUnitQrPayload } from '../../utils/unitQr.js';
 
 export function AbsenSheet({
@@ -47,11 +41,6 @@ export function AbsenSheet({
   const [manualError, setManualError] = useState('');
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitError, setSubmitError] = useState('');
-
-  // GPS Geofence state
-  const [geoCoords, setGeoCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [geoLoading, setGeoLoading] = useState(false);
-  const [geoMessage, setGeoMessage] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -73,29 +62,6 @@ export function AbsenSheet({
     setCameraActive(false);
   }, []);
 
-  const requestGpsLocation = useCallback(() => {
-    setGeoMessage('');
-    if (!navigator.geolocation) {
-      setGeoMessage('Browser tidak mendukung GPS. Koordinat unit dapat digunakan pada mode demo.');
-      return;
-    }
-    setGeoLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGeoCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-        });
-        setGeoLoading(false);
-      },
-      () => {
-        setGeoLoading(false);
-        setGeoMessage('Izin GPS belum aktif atau sinyal lokasi tidak tersedia.');
-      },
-      { enableHighAccuracy: true, timeout: 7000, maximumAge: 15000 }
-    );
-  }, []);
-
   useEffect(() => {
     if (!open) {
       stopCamera();
@@ -104,12 +70,9 @@ export function AbsenSheet({
       setManualError('');
       setSubmitError('');
       setCameraNote('');
-      setGeoMessage('');
-    } else {
-      requestGpsLocation();
     }
     return () => stopCamera();
-  }, [open, stopCamera, requestGpsLocation]);
+  }, [open, stopCamera]);
 
   // Real live camera QR frame scanner via jsQR
   useEffect(() => {
@@ -228,21 +191,6 @@ export function AbsenSheet({
     return { ...base, isDynamic: false };
   })();
 
-  const geofenceResult: GeofenceCheckResult | null =
-    geoCoords && unit
-      ? evaluateGeofence(
-          geoCoords.lat,
-          geoCoords.lng,
-          unit.lat,
-          unit.lng,
-          unit.radiusMeters
-        )
-      : null;
-
-  const geofenceBlocked =
-    Boolean(settings.requireGeofence) &&
-    (!geofenceResult || !geofenceResult.withinRadius);
-
   const handleToggleCamera = async () => {
     if (cameraActive) {
       stopCamera();
@@ -304,21 +252,13 @@ export function AbsenSheet({
     }
   };
 
-  const handleUseDemoUnitGps = () => {
-    if (!unit) return;
-    setGeoCoords({ lat: unit.lat, lng: unit.lng });
-    setGeoMessage('');
-  };
-
   const handlePrimaryAbsen = async () => {
-    if (!scanValidation?.valid || !scannedCode || geofenceBlocked) return;
+    if (!scanValidation?.valid || !scannedCode) return;
     setSubmitBusy(true);
     setSubmitError('');
     try {
       const payload = {
         scannedBarcode: scannedCode,
-        lat: geoCoords?.lat,
-        lng: geoCoords?.lng,
       };
       const res = !hasCheckedIn
         ? await checkIn(payload)
@@ -348,8 +288,6 @@ export function AbsenSheet({
       const payload = {
         isManual: true,
         manualReason: manualReason.trim(),
-        lat: geoCoords?.lat,
-        lng: geoCoords?.lng,
       };
       const res = !hasCheckedIn
         ? await checkIn(payload)
@@ -413,62 +351,6 @@ export function AbsenSheet({
             </span>
           </div>
         </div>
-      </div>
-
-      {/* GPS Geofencing Status Panel */}
-      <div className="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-            <MapPin className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-            <span>
-              Verifikasi Lokasi GPS
-              {settings.requireGeofence ? ' (Wajib)' : ' (Opsional)'}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {!import.meta.env.PROD && unit && (
-              <button
-                type="button"
-                onClick={handleUseDemoUnitGps}
-                className="min-h-[30px] px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition-colors"
-              >
-                Titik Unit
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={requestGpsLocation}
-              disabled={geoLoading}
-              aria-label="Perbarui koordinat GPS"
-              className="min-h-[30px] px-2 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-700 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
-            >
-              <LocateFixed className={`w-3.5 h-3.5 ${geoLoading ? 'animate-spin' : ''}`} />
-              <span>{geoLoading ? 'Mencari...' : 'Cek GPS'}</span>
-            </button>
-          </div>
-        </div>
-
-        {geofenceResult ? (
-          <div
-            className={`rounded-xl px-3 py-2 text-xs flex items-center justify-between gap-2 ${
-              geofenceResult.withinRadius
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200/80'
-                : 'bg-rose-50 text-rose-800 border border-rose-200/80'
-            }`}
-          >
-            <span className="font-semibold">
-              {geofenceResult.withinRadius ? 'Dalam radius unit kerja' : 'Di luar radius unit kerja'}
-            </span>
-            <span className="font-mono font-bold tabular-nums">
-              {geofenceResult.distanceMeters} m / maks {geofenceResult.radiusMeters} m
-            </span>
-          </div>
-        ) : (
-          <p className="text-[11px] text-slate-500">
-            {geoMessage ||
-              `Radius geofence unit kerja: ${unit?.radiusMeters ?? 100} meter dari titik gedung.`}
-          </p>
-        )}
       </div>
 
       {/* Panel Simulasi Kondisi Scan (Demo / Dev only or when camera unavailable) */}
@@ -659,15 +541,9 @@ export function AbsenSheet({
                 </p>
               )}
 
-              {geofenceBlocked && (
-                <p className="text-xs font-semibold text-rose-700 text-center">
-                  Presensi memerlukan verifikasi GPS di dalam radius {unit?.radiusMeters ?? 100}m.
-                </p>
-              )}
-
               <button
                 type="button"
-                disabled={submitBusy || geofenceBlocked}
+                disabled={submitBusy}
                 onClick={handlePrimaryAbsen}
                 className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm shadow-brand-600/20 transition-colors"
               >

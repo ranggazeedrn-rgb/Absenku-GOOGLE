@@ -1,17 +1,58 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { parseDynamicQrPayload } from '../utils/geofence.js';
 
 let ephemeralSecret: string | null = null;
+const DEV_SECRET_PATH = path.join(os.tmpdir(), '.absenku-session-secret.key');
 
-function getSigningSecret(): string {
+export function getSigningSecret(): string {
   const envSecret = process.env['SESSION_SECRET']?.trim();
   if (envSecret && envSecret.length >= 16) {
     return envSecret;
   }
-  if (!ephemeralSecret) {
-    ephemeralSecret = crypto.randomBytes(32).toString('hex');
+
+  // Derive a stable server-only HMAC secret from configured DB credentials
+  // so sessions & dynamic QR signatures survive dev/Cloud Run restarts.
+  const dbUrl = process.env['DATABASE_URL']?.trim();
+  const sqlSeed =
+    dbUrl ||
+    (process.env['SQL_HOST'] && process.env['SQL_USER']
+      ? `${process.env['SQL_HOST']}:${process.env['SQL_USER']}:${process.env['SQL_PASSWORD'] ?? ''}:${process.env['SQL_DB_NAME'] ?? ''}`
+      : '');
+  if (sqlSeed) {
+    return crypto
+      .createHmac('sha256', 'absenku-umb-session-secret-v1')
+      .update(sqlSeed)
+      .digest('hex');
   }
-  return ephemeralSecret;
+
+  if (ephemeralSecret) {
+    return ephemeralSecret;
+  }
+
+  try {
+    if (fs.existsSync(DEV_SECRET_PATH)) {
+      const stored = fs.readFileSync(DEV_SECRET_PATH, 'utf8').trim();
+      if (stored.length >= 32) {
+        ephemeralSecret = stored;
+        return ephemeralSecret;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(DEV_SECRET_PATH, generated, { encoding: 'utf8', mode: 0o600 });
+    ephemeralSecret = generated;
+    return ephemeralSecret;
+  } catch {
+    ephemeralSecret = crypto.randomBytes(32).toString('hex');
+    return ephemeralSecret;
+  }
+}
+
+export function isThreePartJwt(token: string): boolean {
+  const parts = token.trim().split('.');
+  return parts.length === 3 && parts.every((p) => p.length > 0);
 }
 
 export function hashPassword(plain: string): string {

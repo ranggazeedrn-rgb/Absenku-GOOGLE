@@ -19,12 +19,15 @@ import {
   UserCircle2,
   Users,
 } from 'lucide-react';
+import { useState } from 'react';
 import { motion } from 'motion/react';
 import { useApp } from '../../context/AppContext.js';
 import type { PermissionKey, UserRole } from '../../types/absenku.js';
 import { getEffectiveRoleName } from '../../utils/rbac.js';
 import { AbsenKuLogo } from '../ui/AbsenKuLogo.js';
 import { SNAPPY_SPRING } from '../ui/MotionPrimitives.js';
+import { getPendingResetSummary } from '../../utils/passwordResetTimer.js';
+import { useNowTick } from '../ui/ResetCountdownBadge.js';
 
 interface SidebarItem {
   id: string;
@@ -56,7 +59,11 @@ export function DesktopSidebar({
   onSelectRoute: (routeId: string) => void;
   onOpenAbsenSheet: () => void;
 }) {
-  const { currentUser, roles, logout } = useApp();
+  const { currentUser, roles, passwordResetRequests, logout } = useApp();
+  const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+  const nowMs = useNowTick(pendingResetCount > 0);
+  const pendingSummary =
+    pendingResetCount > 0 ? getPendingResetSummary(passwordResetRequests, nowMs) : null;
 
   if (!currentUser) return null;
 
@@ -149,10 +156,11 @@ export function DesktopSidebar({
   return (
     <aside
       aria-label="Navigasi desktop"
-      className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:w-[260px] bg-white border-r border-slate-200/80 z-30"
+      onMouseLeave={() => setHoveredItemId(null)}
+      className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:w-[260px] desktop-glass-sidebar z-30"
     >
       {/* Brand Lockup */}
-      <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-100 shrink-0">
+      <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200/45 shrink-0">
         <AbsenKuLogo size="sm" />
         <div className="min-w-0">
           <span className="text-base font-extrabold tracking-tight text-slate-900 block leading-none">
@@ -182,45 +190,79 @@ export function DesktopSidebar({
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
         {groups.map((group) => (
           <div key={group.title} className="space-y-1">
-            <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
+            <p className="px-3 text-[11px] font-semibold text-slate-500/80 tracking-wide">
               {group.title}
             </p>
             <div className="space-y-0.5">
               {group.items.map((item) => {
                 const Icon = item.Icon;
                 const isActive = activeRoute === item.id;
+                const isHovered = hoveredItemId === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => onSelectRoute(item.id)}
+                    onMouseEnter={() => setHoveredItemId(item.id)}
+                    onFocus={() => setHoveredItemId(item.id)}
+                    onBlur={() => setHoveredItemId(null)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative w-full min-h-[42px] px-3 rounded-xl text-sm font-semibold flex items-center justify-between gap-2 transition-colors whitespace-nowrap interactive-press ${
+                    className={`group relative w-full min-h-[42px] px-3 rounded-xl text-sm font-semibold flex items-center justify-between gap-2 transition-colors whitespace-nowrap interactive-press ${
                       isActive
                         ? 'text-brand-800'
-                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                        : isHovered
+                          ? 'text-brand-800'
+                          : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     {isActive && (
                       <motion.span
                         layoutId="desktop-sidebar-active-bg"
+                        animate={{ scale: isHovered ? 1.02 : 1 }}
                         transition={SNAPPY_SPRING}
                         aria-hidden="true"
-                        className="absolute inset-0 rounded-xl bg-brand-50 border border-brand-200/60"
-                      />
+                        className="absolute inset-0 rounded-xl clear-bubble-active overflow-hidden pointer-events-none"
+                      >
+                        <span className="absolute inset-x-2.5 top-0.5 h-2 rounded-full bg-gradient-to-b from-white/85 to-transparent" />
+                      </motion.span>
+                    )}
+                    {!isActive && isHovered && (
+                      <motion.span
+                        layoutId="desktop-sidebar-hover-bubble"
+                        data-testid="desktop-clear-bubble"
+                        initial={{ opacity: 0.6, scale: 0.96 }}
+                        animate={{ opacity: 1, scale: 1.02 }}
+                        exit={{ opacity: 0, scale: 0.96 }}
+                        transition={SNAPPY_SPRING}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-xl clear-bubble-pill overflow-hidden pointer-events-none"
+                      >
+                        <span className="absolute inset-x-2.5 top-0.5 h-2.5 rounded-full bg-gradient-to-b from-white/90 via-white/45 to-transparent" />
+                        <span className="absolute inset-x-4 bottom-0.5 h-0.5 rounded-full bg-gradient-to-r from-transparent via-emerald-200/70 to-transparent" />
+                      </motion.span>
                     )}
                     <span className="relative z-10 flex items-center gap-2.5 min-w-0">
                       <Icon
-                        className={`w-[18px] h-[18px] shrink-0 transition-colors ${
-                          isActive ? 'text-brand-600' : 'text-slate-400'
+                        className={`w-[18px] h-[18px] shrink-0 transition-transform duration-200 ${
+                          isHovered ? 'scale-110 translate-x-0.5 text-brand-600' : isActive ? 'text-brand-600' : 'text-slate-400'
                         }`}
                         aria-hidden="true"
                       />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                      <span className="relative z-10 text-[11px] font-bold text-brand-700 tabular-nums shrink-0">
-                        {item.badgeCount}
+                      <span className="relative z-10 inline-flex items-center gap-1 shrink-0">
+                        {item.id === 'admin-pengguna' && pendingSummary?.countdown && (
+                          <span
+                            data-testid="sidebar-reset-countdown"
+                            className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold tabular-nums"
+                          >
+                            {pendingSummary.countdown.formatted}
+                          </span>
+                        )}
+                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-2xs">
+                          {item.badgeCount}
+                        </span>
                       </span>
                     )}
                   </button>
@@ -232,36 +274,62 @@ export function DesktopSidebar({
       </nav>
 
       {/* Account Footer */}
-      <div className="p-3 border-t border-slate-100 space-y-1 shrink-0">
+      <div className="p-3 border-t border-slate-200/45 space-y-1 shrink-0">
         <button
           type="button"
           onClick={() => onSelectRoute(profileRoute)}
+          onMouseEnter={() => setHoveredItemId(profileRoute)}
           aria-current={activeRoute === profileRoute ? 'page' : undefined}
-          className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition-colors ${
+          className={`relative w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left transition-colors interactive-press ${
             activeRoute === profileRoute
-              ? 'bg-brand-50 text-brand-800'
-              : 'hover:bg-slate-50 text-slate-800'
+              ? 'text-brand-800'
+              : 'text-slate-800'
           }`}
         >
-          <span className="w-8 h-8 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+          {(activeRoute === profileRoute || hoveredItemId === profileRoute) && (
+            <motion.span
+              layoutId={
+                activeRoute === profileRoute
+                  ? 'desktop-sidebar-active-bg'
+                  : 'desktop-sidebar-hover-bubble'
+              }
+              transition={SNAPPY_SPRING}
+              aria-hidden="true"
+              className={`absolute inset-0 rounded-xl pointer-events-none overflow-hidden ${
+                activeRoute === profileRoute ? 'clear-bubble-active' : 'clear-bubble-pill'
+              }`}
+            >
+              <span className="absolute inset-x-2.5 top-0.5 h-2 rounded-full bg-gradient-to-b from-white/85 to-transparent" />
+            </motion.span>
+          )}
+          <span className="relative z-10 w-8 h-8 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-xs">
             {currentUser.avatarInitials}
           </span>
-          <div className="min-w-0 flex-1">
+          <div className="relative z-10 min-w-0 flex-1">
             <p className="text-xs font-bold text-slate-900 truncate">{currentUser.name}</p>
             <p className="text-[11px] text-slate-500 truncate">
               {getEffectiveRoleName(currentUser, roles)}
             </p>
           </div>
-          <UserCircle2 className="w-4 h-4 text-slate-400 shrink-0" />
+          <UserCircle2 className="relative z-10 w-4 h-4 text-slate-400 shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={logout}
-          className="w-full min-h-[40px] px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors"
+          onMouseEnter={() => setHoveredItemId('logout-action')}
+          className="relative w-full min-h-[40px] px-3 rounded-xl text-xs font-semibold text-rose-600 flex items-center gap-2 transition-colors interactive-press"
         >
-          <LogOut className="w-4 h-4 shrink-0" />
-          <span>Keluar dari Akun</span>
+          {hoveredItemId === 'logout-action' && (
+            <motion.span
+              layoutId="desktop-sidebar-hover-bubble"
+              transition={SNAPPY_SPRING}
+              aria-hidden="true"
+              className="absolute inset-0 rounded-xl clear-bubble-pill pointer-events-none"
+            />
+          )}
+          <LogOut className="relative z-10 w-4 h-4 shrink-0" />
+          <span className="relative z-10">Keluar dari Akun</span>
         </button>
       </div>
     </aside>

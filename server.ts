@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createSessionToken } from './src/lib/security.js';
+import { addAdminSseClient } from './src/lib/realtime.js';
 import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.js';
 import type { PermissionKey } from './src/types/absenku.js';
 import { mapDatabaseError, sanitizeAdminUserPayload } from './src/utils/userPayload.js';
@@ -167,6 +168,36 @@ app.post(
       const mapped = mapDatabaseError(error, 'Gagal memproses permintaan reset kata sandi.');
       res.status(mapped.statusCode).json({ error: mapped.message });
     }
+  }
+);
+
+app.get(
+  '/api/admin/events',
+  requireAuth,
+  requirePermission('admin-pengguna', 'action.manage_users'),
+  (req: AuthRequest, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    res.write(': connected\n\nevent: ready\ndata: {}\n\n');
+    const removeClient = addAdminSseClient(res);
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+        removeClient();
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      removeClient();
+    });
   }
 );
 

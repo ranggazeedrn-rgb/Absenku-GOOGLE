@@ -41,6 +41,7 @@ interface FloatingNavProps {
   permissions?: Set<PermissionKey>;
   activeTab: string;
   pendingVerificationCount?: number;
+  pendingResetCount?: number;
   onSelectTab: (tab: NavTabId) => void;
   onOpenAbsenSheet?: () => void;
   onOpenAdminMoreSheet?: () => void;
@@ -74,6 +75,7 @@ export function FloatingNav({
   permissions,
   activeTab,
   pendingVerificationCount = 0,
+  pendingResetCount = 0,
   onSelectTab,
   onOpenAbsenSheet,
   onOpenAdminMoreSheet,
@@ -109,7 +111,7 @@ export function FloatingNav({
     const extraAdminTabs: NavItemDef[] = (
       [
         { id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard },
-        { id: 'admin-pengguna', label: 'Pengguna', Icon: Users },
+        { id: 'admin-pengguna', label: 'Pengguna', Icon: Users, badgeCount: pendingResetCount },
         { id: 'admin-lokasi', label: 'Unit Kerja', Icon: Building2 },
         { id: 'admin-laporan', label: 'Laporan', Icon: FileSpreadsheet },
       ] as NavItemDef[]
@@ -162,7 +164,7 @@ export function FloatingNav({
 
     const adminCandidates: NavItemDef[] = [
       { id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard },
-      { id: 'admin-pengguna', label: 'Pengguna', Icon: Users },
+      { id: 'admin-pengguna', label: 'Pengguna', Icon: Users, badgeCount: pendingResetCount },
       { id: 'admin-lokasi', label: 'Unit Kerja', Icon: Building2 },
       { id: 'admin-laporan', label: 'Laporan', Icon: FileSpreadsheet },
     ];
@@ -176,7 +178,7 @@ export function FloatingNav({
     return adminBase.length > 0
       ? adminBase
       : [{ id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard }];
-  }, [role, permissions, pendingVerificationCount, hasAnyAdminSubpage]);
+  }, [role, permissions, pendingVerificationCount, pendingResetCount, hasAnyAdminSubpage]);
 
   const isAdminMoreSubpage = [
     'admin-peran',
@@ -313,18 +315,18 @@ export function FloatingNav({
       : `${targetIndex * slotPercent}%`;
 
   const lensScaleX = isDragging
-    ? 1.12 + liquidStretch
+    ? 1.13 + liquidStretch
     : isPressing
-      ? 1.13
+      ? 1.14
       : isHovering
-        ? 1.07
+        ? 1.09
         : 1;
   const lensScaleY = isDragging
-    ? Math.max(1.02, 1.12 - liquidStretch * 0.45)
+    ? Math.max(1.03, 1.13 - liquidStretch * 0.45)
     : isPressing
-      ? 1.13
+      ? 1.14
       : isHovering
-        ? 1.07
+        ? 1.09
         : 1;
   const isTargetCenter = Boolean(items[targetIndex]?.isCenterAction);
   const showLensOnCenter = !isTargetCenter || isDragging;
@@ -349,7 +351,7 @@ export function FloatingNav({
             style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
             className="relative grid items-center gap-0.5"
           >
-            {/* Moving Liquid Glass Droplet Pill with Refraction & Glow */}
+            {/* Moving Clear Liquid Bubble Pill with Specular Refraction */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 rounded-full"
@@ -357,8 +359,10 @@ export function FloatingNav({
               <motion.div
                 data-testid="liquid-nav-bubble"
                 style={{ width: `${slotPercent}%` }}
-                className={`liquid-glass-lens absolute top-0 bottom-0 rounded-full transition-shadow duration-200 ${
-                  isExpanded ? 'shadow-xl ring-1 ring-white/95' : 'shadow-lg'
+                className={`liquid-glass-lens absolute top-0 bottom-0 rounded-full overflow-hidden transition-shadow duration-200 ${
+                  isExpanded
+                    ? 'shadow-[0_10px_28px_rgba(10,122,90,0.18)] ring-1 ring-white/95'
+                    : 'shadow-md'
                 }`}
                 animate={{
                   left: lensLeftStyle,
@@ -377,10 +381,16 @@ export function FloatingNav({
                     : LIQUID_SPRING
                 }
               >
-                {/* Internal Liquid Bubble Highlight Sheen */}
+                {/* Top specular droplet highlight arc */}
                 <div
-                  className={`absolute inset-x-2 top-0.5 rounded-full blur-[0.5px] transition-all duration-200 ${
-                    isExpanded ? 'h-2.5 bg-white/80' : 'h-2 bg-white/60'
+                  className={`absolute inset-x-2 top-0.5 rounded-full bg-gradient-to-b from-white/90 via-white/45 to-transparent transition-all duration-200 ${
+                    isExpanded ? 'h-3 opacity-100' : 'h-2.5 opacity-80'
+                  }`}
+                />
+                {/* Bottom caustic refraction rim */}
+                <div
+                  className={`absolute inset-x-3 bottom-0.5 h-1 rounded-full bg-gradient-to-r from-transparent via-emerald-200/60 to-transparent transition-opacity duration-200 ${
+                    isExpanded ? 'opacity-100' : 'opacity-65'
                   }`}
                 />
               </motion.div>

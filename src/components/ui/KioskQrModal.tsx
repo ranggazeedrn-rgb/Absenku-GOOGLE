@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
-  MapPin,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -215,10 +214,6 @@ export function KioskQrModal({
               <span className="inline-flex items-center gap-1 tabular-nums">
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
                 {location.workStart}–{location.workEnd} WIB (+{location.toleranceMinutes}m)
-              </span>
-              <span className="inline-flex items-center gap-1 tabular-nums">
-                <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                Radius GPS {location.radiusMeters} m
               </span>
             </div>
           </div>

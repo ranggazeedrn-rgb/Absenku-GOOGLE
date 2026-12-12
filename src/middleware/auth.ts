@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { adminAuth } from '../lib/firebase-admin.js';
-import { verifySessionToken } from '../lib/security.js';
+import { isThreePartJwt, verifySessionToken } from '../lib/security.js';
 import {
   ensureDatabaseSeeded,
   findUserById,
@@ -51,6 +51,11 @@ export const requireAuth = async (
       return;
     }
 
+    if (!isThreePartJwt(token)) {
+      res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk ulang.' });
+      return;
+    }
+
     const decoded = await adminAuth.verifyIdToken(token);
     const dbUser = await upsertFirebaseUser({
       uid: decoded.uid,
@@ -65,7 +70,12 @@ export const requireAuth = async (
     req.permissions = await getEffectivePermissionsForUser(dbUser);
     next();
   } catch (error) {
-    console.error('Auth verification failed:', error);
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const msg = error instanceof Error ? error.message : String(error);
+    console.warn(`Auth verification rejected${code ? ` (${code})` : ''}: ${msg}`);
     res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk ulang.' });
   }
 };

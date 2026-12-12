@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Bell, Building2, CalendarRange, FileDown } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  Bell,
+  BellRing,
+  Building2,
+  CalendarRange,
+  CheckCircle2,
+  Clock,
+  FileDown,
+  QrCode,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import {
   formatIndonesianDate,
@@ -14,9 +25,11 @@ import { AvatarMenu } from '../../components/layout/TopHeader.js';
 export function SiswaBeranda({
   onOpenNotifications,
   onOpenProfile,
+  onOpenAbsenSheet,
 }: {
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
+  onOpenAbsenSheet?: () => void;
 }) {
   const {
     currentUser,
@@ -26,6 +39,7 @@ export function SiswaBeranda({
     placements,
     holidays,
     attendance,
+    leaves,
     evaluations,
     notifications,
     todayIso,
@@ -43,6 +57,95 @@ export function SiswaBeranda({
   const unreadCount = notifications.filter(
     (n) => n.userId === currentUser?.id && !n.read
   ).length;
+
+  const todayRecord = useMemo(
+    () => attendance.find((a) => a.studentId === currentUser?.id && a.date === todayIso),
+    [attendance, currentUser?.id, todayIso]
+  );
+
+  const todayLeave = useMemo(
+    () =>
+      leaves.find(
+        (l) =>
+          l.studentId === currentUser?.id &&
+          todayIso >= l.startDate &&
+          todayIso <= l.endDate &&
+          (l.status === 'disetujui' || l.status === 'menunggu')
+      ),
+    [leaves, currentUser?.id, todayIso]
+  );
+
+  const attendanceNudge = useMemo(() => {
+    if (todayLeave) {
+      return {
+        type: 'leave' as const,
+        tone: 'bg-sky-50 border-sky-200 text-sky-900',
+        badgeTone: 'bg-sky-100 text-sky-800',
+        badge: todayLeave.type.toUpperCase(),
+        Icon: CalendarRange,
+        title: `Pengajuan ${todayLeave.type.toUpperCase()} Hari Ini`,
+        message: `Status kehadiran Anda hari ini terdata sebagai ${todayLeave.type}. ${
+          todayLeave.status === 'menunggu'
+            ? 'Menunggu persetujuan pembimbing lapangan.'
+            : 'Telah disetujui oleh pembimbing.'
+        }`,
+        canAbsen: false,
+      };
+    }
+
+    if (!todayRecord || (!todayRecord.checkInTime && todayRecord.status === 'alpa')) {
+      const isLateWindow = wib.hours > 8 || (wib.hours === 8 && wib.minutes > 15);
+      return {
+        type: 'check_in_needed' as const,
+        tone: isLateWindow
+          ? 'bg-rose-50/90 border-rose-200/90 text-rose-950'
+          : 'bg-amber-50/90 border-amber-200/90 text-amber-950',
+        badgeTone: isLateWindow ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800',
+        badge: isLateWindow ? 'Terlambat' : 'Belum Presensi Masuk',
+        Icon: isLateWindow ? AlertTriangle : BellRing,
+        title: isLateWindow
+          ? 'Peringatan: Presensi Masuk Hari Ini'
+          : 'Pengingat: Presensi Masuk Hari Ini',
+        message: isLateWindow
+          ? `Pukul ${wib.hmFormatted} WIB. Batas waktu toleransi kehadiran (08:15 WIB) telah terlewati. Segera scan QR unit kerja untuk mencatat presensi!`
+          : `Pukul ${wib.hmFormatted} WIB. Lakukan presensi masuk sebelum 08:15 WIB di unit kerja Anda agar tercatat hadir tepat waktu.`,
+        canAbsen: true,
+        actionLabel: 'Presensi Masuk Sekarang',
+      };
+    }
+
+    if (todayRecord.checkInTime && !todayRecord.checkOutTime) {
+      const isAfterWork = wib.hours >= 16;
+      return {
+        type: 'check_out_needed' as const,
+        tone: isAfterWork
+          ? 'bg-brand-50/90 border-brand-200/90 text-brand-950'
+          : 'bg-slate-50 border-slate-200/90 text-slate-900',
+        badgeTone: isAfterWork ? 'bg-brand-100 text-brand-800' : 'bg-slate-200 text-slate-800',
+        badge: isAfterWork ? 'Waktunya Pulang' : 'Tercatat Masuk',
+        Icon: isAfterWork ? BellRing : Clock,
+        title: isAfterWork
+          ? 'Pengingat: Presensi Pulang'
+          : 'Presensi Masuk Berhasil',
+        message: isAfterWork
+          ? `Masuk pukul ${todayRecord.checkInTime} WIB (${todayRecord.status}). Jam operasional selesai (16:00 WIB), silakan scan QR untuk presensi pulang.`
+          : `Masuk tercatat pukul ${todayRecord.checkInTime} WIB (${todayRecord.status}). Presensi pulang dibuka mulai pukul 16:00 WIB.`,
+        canAbsen: isAfterWork,
+        actionLabel: isAfterWork ? 'Presensi Pulang Sekarang' : undefined,
+      };
+    }
+
+    return {
+      type: 'completed' as const,
+      tone: 'bg-emerald-50/90 border-emerald-200/90 text-emerald-950',
+      badgeTone: 'bg-emerald-100 text-emerald-800',
+      badge: 'Presensi Selesai',
+      Icon: CheckCircle2,
+      title: 'Presensi Hari Ini Selesai',
+      message: `Masuk: ${todayRecord.checkInTime} WIB · Pulang: ${todayRecord.checkOutTime} WIB. Terima kasih atas dedikasi dan kinerja Anda hari ini!`,
+      canAbsen: false,
+    };
+  }, [todayLeave, todayRecord, wib.hours, wib.minutes, wib.hmFormatted]);
 
   const pklContext = useMemo(() => {
     if (!currentUser) return null;
@@ -118,7 +221,7 @@ export function SiswaBeranda({
       </div>
 
       {/* Center: Large ticking WIB digital clock + full Indonesian date */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-6 space-y-8">
+      <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-6 space-y-6">
         <div className="text-center select-none">
           <div
             data-testid="siswa-clock"
@@ -136,6 +239,46 @@ export function SiswaBeranda({
             {wib.fullDateIndonesian}
           </p>
         </div>
+
+        {/* Attendance Reminder / Status Card */}
+        {attendanceNudge && (
+          <section
+            aria-label="Pengingat dan status presensi hari ini"
+            className={`w-full max-w-xl rounded-2xl border p-4 shadow-xs transition-all ${attendanceNudge.tone}`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-white/80 shadow-2xs flex items-center justify-center shrink-0 mt-0.5">
+                  <attendanceNudge.Icon className="w-5 h-5 text-current" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm font-bold truncate">{attendanceNudge.title}</h2>
+                    {attendanceNudge.badge && (
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${attendanceNudge.badgeTone}`}>
+                        {attendanceNudge.badge}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed mt-1 opacity-90">{attendanceNudge.message}</p>
+                </div>
+              </div>
+            </div>
+
+            {attendanceNudge.canAbsen && attendanceNudge.actionLabel && onOpenAbsenSheet && (
+              <div className="mt-3 pt-3 border-t border-black/5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={onOpenAbsenSheet}
+                  className="min-h-[38px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs transition-colors interactive-press"
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>{attendanceNudge.actionLabel}</span>
+                </button>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Compact PKL Progress & Final Evaluation Cards */}
         {pklContext && (

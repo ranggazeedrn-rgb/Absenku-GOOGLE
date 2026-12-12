@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { RepositoryError, mapDatabaseError, type SanitizedAdminUserInput } from '../utils/userPayload.js';
-import { desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './index.js';
 import {
   appSettings,
@@ -1517,6 +1517,111 @@ export async function markAllUserNotificationsRead(userId: string): Promise<void
   }
 }
 
+export async function sendAttendanceReminders(
+  actor: User,
+  options: {
+    studentIds?: string[];
+    customMessage?: string;
+    type?: 'check_in' | 'check_out';
+  }
+): Promise<{ count: number; recipients: string[] }> {
+  try {
+    if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+      throw new Error('Hanya Admin dan Dosen Pembimbing yang dapat mengirim pengingat presensi.');
+    }
+
+    const wib = getWibTimeParts();
+    const todayIso = wib.dateIso;
+    const type = options.type ?? 'check_in';
+
+    // 1. Fetch eligible active students
+    let targetStudents: Array<typeof users.$inferSelect> = [];
+    if (options.studentIds && options.studentIds.length > 0) {
+      const idSet = new Set(options.studentIds);
+      const rows = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.role, 'siswa'), eq(users.active, true)));
+      targetStudents = rows.filter((u) => idSet.has(u.id));
+    } else {
+      // Find all students who haven't checked in (or checked out) today
+      const allActiveStudents = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.role, 'siswa'), eq(users.active, true)));
+
+      const todayRecords = await db
+        .select()
+        .from(attendanceRecords)
+        .where(eq(attendanceRecords.date, todayIso));
+
+      const checkedInStudentIds = new Set(todayRecords.map((r) => r.studentId));
+      const checkedOutStudentIds = new Set(
+        todayRecords.filter((r) => Boolean(r.checkOutTime)).map((r) => r.studentId)
+      );
+
+      if (type === 'check_out') {
+        // Students who checked in, but have NOT checked out
+        targetStudents = allActiveStudents.filter(
+          (u) => checkedInStudentIds.has(u.id) && !checkedOutStudentIds.has(u.id)
+        );
+      } else {
+        // Students who haven't checked in at all today
+        targetStudents = allActiveStudents.filter((u) => !checkedInStudentIds.has(u.id));
+      }
+    }
+
+    // If supervisor, constrain to their supervised students (if assigned)
+    if (actor.role === 'pembimbing') {
+      const supervisedOnly = targetStudents.filter((s) => s.pembimbingId === actor.id);
+      if (supervisedOnly.length > 0 || options.studentIds?.length) {
+        targetStudents = supervisedOnly;
+      }
+    }
+
+    if (targetStudents.length === 0) {
+      return { count: 0, recipients: [] };
+    }
+
+    const newNotifications: Array<typeof notifications.$inferInsert> = targetStudents.map((s) => {
+      const title =
+        type === 'check_out' ? 'Pengingat Presensi Pulang' : 'Pengingat Presensi Masuk';
+      const defaultMessage =
+        type === 'check_out'
+          ? `Halo ${s.name}, waktu PKL hari ini telah selesai. Jangan lupa melakukan scan barcode di unit kerja untuk presensi pulang.`
+          : `Halo ${s.name}, Anda belum tercatat presensi masuk hari ini. Silakan scan barcode di unit kerja penempatan sebelum batas toleransi (08:15 WIB).`;
+
+      return {
+        id: `notif-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
+        userId: s.id,
+        title,
+        message: options.customMessage?.trim() || defaultMessage,
+        category: 'absensi',
+        createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
+        read: false,
+      };
+    });
+
+    await db.insert(notifications).values(newNotifications);
+
+    const recipientNames = targetStudents.map((s) => s.name);
+    await insertAuditLog(
+      actor,
+      'Kirim Pengingat Presensi',
+      `${targetStudents.length} Mahasiswa`,
+      `${actor.name} (${actor.role}) mengirim pengingat presensi ${
+        type === 'check_out' ? 'pulang' : 'masuk'
+      } kepada: ${recipientNames.slice(0, 3).join(', ')}${
+        recipientNames.length > 3 ? ` dan ${recipientNames.length - 3} lainnya` : ''
+      }.`
+    );
+
+    return { count: targetStudents.length, recipients: recipientNames };
+  } catch (error) {
+    throw wrapDbError('sendAttendanceReminders', error);
+  }
+}
+
 export async function insertAuditLog(
   actor: Pick<User, 'name' | 'role'>,
   action: string,
@@ -2844,6 +2949,10 @@ function mapUnitQrTokenRow(
     expiresAt: row.expiresAt ?? null,
     isActive: row.isActive,
     computedStatus: computeQrTokenStatus({
+      isActive: row.isActive,
+      expiresAt: row.expiresAt ?? null,
+    }),
+    status: computeQrTokenStatus({
       isActive: row.isActive,
       expiresAt: row.expiresAt ?? null,
     }),

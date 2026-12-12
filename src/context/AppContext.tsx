@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { INITIAL_SETTINGS } from '../data/mockData.js';
 import { logOutFirebase } from '../lib/firebase.js';
 import type {
@@ -161,6 +161,11 @@ interface AppContextValue {
   cancelLeave: (leaveId: string) => Promise<void>;
   markNotificationRead: (notifId: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  sendAttendanceReminders: (options?: {
+    studentIds?: string[];
+    message?: string;
+    type?: 'check_in' | 'check_out';
+  }) => Promise<{ ok: boolean; count: number; error?: string }>;
 
   // Pembimbing actions
   reviewJournal: (
@@ -577,6 +582,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast(err instanceof Error ? err.message : 'Gagal memperbarui notifikasi.', 'error');
     }
   }, [apiFetch, currentUser, showToast]);
+
+  const sendAttendanceReminders = useCallback(
+    async (options?: {
+      studentIds?: string[];
+      message?: string;
+      type?: 'check_in' | 'check_out';
+    }) => {
+      try {
+        const res = await apiFetch<{ ok: boolean; count: number; recipients: string[] }>(
+          '/api/attendance/remind',
+          {
+            method: 'POST',
+            body: JSON.stringify(options ?? {}),
+          }
+        );
+        await refreshBootstrap();
+        const count = res.count ?? 0;
+        if (count > 0) {
+          showToast(`Pengingat presensi berhasil dikirim ke ${count} mahasiswa.`, 'success');
+        } else {
+          showToast('Semua mahasiswa sudah melakukan presensi hari ini.', 'info');
+        }
+        return { ok: true, count };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal mengirim pengingat presensi.';
+        showToast(msg, 'error');
+        return { ok: false, count: 0, error: msg };
+      }
+    },
+    [apiFetch, refreshBootstrap, showToast]
+  );
 
   const reviewJournal = useCallback(
     async (journalId: string, decision: 'disetujui' | 'revisi', note?: string) => {
@@ -1153,6 +1189,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         cancelLeave,
         markNotificationRead,
         markAllNotificationsRead,
+        sendAttendanceReminders,
         reviewJournal,
         bulkReviewJournals,
         reviewLeave,

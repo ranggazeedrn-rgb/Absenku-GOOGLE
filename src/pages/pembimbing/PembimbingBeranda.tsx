@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
+  BellRing,
   BookOpen,
+  CalendarRange,
   CheckCircle2,
   Clock,
   FileWarning,
   QrCode,
   Radio,
   RefreshCw,
+  Send,
   Users,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import {
   buildDailyTrendSeries,
+  buildWeeklyAttendanceRecap,
   countPendingVerifications,
   getStudentLocationName,
   summarizeAttendanceByStatus,
@@ -24,6 +29,7 @@ import {
   CheckInArrivalChart,
   HorizontalComparisonBarChart,
   StatusDonutChart,
+  WeeklyAttendanceRecapChart,
   type ArrivalBucketDatum,
 } from '../../components/ui/Charts.js';
 import {
@@ -94,12 +100,16 @@ export function PembimbingBeranda({
     isSyncing,
     refreshData,
     hasPermission,
+    sendAttendanceReminders,
   } = useApp();
 
   const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(14);
+  const [weeklyWeeksCount, setWeeklyWeeksCount] = useState<4 | 6 | 8>(6);
   const [unitFilter, setUnitFilter] = useState<string>('all');
   const [liveSync, setLiveSync] = useState(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date>(() => new Date());
+  const [remindingStudentId, setRemindingStudentId] = useState<string | null>(null);
+  const [isSendingAllReminders, setIsSendingAllReminders] = useState(false);
 
   const handleManualSync = useCallback(async () => {
     await refreshData();
@@ -190,6 +200,11 @@ export function PembimbingBeranda({
     [myAttendance, trendDates]
   );
 
+  const weeklyRecapSeries = useMemo(
+    () => buildWeeklyAttendanceRecap(myAttendance, weeklyWeeksCount, todayIso),
+    [myAttendance, weeklyWeeksCount, todayIso]
+  );
+
   const rangeSummary = useMemo(() => {
     const dateSet = new Set(trendDates);
     const recs = myAttendance.filter((r) => dateSet.has(r.date));
@@ -207,6 +222,30 @@ export function PembimbingBeranda({
       };
     });
   }, [myStudents, myAttendance, trendDates]);
+
+  const handleRemindStudent = async (studentId: string) => {
+    try {
+      setRemindingStudentId(studentId);
+      await sendAttendanceReminders({
+        studentIds: [studentId],
+        type: 'check_in',
+      });
+    } finally {
+      setRemindingStudentId(null);
+    }
+  };
+
+  const handleRemindAllStudents = async () => {
+    if (todayStats.belum === 0) return;
+    try {
+      setIsSendingAllReminders(true);
+      await sendAttendanceReminders({
+        type: 'check_in',
+      });
+    } finally {
+      setIsSendingAllReminders(false);
+    }
+  };
 
   const summaryCards = [
     {
@@ -414,6 +453,40 @@ export function PembimbingBeranda({
               </section>
             </div>
 
+            {/* Rekapitulasi Kehadiran Mingguan */}
+            <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-4 interactive-surface">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CalendarRange className="w-4 h-4 text-brand-600" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      Rekapitulasi Kehadiran Mingguan
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Agregasi tren kehadiran per minggu kerja (Senin–Jumat) mahasiswa bimbingan Anda
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                  {([4, 6, 8] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setWeeklyWeeksCount(w)}
+                      className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold transition-colors interactive-press ${
+                        weeklyWeeksCount === w
+                          ? 'bg-white text-brand-700 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {w} Minggu
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <WeeklyAttendanceRecapChart data={weeklyRecapSeries} height={320} />
+            </section>
+
             {/* Charts Row 2: Donut + Per-student bar + Not checked in today */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
@@ -455,7 +528,7 @@ export function PembimbingBeranda({
               </section>
 
               <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
                       Belum Absen Hari Ini
@@ -464,7 +537,21 @@ export function PembimbingBeranda({
                       Mahasiswa yang belum scan QR unit kerja
                     </p>
                   </div>
-                  <StatusBadge status="belum" customLabel={`${todayStats.belum} orang`} size="xs" />
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status="belum" customLabel={`${todayStats.belum} orang`} size="xs" />
+                    {todayStats.belum > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemindAllStudents()}
+                        disabled={isSendingAllReminders}
+                        className="min-h-[30px] px-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors shadow-2xs interactive-press disabled:opacity-60"
+                        title="Kirim notifikasi pengingat absen ke seluruh mahasiswa bimbingan yang belum absen"
+                      >
+                        <BellRing className={`w-3.5 h-3.5 ${isSendingAllReminders ? 'animate-bounce' : ''}`} />
+                        <span>{isSendingAllReminders ? 'Mengirim...' : 'Ingatkan Semua'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {todayStats.notCheckedIn.length === 0 ? (
@@ -475,27 +562,46 @@ export function PembimbingBeranda({
                   />
                 ) : (
                   <div className="divide-y divide-slate-100">
-                    {todayStats.notCheckedIn.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={onGoToSiswa}
-                        className="w-full min-h-[56px] py-2.5 px-2 rounded-xl hover:bg-slate-50 flex items-center justify-between gap-3 text-left transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
-                            {s.avatarInitials}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-bold text-slate-900 truncate">{s.name}</p>
-                            <p className="text-xs text-slate-500 truncate">
-                              NIM {s.nis} · {getStudentLocationName(s, locations)}
-                            </p>
+                    {todayStats.notCheckedIn.map((s) => {
+                      const isRemindingThis = remindingStudentId === s.id;
+                      return (
+                        <div
+                          key={s.id}
+                          className="w-full min-h-[56px] py-2.5 px-2 rounded-xl hover:bg-slate-50 flex items-center justify-between gap-3 text-left transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={onGoToSiswa}
+                            className="flex items-center gap-3 min-w-0 text-left flex-1"
+                          >
+                            <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
+                              {s.avatarInitials}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-900 truncate hover:text-brand-600 transition-colors">
+                                {s.name}
+                              </p>
+                              <p className="text-xs text-slate-500 truncate">
+                                NIM {s.nis} · {getStudentLocationName(s, locations)}
+                              </p>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <StatusBadge status="belum" size="xs" />
+                            <button
+                              type="button"
+                              onClick={() => void handleRemindStudent(s.id)}
+                              disabled={isRemindingThis}
+                              className="min-h-[30px] px-2.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors interactive-press disabled:opacity-50"
+                              title={`Kirim notifikasi pengingat absen ke ${s.name}`}
+                            >
+                              <Bell className={`w-3 h-3 ${isRemindingThis ? 'animate-spin text-amber-600' : 'text-amber-700'}`} />
+                              <span>{isRemindingThis ? '...' : 'Ingatkan'}</span>
+                            </button>
                           </div>
                         </div>
-                        <StatusBadge status="belum" size="xs" />
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>

@@ -54,12 +54,19 @@ interface NavItemDef {
   badgeCount?: number;
 }
 
-// Spring balanced: responsif & organik tanpa terasa kaku atau terlalu lembek
+// Ultra-smooth liquid spring physics
 const LIQUID_SPRING = {
   type: 'spring' as const,
-  stiffness: 350,
-  damping: 29,
-  mass: 0.85,
+  stiffness: 280,
+  damping: 25,
+  mass: 0.95,
+};
+
+const DRAG_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 28,
+  mass: 0.7,
 };
 
 export function FloatingNav({
@@ -80,7 +87,7 @@ export function FloatingNav({
   const [isPressing, setIsPressing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [dragLeftPx, setDragLeftPx] = useState<number | null>(null);
-  const [dragTiltStretch, setDragTiltStretch] = useState(0);
+  const [liquidStretch, setLiquidStretch] = useState(0);
 
   const hasAnyAdminSubpage = useMemo(() => {
     if (!permissions) return role === 'admin';
@@ -223,7 +230,7 @@ export function FloatingNav({
     setIsPressing(true);
     setHoveredIndex(metrics.index);
     setDragLeftPx(metrics.localX - metrics.slotWidth / 2);
-    setDragTiltStretch(0);
+    setLiquidStretch(0);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -239,10 +246,10 @@ export function FloatingNav({
 
     const startX = dragStartXRef.current ?? e.clientX;
     const distFromStart = Math.abs(e.clientX - startX);
-    const deltaX = e.clientX - lastDragXRef.current;
+    const deltaX = Math.abs(e.clientX - lastDragXRef.current);
     lastDragXRef.current = e.clientX;
 
-    if (distFromStart > 8) {
+    if (distFromStart > 6) {
       if (!didDragRef.current) {
         didDragRef.current = true;
         setIsDragging(true);
@@ -251,16 +258,16 @@ export function FloatingNav({
             e.currentTarget.setPointerCapture(activePointerIdRef.current);
           }
         } catch {
-          // ignore if unsupported
+          // ignore
         }
       }
     }
 
     setHoveredIndex(metrics.index);
     setDragLeftPx(metrics.localX - metrics.slotWidth / 2);
-    // Subtle organic liquid stretch clamped neatly so it never looks floppy
-    const clampedStretch = Math.min(0.085, Math.abs(deltaX) * 0.008);
-    setDragTiltStretch(clampedStretch);
+    // Dynamic liquid stretch proportional to velocity/delta
+    const stretch = Math.min(0.14, deltaX * 0.012);
+    setLiquidStretch(stretch);
   };
 
   const finishPointerInteraction = (e: React.PointerEvent<HTMLDivElement>, commitSelection: boolean) => {
@@ -278,7 +285,7 @@ export function FloatingNav({
     setIsPressing(false);
     setIsDragging(false);
     setDragLeftPx(null);
-    setDragTiltStretch(0);
+    setLiquidStretch(0);
     if (e.pointerType !== 'mouse') {
       setHoveredIndex(null);
     }
@@ -298,13 +305,27 @@ export function FloatingNav({
 
   const targetIndex = hoveredIndex ?? activeIndex;
   const slotPercent = 100 / items.length;
+  const isHovering = hoveredIndex !== null;
+  const isExpanded = isPressing || isDragging || isHovering;
   const lensLeftStyle =
     isDragging && dragLeftPx !== null
       ? `${dragLeftPx}px`
       : `${targetIndex * slotPercent}%`;
 
-  const lensScaleX = isDragging ? 1 + dragTiltStretch : isPressing ? 1.04 : 1;
-  const lensScaleY = isDragging ? Math.max(0.94, 1 - dragTiltStretch * 0.55) : isPressing ? 1.04 : 1;
+  const lensScaleX = isDragging
+    ? 1.12 + liquidStretch
+    : isPressing
+      ? 1.13
+      : isHovering
+        ? 1.07
+        : 1;
+  const lensScaleY = isDragging
+    ? Math.max(1.02, 1.12 - liquidStretch * 0.45)
+    : isPressing
+      ? 1.13
+      : isHovering
+        ? 1.07
+        : 1;
   const isTargetCenter = Boolean(items[targetIndex]?.isCenterAction);
   const showLensOnCenter = !isTargetCenter || isDragging;
 
@@ -314,7 +335,7 @@ export function FloatingNav({
         aria-label="Navigasi utama"
         className="lg:hidden fixed left-1/2 -translate-x-1/2 z-40 floating-nav-bottom w-[calc(100%-1.5rem)] max-w-[28rem] select-none touch-none"
       >
-        <div className="liquid-glass-nav rounded-full px-1.5 py-1.5 relative">
+        <div className="liquid-glass-nav rounded-full px-1.5 py-1.5 relative shadow-2xl">
           {/* Inner track with pointer hold + drag detection */}
           <div
             ref={trackRef}
@@ -328,14 +349,17 @@ export function FloatingNav({
             style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
             className="relative grid items-center gap-0.5"
           >
-            {/* Moving Liquid Glass Droplet Pill */}
+            {/* Moving Liquid Glass Droplet Pill with Refraction & Glow */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
+              className="pointer-events-none absolute inset-0 rounded-full"
             >
               <motion.div
+                data-testid="liquid-nav-bubble"
                 style={{ width: `${slotPercent}%` }}
-                className="liquid-glass-lens absolute top-0 bottom-0 rounded-full"
+                className={`liquid-glass-lens absolute top-0 bottom-0 rounded-full transition-shadow duration-200 ${
+                  isExpanded ? 'shadow-xl ring-1 ring-white/95' : 'shadow-lg'
+                }`}
                 animate={{
                   left: lensLeftStyle,
                   scaleX: lensScaleX,
@@ -345,14 +369,21 @@ export function FloatingNav({
                 transition={
                   isDragging
                     ? {
-                        left: { type: 'spring', stiffness: 460, damping: 32, mass: 0.65 },
+                        left: DRAG_SPRING,
                         scaleX: LIQUID_SPRING,
                         scaleY: LIQUID_SPRING,
                         opacity: { duration: 0.15 },
                       }
                     : LIQUID_SPRING
                 }
-              />
+              >
+                {/* Internal Liquid Bubble Highlight Sheen */}
+                <div
+                  className={`absolute inset-x-2 top-0.5 rounded-full blur-[0.5px] transition-all duration-200 ${
+                    isExpanded ? 'h-2.5 bg-white/80' : 'h-2 bg-white/60'
+                  }`}
+                />
+              </motion.div>
             </div>
 
             {items.map((item, idx) => {
@@ -374,11 +405,11 @@ export function FloatingNav({
                         if (didDragRef.current) return;
                         triggerItem(item);
                       }}
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.94 }}
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.92 }}
                       transition={LIQUID_SPRING}
                       aria-label="Absen"
-                      className="-mt-6 w-14 h-14 rounded-full bg-brand-600 text-white shadow-lg shadow-brand-600/35 hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 flex items-center justify-center border-2 border-white/80"
+                      className="-mt-6 w-14 h-14 rounded-full bg-brand-600 text-white shadow-xl shadow-brand-600/40 hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 flex items-center justify-center border-2 border-white/90"
                     >
                       <Icon className="w-6 h-6" strokeWidth={2.2} />
                     </motion.button>
@@ -407,8 +438,8 @@ export function FloatingNav({
                   <motion.div
                     className="relative flex items-center justify-center"
                     animate={{
-                      y: isHighlighted && (hoveredIndex === idx || isPressing) ? -1 : 0,
-                      scale: isHighlighted && isPressing && hoveredIndex === idx ? 1.07 : 1,
+                      y: isHighlighted && (hoveredIndex === idx || isPressing) ? -2 : 0,
+                      scale: isHighlighted && isPressing && hoveredIndex === idx ? 1.1 : 1,
                     }}
                     transition={LIQUID_SPRING}
                   >

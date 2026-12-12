@@ -15,8 +15,19 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, BarChart3, Clock, TrendingUp } from 'lucide-react';
-import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
+import {
+  Activity,
+  BarChart3,
+  CalendarRange,
+  CheckCircle2,
+  Clock,
+  Sparkles,
+  TrendingUp,
+} from 'lucide-react';
+import {
+  formatIndonesianDate,
+  type WeeklyRecapPoint,
+} from '../../utils/attendanceLogic.js';
 
 export interface DailyTrendPoint {
   date: string;
@@ -721,3 +732,374 @@ export function HorizontalComparisonBarChart({
     </div>
   );
 }
+
+export function WeeklyAttendanceRecapChart({
+  data,
+  height = 260,
+}: {
+  data: WeeklyRecapPoint[];
+  height?: number;
+}) {
+  const [chartMode, setChartMode] = useState<'composed' | 'stacked' | 'rate'>('composed');
+  const [selectedWeekKey, setSelectedWeekKey] = useState<string | null>(null);
+
+  const selectedWeek = useMemo(() => {
+    if (selectedWeekKey) {
+      const found = data.find((d) => d.weekKey === selectedWeekKey);
+      if (found) return found;
+    }
+    return data[data.length - 1] ?? null;
+  }, [data, selectedWeekKey]);
+
+  const summary = useMemo(() => {
+    const validWeeks = data.filter((d) => d.total > 0);
+    if (validWeeks.length === 0) {
+      return { avgRate: 0, bestWeek: null, totalRecords: 0 };
+    }
+    const totalRecords = validWeeks.reduce((acc, d) => acc + d.total, 0);
+    const avgRate = Math.round(
+      validWeeks.reduce((acc, d) => acc + d.attendanceRate, 0) / validWeeks.length
+    );
+    const bestWeek = [...validWeeks].sort((a, b) => b.attendanceRate - a.attendanceRate)[0] ?? null;
+    return { avgRate, bestWeek, totalRecords };
+  }, [data]);
+
+  return (
+    <div className="space-y-3 tabular-nums">
+      {/* Metric summary badges + Mode selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200/70 font-semibold">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>
+              Rata-rata: <strong>{summary.avgRate}%</strong>
+            </span>
+          </div>
+
+          {summary.bestWeek && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-50 text-brand-800 border border-brand-200/70 font-semibold">
+              <Sparkles className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+              <span>
+                Terbaik: <strong>{summary.bestWeek.shortLabel}</strong> ({summary.bestWeek.attendanceRate}%)
+              </span>
+            </div>
+          )}
+
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 text-slate-700 border border-slate-200 font-medium">
+            <span>
+              Total: <strong>{summary.totalRecords}</strong> presensi
+            </span>
+          </div>
+        </div>
+
+        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setChartMode('composed')}
+            aria-label="Tampilan kombinasi status dan tren persen mingguan"
+            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              chartMode === 'composed'
+                ? 'bg-white text-brand-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Kombinasi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setChartMode('stacked')}
+            aria-label="Tampilan jumlah status per minggu"
+            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              chartMode === 'stacked'
+                ? 'bg-white text-brand-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Status</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setChartMode('rate')}
+            aria-label="Tampilan kurva persentase kehadiran mingguan"
+            className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+              chartMode === 'rate'
+                ? 'bg-white text-brand-700 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Tren %</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Chart Canvas */}
+      <div style={{ width: '100%', height }}>
+        <ResponsiveContainer width="100%" height="100%">
+          {chartMode === 'composed' ? (
+            <ComposedChart
+              data={data}
+              margin={{ top: 12, right: 10, left: -14, bottom: 0 }}
+              onClick={(state: any) => {
+                const clicked = state?.activePayload?.[0]?.payload as WeeklyRecapPoint | undefined;
+                if (clicked?.weekKey) setSelectedWeekKey(clicked.weekKey);
+              }}
+            >
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+              <XAxis
+                dataKey="shortLabel"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={{ stroke: '#e2e8f0' }}
+              />
+              <YAxis
+                yAxisId="left"
+                allowDecimals={false}
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={false}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                domain={[0, 100]}
+                unit="%"
+                tick={{ fontSize: 11, fill: '#0a7a5a' }}
+                tickLine={false}
+                axisLine={false}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(10, 122, 90, 0.06)' }}
+                contentStyle={{
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0',
+                  fontSize: '12px',
+                  boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+                }}
+                formatter={(value, name) => {
+                  if (name === 'Kehadiran (%)') return [`${value}%`, name];
+                  return [`${value} mahasiswa`, name];
+                }}
+                labelFormatter={(_label, payload) => {
+                  const item = payload?.[0]?.payload as WeeklyRecapPoint | undefined;
+                  return item?.weekLabel ?? String(_label);
+                }}
+              />
+              <Bar
+                yAxisId="left"
+                dataKey="hadir"
+                stackId="status"
+                fill="#10b981"
+                name="Hadir"
+                radius={[0, 0, 0, 0]}
+                animationDuration={450}
+              />
+              <Bar
+                yAxisId="left"
+                dataKey="terlambat"
+                stackId="status"
+                fill="#f59e0b"
+                name="Terlambat"
+                radius={[0, 0, 0, 0]}
+                animationDuration={450}
+              />
+              <Bar
+                yAxisId="left"
+                dataKey="izin"
+                stackId="status"
+                fill="#0ea5e9"
+                name="Izin/Sakit"
+                radius={[0, 0, 0, 0]}
+                animationDuration={450}
+              />
+              <Bar
+                yAxisId="left"
+                dataKey="alpa"
+                stackId="status"
+                fill="#f43f5e"
+                name="Alpa"
+                radius={[4, 4, 0, 0]}
+                animationDuration={450}
+              />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="attendanceRate"
+                stroke="#0a7a5a"
+                strokeWidth={2.75}
+                name="Kehadiran (%)"
+                dot={{ r: 4, fill: '#0a7a5a', stroke: '#ffffff', strokeWidth: 2 }}
+                activeDot={{ r: 6, fill: '#065f46' }}
+                animationDuration={600}
+              />
+            </ComposedChart>
+          ) : chartMode === 'stacked' ? (
+            <BarChart
+              data={data}
+              margin={{ top: 12, right: 10, left: -14, bottom: 0 }}
+              onClick={(state: any) => {
+                const clicked = state?.activePayload?.[0]?.payload as WeeklyRecapPoint | undefined;
+                if (clicked?.weekKey) setSelectedWeekKey(clicked.weekKey);
+              }}
+            >
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+              <XAxis
+                dataKey="shortLabel"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={{ stroke: '#e2e8f0' }}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={false}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(10, 122, 90, 0.06)' }}
+                contentStyle={{
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0',
+                  fontSize: '12px',
+                  boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+                }}
+                formatter={(value, name) => [`${value} mahasiswa`, name]}
+                labelFormatter={(_label, payload) => {
+                  const item = payload?.[0]?.payload as WeeklyRecapPoint | undefined;
+                  return item?.weekLabel ?? String(_label);
+                }}
+              />
+              <Bar
+                dataKey="hadir"
+                stackId="status"
+                fill="#10b981"
+                name="Hadir"
+                radius={[0, 0, 0, 0]}
+                animationDuration={450}
+              />
+              <Bar
+                dataKey="terlambat"
+                stackId="status"
+                fill="#f59e0b"
+                name="Terlambat"
+                radius={[0, 0, 0, 0]}
+                animationDuration={450}
+              />
+              <Bar
+                dataKey="izin"
+                stackId="status"
+                fill="#0ea5e9"
+                name="Izin/Sakit"
+                radius={[0, 0, 0, 0]}
+                animationDuration={450}
+              />
+              <Bar
+                dataKey="alpa"
+                stackId="status"
+                fill="#f43f5e"
+                name="Alpa"
+                radius={[4, 4, 0, 0]}
+                animationDuration={450}
+              />
+            </BarChart>
+          ) : (
+            <AreaChart
+              data={data}
+              margin={{ top: 12, right: 10, left: -14, bottom: 0 }}
+              onClick={(state: any) => {
+                const clicked = state?.activePayload?.[0]?.payload as WeeklyRecapPoint | undefined;
+                if (clicked?.weekKey) setSelectedWeekKey(clicked.weekKey);
+              }}
+            >
+              <defs>
+                <linearGradient id="weeklyRateGradient" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#0a7a5a" stopOpacity={0.28} />
+                  <stop offset="95%" stopColor="#0a7a5a" stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+              <XAxis
+                dataKey="shortLabel"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={{ stroke: '#e2e8f0' }}
+              />
+              <YAxis
+                domain={[0, 100]}
+                unit="%"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                tickLine={false}
+                axisLine={false}
+              />
+              <Tooltip
+                cursor={{ stroke: '#0a7a5a', strokeWidth: 1, strokeDasharray: '3 3' }}
+                contentStyle={{
+                  borderRadius: '12px',
+                  border: '1px solid #e2e8f0',
+                  fontSize: '12px',
+                  boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
+                }}
+                formatter={(value) => [`${value}%`, 'Tingkat Kehadiran']}
+                labelFormatter={(_label, payload) => {
+                  const item = payload?.[0]?.payload as WeeklyRecapPoint | undefined;
+                  return item?.weekLabel ?? String(_label);
+                }}
+              />
+              <Area
+                type="monotone"
+                dataKey="attendanceRate"
+                stroke="#0a7a5a"
+                strokeWidth={2.75}
+                fill="url(#weeklyRateGradient)"
+                name="Kehadiran (%)"
+                dot={{ r: 4, fill: '#0a7a5a', stroke: '#ffffff', strokeWidth: 2 }}
+                activeDot={{ r: 6 }}
+                animationDuration={500}
+              />
+            </AreaChart>
+          )}
+        </ResponsiveContainer>
+      </div>
+
+      {/* Interactive Detail Strip for Selected / Latest Week */}
+      {selectedWeek && (
+        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0 text-brand-700 font-bold">
+              <CalendarRange className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-bold text-slate-900 truncate">{selectedWeek.weekLabel}</p>
+              <p className="text-[11px] text-slate-500">
+                Rata-rata <strong>{selectedWeek.averageDailyCheckIns}</strong> presensi/hari kerja
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <span className="px-2 py-0.5 rounded-md bg-emerald-100/70 text-emerald-800 font-bold text-[11px]">
+              {selectedWeek.hadir} Hadir
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-amber-100/70 text-amber-800 font-bold text-[11px]">
+              {selectedWeek.terlambat} Terlambat
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-sky-100/70 text-sky-800 font-bold text-[11px]">
+              {selectedWeek.izin} Izin
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-rose-100/70 text-rose-800 font-bold text-[11px]">
+              {selectedWeek.alpa} Alpa
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-brand-600 text-white font-extrabold text-[11px]">
+              {selectedWeek.attendanceRate}% Hadir
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

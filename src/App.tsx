@@ -221,7 +221,11 @@ function AppShell() {
       // Siswa routes
       case 'siswa-beranda':
         return hasPermission('siswa-beranda') ? (
-          <SiswaBeranda onOpenNotifications={openNotifications} onOpenProfile={openProfile} />
+          <SiswaBeranda
+            onOpenNotifications={openNotifications}
+            onOpenProfile={openProfile}
+            onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
+          />
         ) : (
           renderRestrictedView('Beranda')
         );

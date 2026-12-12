@@ -52,6 +52,7 @@ import {
   saveFileAttachment,
   savePklEvaluation,
   saveStudentJournal,
+  sendAttendanceReminders,
 } from './src/db/repository.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -548,6 +549,36 @@ app.post('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, re
   } catch (error) {
     console.error('Mark notification read failed:', error);
     res.status(500).json({ error: 'Gagal memperbarui notifikasi.' });
+  }
+});
+
+// Attendance reminder dispatch (Admin & Pembimbing)
+app.post('/api/attendance/remind', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const actor = req.authUser!;
+    if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+      res.status(403).json({ error: 'Hanya Admin atau Pembimbing yang dapat mengirim pengingat presensi.' });
+      return;
+    }
+    const studentIds = Array.isArray(req.body?.studentIds)
+      ? req.body.studentIds.map(String)
+      : typeof req.body?.studentId === 'string'
+      ? [req.body.studentId]
+      : undefined;
+    const customMessage = typeof req.body?.message === 'string' ? req.body.message : undefined;
+    const type = req.body?.type === 'check_out' ? 'check_out' : 'check_in';
+
+    const result = await sendAttendanceReminders(actor, {
+      studentIds,
+      customMessage,
+      type,
+    });
+    res.json({ ok: true, count: result.count, recipients: result.recipients });
+  } catch (error) {
+    console.error('Send attendance reminders failed:', error);
+    res.status(500).json({
+      error: error instanceof Error ? error.message : 'Gagal mengirim pengingat presensi.',
+    });
   }
 });
 

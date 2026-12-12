@@ -39,7 +39,13 @@ export type PermissionKey =
 
 export type QrDurationMode = '1_hour' | 'today' | 'dynamic_45s' | 'permanent';
 
-export type QrTokenStatus = 'aktif' | 'kedaluwarsa' | 'dicabut';
+export type QrTokenStatus =
+  | 'aktif'
+  | 'kedaluwarsa'
+  | 'dicabut'
+  | 'active'
+  | 'expired'
+  | 'revoked';
 
 export interface UnitQrTokenItem {
   id: string;
@@ -52,6 +58,7 @@ export interface UnitQrTokenItem {
   expiresAt: string | null;
   isActive: boolean;
   computedStatus: QrTokenStatus;
+  status: QrTokenStatus;
   createdById: string;
   createdByName: string;
   createdByRole: 'admin' | 'pembimbing';

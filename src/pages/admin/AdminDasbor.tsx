@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BellRing,
   BookOpen,
   Building2,
+  CalendarRange,
   CheckCircle2,
   FileSpreadsheet,
   FileWarning,
   QrCode,
   Radio,
   RefreshCw,
+  Send,
   ShieldCheck,
   UserPlus,
   Users,
@@ -16,6 +19,7 @@ import {
 import { useApp } from '../../context/AppContext.js';
 import {
   buildDailyTrendSeries,
+  buildWeeklyAttendanceRecap,
   summarizeAttendanceByStatus,
 } from '../../utils/attendanceLogic.js';
 import { buildWorkingDatesBeforeToday } from '../../data/mockData.js';
@@ -25,6 +29,7 @@ import {
   CheckInArrivalChart,
   HorizontalComparisonBarChart,
   StatusDonutChart,
+  WeeklyAttendanceRecapChart,
   type ArrivalBucketDatum,
 } from '../../components/ui/Charts.js';
 import {
@@ -89,12 +94,15 @@ export function AdminDasbor({
     isSyncing,
     refreshData,
     hasPermission,
+    sendAttendanceReminders,
   } = useApp();
 
   const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(30);
+  const [weeklyWeeksCount, setWeeklyWeeksCount] = useState<4 | 6 | 8>(6);
   const [unitFilter, setUnitFilter] = useState<string>('all');
   const [liveSync, setLiveSync] = useState(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date>(() => new Date());
+  const [isSendingReminder, setIsSendingReminder] = useState(false);
 
   const handleManualSync = useCallback(async () => {
     await refreshData();
@@ -162,6 +170,38 @@ export function AdminDasbor({
     () => buildDailyTrendSeries(scopedAttendance, trendDates),
     [scopedAttendance, trendDates]
   );
+
+  const weeklyRecapSeries = useMemo(
+    () => buildWeeklyAttendanceRecap(scopedAttendance, weeklyWeeksCount, todayIso),
+    [scopedAttendance, weeklyWeeksCount, todayIso]
+  );
+
+  const checkedInTodayIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of attendance) {
+      if (r.date === todayIso && (r.status === 'hadir' || r.status === 'terlambat')) {
+        set.add(r.studentId);
+      }
+    }
+    return set;
+  }, [attendance, todayIso]);
+
+  const studentsNotCheckedInToday = useMemo(() => {
+    return students.filter((s) => !checkedInTodayIds.has(s.id));
+  }, [students, checkedInTodayIds]);
+
+  const handleSendReminderToAll = async () => {
+    if (studentsNotCheckedInToday.length === 0) return;
+    setIsSendingReminder(true);
+    try {
+      await sendAttendanceReminders({
+        studentIds: studentsNotCheckedInToday.map((s) => s.id),
+        type: 'check_in',
+      });
+    } finally {
+      setIsSendingReminder(false);
+    }
+  };
 
   const unitBars = useMemo(() => {
     const dateSet = new Set(trendDates);
@@ -375,6 +415,50 @@ export function AdminDasbor({
               })}
             </StaggerContainer>
 
+            {/* Attendance Reminder Action Bar */}
+            <section
+              aria-label="Pengingat presensi mahasiswa"
+              className="bg-gradient-to-r from-brand-50/90 via-emerald-50/70 to-teal-50/50 rounded-2xl p-4 border border-brand-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 interactive-surface"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-brand-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <BellRing className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Pengingat Presensi Mahasiswa Hari Ini
+                    </h3>
+                    <span
+                      data-testid="admin-not-checked-in-count"
+                      className="px-2 py-0.5 rounded-md bg-white border border-brand-200 text-brand-800 text-xs font-extrabold tabular-nums shadow-2xs"
+                    >
+                      {studentsNotCheckedInToday.length} Belum Absen
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    Kirimkan notifikasi pengingat ke perangkat mahasiswa yang belum melakukan scan presensi barcode unit kerja sebelum batas toleransi (08:15 WIB).
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSendReminderToAll}
+                disabled={isSendingReminder || studentsNotCheckedInToday.length === 0}
+                className="min-h-[42px] px-4 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:bg-brand-300 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-colors whitespace-nowrap shrink-0 interactive-press"
+              >
+                <BellRing className="w-4 h-4" />
+                <span>
+                  {isSendingReminder
+                    ? 'Mengirim Notifikasi...'
+                    : studentsNotCheckedInToday.length === 0
+                    ? 'Semua Sudah Absen'
+                    : 'Ingatkan Semua Belum Absen'}
+                </span>
+              </button>
+            </section>
+
             {/* Quick Action Shortcuts */}
             {shortcuts.length > 0 && (
               <section
@@ -403,12 +487,51 @@ export function AdminDasbor({
               </section>
             )}
 
+            {/* Weekly Attendance Recap Chart */}
+            <section
+              aria-label="Grafik rekapitulasi kehadiran mingguan"
+              className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3.5 interactive-surface"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CalendarRange className="w-5 h-5 text-brand-600" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      Rekapitulasi Kehadiran Mingguan
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Perbandingan tren status dan kurva persentase kehadiran antarminggu kerja ({weeklyWeeksCount} minggu)
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl shrink-0">
+                  {([4, 6, 8] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setWeeklyWeeksCount(w)}
+                      className={`min-h-[32px] px-2.5 rounded-lg text-xs font-semibold transition-colors interactive-press ${
+                        weeklyWeeksCount === w
+                          ? 'bg-white text-brand-700 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {w} Minggu
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <WeeklyAttendanceRecapChart data={weeklyRecapSeries} height={260} />
+            </section>
+
             {/* Charts Row 1 */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <section className="lg:col-span-2 bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Tren Kehadiran Real-Time ({rangeDays} Hari Kerja)
+                    Tren Kehadiran Harian ({rangeDays} Hari Kerja)
                   </h2>
                   <p className="text-xs text-slate-500">
                     Grafik kombinasi status harian dan kurva rasio kehadiran (%) — ketuk filter untuk analisis

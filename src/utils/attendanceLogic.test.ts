@@ -4,6 +4,7 @@ import {
   evaluateCheckInStatus,
   getWibTimeParts,
   summarizeAttendanceByStatus,
+  buildWeeklyAttendanceRecap,
   countPendingVerifications,
   parseAndValidateUserCsv,
   calculateHaversineDistanceMeters,
@@ -178,4 +179,36 @@ test('calculateHaversineDistanceMeters returns near-zero for identical coordinat
   assert.equal(calculateHaversineDistanceMeters(-7.3274, 108.2207, -7.3274, 108.2207), 0);
   const d = calculateHaversineDistanceMeters(-7.3274, 108.2207, -7.3304, 108.2207);
   assert.ok(d > 300 && d < 360);
+});
+
+test('buildWeeklyAttendanceRecap groups records into calendar weeks with attendance rates', () => {
+  const records: AttendanceRecord[] = [
+    // Week 1 (Dec 01 - Dec 05, 2026)
+    { id: '1', studentId: 's1', locationId: 'l1', date: '2026-12-01', status: 'hadir' },
+    { id: '2', studentId: 's2', locationId: 'l1', date: '2026-12-02', status: 'hadir' },
+    { id: '3', studentId: 's3', locationId: 'l1', date: '2026-12-03', status: 'terlambat' },
+    { id: '4', studentId: 's4', locationId: 'l1', date: '2026-12-04', status: 'alpa' },
+    // Current Week (Dec 08 - Dec 12, 2026)
+    { id: '5', studentId: 's1', locationId: 'l1', date: '2026-12-08', status: 'hadir' },
+    { id: '6', studentId: 's2', locationId: 'l1', date: '2026-12-09', status: 'hadir' },
+  ];
+
+  const recap = buildWeeklyAttendanceRecap(records, 4, '2026-12-11');
+  assert.equal(recap.length, 4);
+
+  // The last item is the current week
+  const currentWeek = recap[recap.length - 1];
+  assert.ok(currentWeek.weekLabel.includes('Minggu Ini'));
+  assert.equal(currentWeek.hadir, 2);
+  assert.equal(currentWeek.total, 2);
+  assert.equal(currentWeek.attendanceRate, 100);
+
+  // Previous week
+  const prevWeek = recap[recap.length - 2];
+  assert.equal(prevWeek.hadir, 2);
+  assert.equal(prevWeek.terlambat, 1);
+  assert.equal(prevWeek.alpa, 1);
+  assert.equal(prevWeek.total, 4);
+  assert.equal(prevWeek.attendanceRate, 75); // (2+1)/4 = 75%
+  assert.equal(prevWeek.onTimeRate, 50); // 2/4 = 50%
 });

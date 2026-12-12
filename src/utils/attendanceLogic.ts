@@ -264,6 +264,102 @@ export function buildDailyTrendSeries(
   });
 }
 
+export interface WeeklyRecapPoint {
+  weekKey: string;
+  weekLabel: string;
+  shortLabel: string;
+  startDate: string;
+  endDate: string;
+  hadir: number;
+  terlambat: number;
+  izin: number;
+  alpa: number;
+  total: number;
+  attendanceRate: number;
+  onTimeRate: number;
+  averageDailyCheckIns: number;
+}
+
+export function buildWeeklyAttendanceRecap(
+  records: AttendanceRecord[],
+  maxWeeks = 6,
+  referenceDateIso = '2026-12-11'
+): WeeklyRecapPoint[] {
+  const [refY, refM, refD] = referenceDateIso.split('-').map(Number);
+  const refDate = new Date(Date.UTC(refY, refM - 1, refD));
+  const dayOfWeek = refDate.getUTCDay(); // 0 is Sunday, 1 is Monday
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const currentMonday = new Date(refDate.getTime() + diffToMonday * 86_400_000);
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const toIso = (d: Date) =>
+    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+
+  const formatShortDayMonth = (d: Date) => {
+    const day = d.getUTCDate();
+    const month = INDONESIAN_MONTHS[d.getUTCMonth()]?.slice(0, 3) ?? '';
+    return `${day} ${month}`;
+  };
+
+  const weeks: WeeklyRecapPoint[] = [];
+
+  for (let i = 0; i < maxWeeks; i++) {
+    const offsetWeeks = maxWeeks - 1 - i;
+    const mon = new Date(currentMonday.getTime() - offsetWeeks * 7 * 86_400_000);
+    const fri = new Date(mon.getTime() + 4 * 86_400_000);
+    const sun = new Date(mon.getTime() + 6 * 86_400_000);
+
+    const startIso = toIso(mon);
+    const endIso = toIso(fri);
+    const fullWeekEndIso = toIso(sun);
+
+    const isCurrentWeek = offsetWeeks === 0;
+    const shortLabel = `Mgg ${i + 1}`;
+    const rangeStr = `${mon.getUTCDate()}–${formatShortDayMonth(fri)}`;
+    const weekLabel = isCurrentWeek
+      ? `Minggu Ini (${rangeStr})`
+      : `Minggu ${i + 1} (${rangeStr})`;
+
+    let hadir = 0;
+    let terlambat = 0;
+    let izin = 0;
+    let alpa = 0;
+
+    for (const r of records) {
+      if (r.date >= startIso && r.date <= fullWeekEndIso) {
+        if (r.status === 'hadir') hadir++;
+        else if (r.status === 'terlambat') terlambat++;
+        else if (r.status === 'izin' || r.status === 'sakit') izin++;
+        else if (r.status === 'alpa') alpa++;
+      }
+    }
+
+    const total = hadir + terlambat + izin + alpa;
+    const present = hadir + terlambat;
+    const attendanceRate = total > 0 ? Math.round((present / total) * 100) : 0;
+    const onTimeRate = total > 0 ? Math.round((hadir / total) * 100) : 0;
+    const averageDailyCheckIns = Math.round((present / 5) * 10) / 10;
+
+    weeks.push({
+      weekKey: `W${i + 1}-${startIso}`,
+      weekLabel,
+      shortLabel,
+      startDate: startIso,
+      endDate: endIso,
+      hadir,
+      terlambat,
+      izin,
+      alpa,
+      total,
+      attendanceRate,
+      onTimeRate,
+      averageDailyCheckIns,
+    });
+  }
+
+  return weeks;
+}
+
 export function countPendingVerifications(
   journals: JournalEntry[],
   leaves: LeaveRequest[],

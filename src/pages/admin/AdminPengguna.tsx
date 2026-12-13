@@ -113,6 +113,9 @@ export function AdminPengguna({
   const [nis, setNis] = useState('');
   const [kelas, setKelas] = useState('XII RPL 1');
   const [jurusan, setJurusan] = useState('Rekayasa Perangkat Lunak');
+  const [fakultas, setFakultas] = useState('');
+  const [jabatan, setJabatan] = useState('');
+  const [programStudi, setProgramStudi] = useState('');
   const [schoolOrigin, setSchoolOrigin] = useState('SMK Negeri 1 Tasikmalaya');
   const [studentInfo, setStudentInfo] = useState('');
   const [phone, setPhone] = useState('');
@@ -255,6 +258,9 @@ export function AdminPengguna({
     setNis(u.nis ?? '');
     setKelas(u.kelas ?? '');
     setJurusan(u.jurusan ?? '');
+    setFakultas(u.fakultas ?? '');
+    setJabatan(u.jabatan ?? '');
+    setProgramStudi(u.programStudi ?? '');
     setSchoolOrigin(u.schoolOrigin ?? '');
     setStudentInfo(u.studentInfo ?? '');
     setPhone(u.phone === '-' ? '' : u.phone);
@@ -338,6 +344,9 @@ export function AdminPengguna({
         nis: isSiswa ? cleanOptional(nis) : undefined,
         kelas: isSiswa ? cleanOptional(kelas) : undefined,
         jurusan: cleanOptional(jurusan),
+        fakultas: isSiswa ? undefined : cleanOptional(fakultas),
+        jabatan: isSiswa ? undefined : cleanOptional(jabatan),
+        programStudi: isSiswa ? undefined : cleanOptional(programStudi),
         schoolOrigin: isSiswa ? cleanOptional(schoolOrigin) : undefined,
         studentInfo: isSiswa ? cleanOptional(studentInfo) : undefined,
         phone: trimmedPhone || '-',
@@ -1177,6 +1186,50 @@ export function AdminPengguna({
               />
             </div>
           </div>
+
+          {role !== 'siswa' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="usr-fakultas" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Fakultas
+                </label>
+                <input
+                  id="usr-fakultas"
+                  type="text"
+                  value={fakultas}
+                  onChange={(e) => setFakultas(e.target.value)}
+                  placeholder="mis. Fakultas Teknik"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+                />
+              </div>
+              <div>
+                <label htmlFor="usr-jabatan" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Jabatan
+                </label>
+                <input
+                  id="usr-jabatan"
+                  type="text"
+                  value={jabatan}
+                  onChange={(e) => setJabatan(e.target.value)}
+                  placeholder="mis. Dekan / Kaprodi"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+                />
+              </div>
+              <div>
+                <label htmlFor="usr-prodi" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Program Studi
+                </label>
+                <input
+                  id="usr-prodi"
+                  type="text"
+                  value={programStudi}
+                  onChange={(e) => setProgramStudi(e.target.value)}
+                  placeholder="mis. Teknik Informatika"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+                />
+              </div>
+            </div>
+          )}
 
           {role === 'siswa' && (
             <>

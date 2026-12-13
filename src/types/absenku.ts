@@ -93,6 +93,9 @@ export interface User {
   nis?: string;
   kelas?: string;
   jurusan?: string;
+  fakultas?: string;
+  jabatan?: string;
+  programStudi?: string;
   schoolOrigin?: string;
   studentInfo?: string;
   phone: string;

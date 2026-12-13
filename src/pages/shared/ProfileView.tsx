@@ -67,7 +67,7 @@ export function ProfileView() {
             {currentUser.role === 'siswa'
               ? `Siswa PKL · ${currentUser.schoolOrigin ?? 'Sekolah Mitra'} · NIS ${currentUser.nis ?? '-'}`
               : currentUser.role === 'pembimbing'
-              ? `Dosen Pembimbing PKL · ${currentUser.jurusan ?? 'Universitas Mayasari Bakti'}`
+              ? `${currentUser.jabatan ?? 'Dosen Pembimbing'}${currentUser.programStudi ? ` ${currentUser.programStudi}` : ''} · ${currentUser.fakultas ?? currentUser.jurusan ?? 'Universitas Mayasari Bakti'}`
               : 'Administrator PKL Kampus UMB'}
           </p>
         </div>
@@ -116,13 +116,42 @@ export function ProfileView() {
               </div>
             </>
           )}
-          {currentUser.jurusan && (
-            <div className="py-2.5 flex items-center justify-between gap-3">
-              <span className="text-slate-500 flex items-center gap-2">
-                <Shield className="w-4 h-4" /> Jurusan / Unit
-              </span>
-              <span className="font-medium text-slate-900 text-right">{currentUser.jurusan}</span>
-            </div>
+          {currentUser.role === 'pembimbing' && (currentUser.fakultas || currentUser.jabatan || currentUser.programStudi) ? (
+            <>
+              {currentUser.fakultas && (
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-slate-500 flex items-center gap-2">
+                    <Building2 className="w-4 h-4" /> Fakultas
+                  </span>
+                  <span className="font-medium text-slate-900 text-right">{currentUser.fakultas}</span>
+                </div>
+              )}
+              {currentUser.jabatan && (
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-slate-500 flex items-center gap-2">
+                    <Shield className="w-4 h-4" /> Jabatan
+                  </span>
+                  <span className="font-medium text-slate-900 text-right">{currentUser.jabatan}</span>
+                </div>
+              )}
+              {currentUser.programStudi && (
+                <div className="py-2.5 flex items-center justify-between gap-3">
+                  <span className="text-slate-500 flex items-center gap-2">
+                    <GraduationCap className="w-4 h-4" /> Program Studi
+                  </span>
+                  <span className="font-medium text-slate-900 text-right">{currentUser.programStudi}</span>
+                </div>
+              )}
+            </>
+          ) : (
+            currentUser.jurusan && (
+              <div className="py-2.5 flex items-center justify-between gap-3">
+                <span className="text-slate-500 flex items-center gap-2">
+                  <Shield className="w-4 h-4" /> Jurusan / Unit
+                </span>
+                <span className="font-medium text-slate-900 text-right">{currentUser.jurusan}</span>
+              </div>
+            )
           )}
         </div>
         {currentUser.role === 'siswa' && currentUser.studentInfo && (

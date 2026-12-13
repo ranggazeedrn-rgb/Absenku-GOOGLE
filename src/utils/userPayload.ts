@@ -148,6 +148,9 @@ export interface SanitizedAdminUserInput {
   nis: string | null;
   kelas: string | null;
   jurusan: string | null;
+  fakultas: string | null;
+  jabatan: string | null;
+  programStudi: string | null;
   schoolOrigin: string | null;
   studentInfo: string | null;
   phone: string;
@@ -198,6 +201,9 @@ export function sanitizeAdminUserPayload(raw: unknown): SanitizedAdminUserInput 
     nis: isSiswa ? toNullableString(body['nis'] ?? body['nisn'] ?? body['nip']) : null,
     kelas: isSiswa ? toNullableString(body['kelas']) : null,
     jurusan: toNullableString(body['jurusan']),
+    fakultas: isSiswa ? null : toNullableString(body['fakultas']),
+    jabatan: isSiswa ? null : toNullableString(body['jabatan']),
+    programStudi: isSiswa ? null : toNullableString(body['programStudi']),
     schoolOrigin: isSiswa ? toNullableString(body['schoolOrigin']) : null,
     studentInfo: isSiswa ? toNullableString(body['studentInfo']) : null,
     phone: toTrimmedOrFallback(body['phone'], '-'),

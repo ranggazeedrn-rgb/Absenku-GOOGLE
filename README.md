@@ -19,7 +19,7 @@
 
 ## Tentang
 
-AbsenKu menyatukan seluruh siklus Praktik Kerja Lapangan (PKL) di lingkungan **Universitas Mayasari Bakti** dalam satu antarmuka yang ringan, responsif, dan real-time. Mahasiswa melakukan presensi melalui QR unit kerja dengan validasi geofence, mencatat jurnal harian, dan mengajukan izin. Pembimbing memantau kehadiran real-time, memverifikasi jurnal serta izin, membuat QR unit kerja, dan memberi penilaian akhir. Administrator mengelola pengguna, penempatan, peran (RBAC), persetujuan reset kata sandi, dan laporan kampus.
+AbsenKu menyatukan seluruh siklus Praktik Kerja Lapangan (PKL) di lingkungan **Universitas Mayasari Bakti** dalam satu antarmuka yang ringan, responsif, dan real-time. Mahasiswa melakukan presensi melalui QR unit kerja dengan validasi geofence, mencatat jurnal harian, dan mengajukan izin. Pembimbing memantau kehadiran real-time, memverifikasi jurnal serta izin, membuat QR unit kerja, dan memberi penilaian akhir. Administrator mengelola pengguna, penempatan, peran (RBAC), unit kerja, dan laporan kampus.
 
 Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ untuk dipakai di lapangan, serta tata letak terstruktur yang nyaman di layar desktop.
 
@@ -29,9 +29,9 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 | :--- | :--- | :--- |
 | Presensi masuk & pulang via QR unit | Analitik kehadiran real-time & mingguan | Dasbor & pengingat presensi kampus |
 | Validasi geofence radius lokasi | Verifikasi antrean jurnal & izin | Kelola pengguna, impor CSV & penempatan |
-| Jurnal kegiatan harian + lampiran | Generator QR unit (4 mode masa berlaku) | Persetujuan reset sandi OTP real-time (SSE) |
-| Riwayat & kalender kehadiran | Penilaian akhir & progres masa PKL | Peran & hak akses dinamis (RBAC) |
-| Pengajuan izin / sakit & reset sandi | Rekap kehadiran & ekspor PDF/Excel | Unit kerja, angkatan, hari libur, audit & backup |
+| Jurnal kegiatan harian + lampiran | Generator QR unit (4 mode masa berlaku) | Peran & hak akses dinamis (RBAC) |
+| Riwayat & kalender kehadiran | Penilaian akhir & progres masa PKL | Laporan kehadiran & ekspor PDF/Excel |
+| Pengajuan izin/sakit & reset sandi email | Rekap kehadiran & ekspor PDF/Excel | Unit kerja, angkatan, hari libur, audit & backup |
 
 **Presensi & Geofence.** Pembimbing atau Admin dapat menerbitkan QR unit dalam empat mode — **1 jam**, **berlaku hari ini**, **layar dinamis 45 detik**, atau **permanen**. Mahasiswa memindai QR melalui kamera atau input kode, lalu sistem mencatat waktu WIB dan koordinat dengan validasi radius lokasi (_geofence_, default 100 m) yang dapat dikonfigurasi lewat Pengaturan Sistem.
 
@@ -39,7 +39,7 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 
 **Penilaian PKL.** Nilai akhir dihitung otomatis dari kedisiplinan (25%), sikap (25%), performa kerja (30%), dan laporan akhir (20%), lengkap dengan konversi predikat huruf serta ekspor rekap ke PDF maupun Excel.
 
-**Reset Kata Sandi & Notifikasi Real-Time.** Pengguna dapat mengajukan permintaan reset kata sandi langsung dari halaman masuk (_Lupa password?_). Permintaan dikirim ke Administrator melalui stream **Server-Sent Events (SSE)** beserta badge hitung mundur SLA dan notifikasi audio/visual untuk penerbitan kode OTP satu kali pakai.
+**Reset Kata Sandi via Resend Email.** Pengguna dapat memulihkan kata sandi secara mandiri lewat menu _Lupa password?_ di halaman masuk. Sistem mengirimkan kode OTP satu kali pakai (berlaku 15 menit) langsung ke alamat email terdaftar melalui **Resend**, dilengkapi perlindungan cooldown pengiriman ulang dan batas percobaan verifikasi.
 
 ## Tampilan
 
@@ -89,8 +89,8 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
       <sub><strong>Dasbor Administrator</strong> — Ringkasan operasional kampus, pengingat presensi massal, dan rekap mingguan.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/readme/tampilan-admin-pengguna.png" alt="Kelola Pengguna dan Permintaan Reset Sandi Admin" width="100%" /><br />
-      <sub><strong>Kelola Pengguna & Reset Sandi</strong> — Manajemen akun PKL, impor CSV massal, dan tab persetujuan reset kata sandi.</sub>
+      <img src="docs/assets/readme/tampilan-admin-pengguna.png" alt="Kelola Pengguna AbsenKu" width="100%" /><br />
+      <sub><strong>Kelola Pengguna</strong> — Manajemen akun PKL, filter peran, dan impor data pengguna massal via CSV.</sub>
     </td>
   </tr>
 </table>
@@ -106,22 +106,24 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 
 ```mermaid
 flowchart LR
-  UI["React 19 · Vite 8 · Tailwind CSS 4 · Motion"] -->|"/api/* & SSE"| API["Express 4 · Vercel Functions"]
+  UI["React 19 · Vite 8 · Tailwind CSS 4 · Motion"] -->|"/api/*"| API["Express 4 · Vercel Functions"]
   API --> AUTH["Sesi HMAC-SHA256 & scrypt"]
+  API --> MAIL["Resend Email OTP"]
   API -->|"Drizzle ORM (16 tabel)"| DB[("PostgreSQL · Neon / Cloud SQL")]
 ```
 
 | Lapisan | Teknologi |
 | :--- | :--- |
 | Antarmuka | React 19, TypeScript 7, Vite 8, Tailwind CSS 4, Motion, Recharts, Lucide |
-| Server | Express 4 (`server.ts` / Vercel Functions), SSE real-time stream, sesi stateless HMAC-SHA256, hash `scrypt` |
+| Server | Express 4 (`server.ts` / Vercel Functions), sesi stateless HMAC-SHA256, hash `scrypt` |
+| Email | Resend SDK untuk pengiriman kode OTP pemulihan kata sandi |
 | Data | PostgreSQL (Neon / Cloud SQL), Drizzle ORM, 16 tabel terstruktur |
 | QR & Ekspor | `qrcode`, `jsqr`, `jspdf`, `jspdf-autotable`, `xlsx` |
 | Deploy | Vercel + Neon PostgreSQL |
 
 ## Menjalankan
 
-**Prasyarat:** Node.js 20+, database PostgreSQL (Neon atau Cloud SQL), dan koneksi internet untuk memuat font.
+**Prasyarat:** Node.js 20+, database PostgreSQL (Neon atau Cloud SQL), API key Resend untuk fitur email OTP, dan koneksi internet untuk memuat font.
 
 ```bash
 git clone https://github.com/ranggazeedrn-rgb/Absenku-GOOGLE.git
@@ -136,6 +138,8 @@ Isi variabel yang dibutuhkan di `.env`:
 | :--- | :---: | :--- |
 | `DATABASE_URL` | Ya* | Connection string Neon/PostgreSQL, sertakan `?sslmode=require` |
 | `SESSION_SECRET` | Produksi | String acak minimal 16 karakter untuk menandatangani token sesi |
+| `RESEND_API_KEY` | Fitur Email | API key Resend server-only untuk mengirim kode OTP reset kata sandi |
+| `RESEND_FROM_EMAIL` | Tidak | Alamat pengirim email Resend (default `AbsenKu UMB <onboarding@resend.dev>`) |
 | `VITE_SHOW_DEMO_ACCOUNTS` | Tidak | Set `false` untuk menyembunyikan tombol akun demo di produksi |
 | `PORT` | Tidak | Port server lokal, default `3000` |
 
@@ -180,16 +184,16 @@ Akun demo cepat tampil di halaman masuk secara default saat development. Atur `V
 Absenku-GOOGLE/
 ├── api/index.ts                 # Entry point Vercel Functions
 ├── docs/assets/readme/          # Banner, logo, dan tangkapan layar dokumentasi
-├── server.ts                    # API Express, SSE stream, dan middleware Vite
+├── server.ts                    # API Express dan middleware Vite
 ├── src/
 │   ├── pages/                   # Halaman Login, Mahasiswa, Pembimbing, dan Admin
 │   ├── components/              # Layout navigasi, UI, QR scanner, chart, kalender
 │   ├── context/AppContext.tsx   # State global, autentikasi, dan sinkronisasi data
 │   ├── data/                    # Data seed awal dan struktur default kampus
 │   ├── db/                      # Schema Drizzle (16 tabel), repository, dan koneksi DB
-│   ├── lib/                     # Security HMAC/scrypt, realtime SSE, dan helper Firebase
+│   ├── lib/                     # Security HMAC/scrypt, layanan email Resend, dan helper Firebase
 │   ├── middleware/              # Middleware autentikasi dan otorisasi API
-│   ├── utils/                   # Logika absensi, geofence, RBAC, QR unit, timer reset, ekspor
+│   ├── utils/                   # Logika absensi, geofence, RBAC, QR unit, email OTP, ekspor
 │   ├── types/                   # Definisi tipe domain TypeScript
 │   └── index.css                # Token warna, efek clear bubble, dan gaya global
 ├── public/                      # Aset statis dan ikon aplikasi

@@ -1,12 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  BellRing,
   Building2,
-  Check,
   CheckCircle2,
-  Clock,
-  Copy,
   Eye,
   GraduationCap,
   Info,
@@ -16,8 +12,8 @@ import {
   Phone,
   Plus,
   Power,
-  RefreshCw,
   Search,
+  Timer,
   Trash2,
   Upload,
   UserCheck,
@@ -28,15 +24,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import type { PasswordResetRequestItem, User, UserRole } from '../../types/absenku.js';
+import { ResetCountdownBadge, useNowTick } from '../../components/ui/ResetCountdownBadge.js';
 import {
   getStudentLocationName,
   parseAndValidateUserCsv,
   type CsvImportRowResult,
 } from '../../utils/attendanceLogic.js';
-import {
-  getPendingResetSummary,
-  getResetCountdownSnapshot,
-} from '../../utils/passwordResetTimer.js';
 import { getDefaultRoleIdForBase, getEffectiveRoleName } from '../../utils/rbac.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
@@ -44,7 +37,6 @@ import { ResponsiveTable } from '../../components/ui/ResponsiveTable.js';
 import { BottomSheet } from '../../components/ui/BottomSheet.js';
 import { Dialog } from '../../components/ui/Dialog.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
-import { ResetCountdownBadge, useNowTick } from '../../components/ui/ResetCountdownBadge.js';
 
 const PAGE_SIZE = 8;
 
@@ -67,35 +59,33 @@ export function AdminPengguna({
     locations,
     cohorts,
     passwordResetRequests,
-    recentResetIds,
-    resetSoundEnabled,
-    openResetTabSignal,
-    isSyncing,
-    refreshData,
-    showToast,
-    toggleResetSound,
-    testResetSound,
-    saveUser,
     resolvePasswordReset,
+    openResetTabSignal,
+    resetSoundEnabled,
+    toggleResetSound,
+    showToast,
+    saveUser,
     importUsersBatch,
     toggleUserActive,
     deleteUser,
   } = useApp();
 
-  const [activeSection, setActiveSection] = useState<'users' | 'resets'>(() =>
-    openResetTabSignal > 0 ? 'resets' : 'users'
-  );
-  const [resetFilter, setResetFilter] = useState<'all' | PasswordResetRequestItem['status']>('all');
-  const [resolvingId, setResolvingId] = useState<string | null>(null);
-  const [issuedCodes, setIssuedCodes] = useState<
-    Record<string, { code: string; expiresAt?: string }>
-  >({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'users' | 'resets'>('users');
+  const [selectedApprovedCode, setSelectedApprovedCode] = useState<{
+    name: string;
+    email: string;
+    code: string;
+  } | null>(null);
 
-  useEffect(() => {
+  const nowMs = useNowTick(true);
+  const pendingResetsCount = useMemo(
+    () => passwordResetRequests.filter((r) => r.status === 'pending').length,
+    [passwordResetRequests]
+  );
+
+  React.useEffect(() => {
     if (openResetTabSignal > 0) {
-      setActiveSection('resets');
-      setResetFilter('all');
+      setActiveTab('resets');
     }
   }, [openResetTabSignal]);
 
@@ -135,74 +125,6 @@ export function AdminPengguna({
   const [csvPreview, setCsvPreview] = useState<CsvImportRowResult[] | null>(null);
 
   const supervisors = useMemo(() => users.filter((u) => u.role === 'pembimbing'), [users]);
-
-  const hasActiveResetTimers = useMemo(
-    () => passwordResetRequests.some((r) => r.status === 'pending' || r.status === 'approved'),
-    [passwordResetRequests]
-  );
-  const nowMs = useNowTick(hasActiveResetTimers);
-  const pendingSummary = useMemo(
-    () => getPendingResetSummary(passwordResetRequests, nowMs),
-    [passwordResetRequests, nowMs]
-  );
-  const pendingResetCount = pendingSummary.count;
-  const recentResetSet = useMemo(() => new Set(recentResetIds), [recentResetIds]);
-
-  const sortedResetRequests = useMemo(() => {
-    const rank: Record<PasswordResetRequestItem['status'], number> = {
-      pending: 0,
-      approved: 1,
-      completed: 2,
-      rejected: 3,
-    };
-    return [...passwordResetRequests]
-      .filter((r) => (resetFilter === 'all' ? true : r.status === resetFilter))
-      .sort((a, b) => {
-        const diff = rank[a.status] - rank[b.status];
-        if (diff !== 0) return diff;
-        return b.createdAt.localeCompare(a.createdAt);
-      });
-  }, [passwordResetRequests, resetFilter]);
-
-  const handleResolveReset = async (
-    reqItem: PasswordResetRequestItem,
-    action: 'approve' | 'reject'
-  ) => {
-    setResolvingId(reqItem.id);
-    try {
-      const res = await resolvePasswordReset(reqItem.id, action);
-      if (res.ok && action === 'approve' && res.oneTimeCode) {
-        setIssuedCodes((prev) => ({
-          ...prev,
-          [reqItem.id]: {
-            code: res.oneTimeCode!,
-            expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-          },
-        }));
-      } else if (res.ok && action === 'reject') {
-        setIssuedCodes((prev) => {
-          const next = { ...prev };
-          delete next[reqItem.id];
-          return next;
-        });
-      }
-    } finally {
-      setResolvingId(null);
-    }
-  };
-
-  const handleCopyCode = async (requestId: string, code: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopiedId(requestId);
-      showToast('Kode reset disalin ke clipboard.');
-      setTimeout(() => {
-        setCopiedId((cur) => (cur === requestId ? null : cur));
-      }, 2200);
-    } catch {
-      showToast(`Kode reset: ${code}`, 'info');
-    }
-  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -412,355 +334,6 @@ export function AdminPengguna({
       />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-4">
-        {/* Segmented Tab Switcher */}
-        <div
-          role="tablist"
-          aria-label="Navigasi kelola pengguna dan reset sandi"
-          className="inline-flex flex-wrap rounded-2xl bg-white p-1.5 shadow-xs border border-slate-200/80 gap-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSection === 'users'}
-            onClick={() => setActiveSection('users')}
-            className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors interactive-press ${
-              activeSection === 'users'
-                ? 'bg-brand-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>Daftar Pengguna ({users.length})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSection === 'resets'}
-            onClick={() => {
-              setActiveSection('resets');
-              void refreshData();
-            }}
-            className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors interactive-press ${
-              activeSection === 'resets'
-                ? 'bg-brand-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-            }`}
-          >
-            <KeyRound className="w-4 h-4" />
-            <span>Permintaan Reset Sandi</span>
-            {pendingResetCount > 0 && (
-              <span className="inline-flex items-center gap-1">
-                <span
-                  className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-extrabold inline-flex items-center justify-center tabular-nums ${
-                    activeSection === 'resets'
-                      ? 'bg-white text-brand-700'
-                      : 'bg-amber-500 text-white'
-                  }`}
-                >
-                  {pendingResetCount}
-                </span>
-                {pendingSummary.countdown && (
-                  <span
-                    data-testid="tab-reset-countdown"
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums ${
-                      activeSection === 'resets'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {pendingSummary.countdown.formatted}
-                  </span>
-                )}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {activeSection === 'users' && pendingResetCount > 0 && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-200/90 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                <KeyRound className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-xs sm:text-sm font-bold text-amber-950">
-                    {pendingResetCount} Permintaan Reset Kata Sandi Menunggu Persetujuan
-                  </p>
-                  {pendingSummary.urgentRequest && (
-                    <ResetCountdownBadge
-                      request={pendingSummary.urgentRequest}
-                      nowMs={nowMs}
-                      compact
-                      testId="users-banner-countdown"
-                    />
-                  )}
-                </div>
-                <p className="text-xs text-amber-800 mt-0.5">
-                  Setujui permintaan untuk menerbitkan kode reset sekali pakai bagi pengguna yang lupa sandi.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveSection('resets')}
-              className="min-h-[40px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 transition-colors"
-            >
-              Tinjau &amp; Terbitkan Kode
-            </button>
-          </div>
-        )}
-
-        {activeSection === 'resets' ? (
-          <section aria-label="Daftar permintaan reset kata sandi" className="space-y-4">
-            <div className="rounded-2xl bg-white border border-slate-200/70 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
-              <div className="space-y-0.5">
-                <h2 className="text-sm font-bold text-slate-900">
-                  Penerbitan Kode Reset Kata Sandi
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Permintaan baru dari siswa maupun pembimbing muncul otomatis secara realtime disertai notifikasi suara, visual, dan hitung mundur.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  data-testid="reset-sound-toggle"
-                  onClick={toggleResetSound}
-                  aria-pressed={resetSoundEnabled}
-                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                    resetSoundEnabled
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {resetSoundEnabled ? (
-                    <>
-                      <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Suara Aktif</span>
-                    </>
-                  ) : (
-                    <>
-                      <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Suara Senyap</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  data-testid="reset-sound-test"
-                  onClick={() => {
-                    void testResetSound().then((played) => {
-                      showToast(
-                        played
-                          ? 'Nada notifikasi reset sandi diputar.'
-                          : 'Audio diblokir browser — klik halaman terlebih dahulu.',
-                        played ? 'info' : 'warning'
-                      );
-                    });
-                  }}
-                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <BellRing className="w-3.5 h-3.5 text-brand-600" aria-hidden="true" />
-                  <span>Tes Suara</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void refreshData()}
-                  disabled={isSyncing}
-                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-brand-600' : ''}`} />
-                  <span>Segarkan</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'all', label: `Semua (${passwordResetRequests.length})` },
-                  { id: 'pending', label: `Menunggu (${pendingResetCount})` },
-                  { id: 'approved', label: 'Kode Aktif' },
-                  { id: 'completed', label: 'Selesai' },
-                  { id: 'rejected', label: 'Ditolak' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setResetFilter(opt.id)}
-                  className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
-                    resetFilter === opt.id
-                      ? 'bg-brand-600 text-white border-brand-600'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {sortedResetRequests.length === 0 ? (
-              <EmptyState
-                icon={KeyRound}
-                title="Belum Ada Permintaan Reset Sandi"
-                description="Permintaan yang dikirim pengguna lewat tombol Lupa password? di halaman masuk akan muncul di sini."
-              />
-            ) : (
-              <div className="space-y-3">
-                {sortedResetRequests.map((reqItem) => {
-                  const issued = issuedCodes[reqItem.id];
-                  const isBusy = resolvingId === reqItem.id;
-                  const isRecentNew = recentResetSet.has(reqItem.id) && reqItem.status === 'pending';
-                  const countdownSnap = getResetCountdownSnapshot(reqItem, nowMs);
-                  const statusBadge =
-                    reqItem.status === 'pending'
-                      ? { label: 'Menunggu Persetujuan', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
-                      : reqItem.status === 'approved'
-                      ? { label: 'Kode Aktif', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
-                      : reqItem.status === 'completed'
-                      ? { label: 'Selesai Direset', cls: 'bg-sky-50 text-sky-800 border-sky-200' }
-                      : { label: 'Ditolak', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
-
-                  return (
-                    <div
-                      key={reqItem.id}
-                      data-testid={`reset-request-card-${reqItem.id}`}
-                      className={`rounded-2xl border p-4 shadow-xs space-y-3 transition-colors ${
-                        isRecentNew
-                          ? 'bg-amber-50/35 border-amber-300 ring-1 ring-amber-200/80'
-                          : 'bg-white border-slate-200/80'
-                      }`}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            {isRecentNew && (
-                              <span className="px-2 py-0.5 rounded-md bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wide animate-pulse">
-                                Baru
-                              </span>
-                            )}
-                            <span className="text-sm font-bold text-slate-900">
-                              {reqItem.userName}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold uppercase">
-                              {reqItem.role}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusBadge.cls}`}
-                            >
-                              {statusBadge.label}
-                            </span>
-                            {(reqItem.status === 'pending' || reqItem.status === 'approved') && (
-                              <ResetCountdownBadge request={reqItem} nowMs={nowMs} />
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                            <span className="inline-flex items-center gap-1">
-                              <Mail className="w-3.5 h-3.5 text-slate-400" />
-                              {reqItem.email}
-                            </span>
-                            <span className="inline-flex items-center gap-1 tabular-nums">
-                              <Clock className="w-3.5 h-3.5 text-slate-400" />
-                              Diajukan {reqItem.createdAt} WIB
-                            </span>
-                            {reqItem.resolvedAt && (
-                              <span className="tabular-nums">
-                                Diproses {reqItem.resolvedAt} WIB
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {(reqItem.status === 'pending' || reqItem.status === 'approved') && (
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleResolveReset(reqItem, 'approve')}
-                              className="min-h-[40px] px-3.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                            >
-                              <KeyRound className="w-3.5 h-3.5" />
-                              <span>
-                                {isBusy
-                                  ? 'Memproses...'
-                                  : reqItem.status === 'approved'
-                                  ? 'Terbitkan Ulang Kode'
-                                  : 'Setujui & Terbitkan Kode'}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleResolveReset(reqItem, 'reject')}
-                              className="min-h-[40px] px-3.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-60 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>Tolak</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {issued && reqItem.status === 'approved' && (
-                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide">
-                                Kode Reset Sekali Pakai
-                              </p>
-                              <span className="px-2 py-0.5 rounded-md bg-white border border-emerald-300 text-emerald-800 text-[11px] font-extrabold tabular-nums">
-                                {countdownSnap.isExpired
-                                  ? 'Kedaluwarsa (00:00)'
-                                  : `Berlaku ${countdownSnap.formatted} lagi`}
-                              </span>
-                            </div>
-                            <p
-                              data-testid={`issued-reset-code-${reqItem.id}`}
-                              className="font-mono text-xl font-extrabold tracking-widest text-emerald-950 select-all"
-                            >
-                              {issued.code}
-                            </p>
-                            <p className="text-xs text-emerald-800">
-                              Sampaikan kode ini ke pengguna untuk dimasukkan pada tab{' '}
-                              <strong>Konfirmasi Kode</strong> di modal <strong>Lupa password?</strong>.
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyCode(reqItem.id, issued.code)}
-                            className="min-h-[40px] px-4 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
-                          >
-                            {copiedId === reqItem.id ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Disalin</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Salin Kode</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
-
-                      {!issued && reqItem.status === 'approved' && (
-                        <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 border border-slate-200/70">
-                          Kode reset aktif telah diterbitkan sebelumnya (kode asli dienkripsi demi keamanan). Klik{' '}
-                          <strong>Terbitkan Ulang Kode</strong> jika pengguna membutuhkan kode baru.
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        ) : (
-          <>
         {/* Controls */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
@@ -1005,8 +578,6 @@ export function AdminPengguna({
               </button>
             </div>
           </div>
-        )}
-          </>
         )}
       </main>
 

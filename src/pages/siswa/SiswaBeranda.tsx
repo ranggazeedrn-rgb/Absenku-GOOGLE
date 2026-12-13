@@ -44,15 +44,11 @@ export function SiswaBeranda({
     notifications,
     todayIso,
     showToast,
+    synchronizedClock,
+    clockOffsetMs,
+    isClockSynchronized,
   } = useApp();
-  const [wib, setWib] = useState(() => getWibTimeParts());
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      setWib(getWibTimeParts());
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
+  const wib = synchronizedClock;
 
   const unreadCount = notifications.filter(
     (n) => n.userId === currentUser?.id && !n.read
@@ -223,20 +219,42 @@ export function SiswaBeranda({
       {/* Center: Large ticking WIB digital clock + full Indonesian date */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-6 space-y-6">
         <div className="text-center select-none">
-          <div
-            data-testid="siswa-clock"
-            className="tabular-nums font-extrabold tracking-tight text-slate-900 text-[clamp(3.25rem,12vw,5.75rem)] leading-none"
-          >
-            {wib.timeFormatted}
+          <div className="flex items-baseline justify-center gap-1 sm:gap-2">
+            <span
+              data-testid="siswa-clock"
+              className="tabular-nums font-extrabold tracking-tight text-slate-900 text-[clamp(2.75rem,10vw,5.5rem)] leading-none"
+            >
+              {synchronizedClock.timeFormatted}
+            </span>
+            <span
+              data-testid="siswa-millis"
+              className="tabular-nums font-mono font-bold text-brand-600 text-[clamp(1.25rem,4vw,2.25rem)] leading-none select-none"
+              title="Presisi sinkronisasi milidetik"
+            >
+              .{synchronizedClock.millisFormatted}
+            </span>
           </div>
-          <div className="mt-2 text-base sm:text-lg font-bold tracking-wide text-brand-600">
-            WIB
+
+          <div className="mt-2.5 flex items-center justify-center gap-2 flex-wrap">
+            <span className="text-xs sm:text-sm font-bold tracking-wider text-slate-700 uppercase">
+              WIB (UTC+7)
+            </span>
+            <span
+              data-testid="clock-sync-badge"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-bold select-none"
+              title={`Waktu terverifikasi server kampus (Offset: ${clockOffsetMs}ms)`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 -ml-3" />
+              <span>{isClockSynchronized ? `Sinkron Server ±${Math.abs(clockOffsetMs)}ms` : 'Menghubungkan Jam Server...'}</span>
+            </span>
           </div>
+
           <p
             data-testid="siswa-date"
             className="mt-3 text-base sm:text-xl font-medium text-slate-600"
           >
-            {wib.fullDateIndonesian}
+            {synchronizedClock.fullDateIndonesian}
           </p>
         </div>
 

@@ -21,6 +21,7 @@ import {
   getWibTimeParts,
   validateScannedUnitBarcode,
 } from '../../utils/attendanceLogic.js';
+import { getSynchronizedWibTime } from '../../utils/clockSync.js';
 import { parseDynamicQrPayload } from '../../utils/geofence.js';
 import { parseManagedUnitQrPayload } from '../../utils/unitQr.js';
 
@@ -117,7 +118,7 @@ export function AbsenSheet({
 
   if (!currentUser) return null;
 
-  const wib = getWibTimeParts();
+  const wib = getSynchronizedWibTime();
   const workStart = unit?.workStart ?? settings.defaultWorkStart;
   const tolerance = unit?.toleranceMinutes ?? settings.defaultToleranceMinutes;
 

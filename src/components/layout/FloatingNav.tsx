@@ -41,7 +41,6 @@ interface FloatingNavProps {
   permissions?: Set<PermissionKey>;
   activeTab: string;
   pendingVerificationCount?: number;
-  pendingResetCount?: number;
   onSelectTab: (tab: NavTabId) => void;
   onOpenAbsenSheet?: () => void;
   onOpenAdminMoreSheet?: () => void;
@@ -75,7 +74,6 @@ export function FloatingNav({
   permissions,
   activeTab,
   pendingVerificationCount = 0,
-  pendingResetCount = 0,
   onSelectTab,
   onOpenAbsenSheet,
   onOpenAdminMoreSheet,
@@ -111,7 +109,7 @@ export function FloatingNav({
     const extraAdminTabs: NavItemDef[] = (
       [
         { id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard },
-        { id: 'admin-pengguna', label: 'Pengguna', Icon: Users, badgeCount: pendingResetCount },
+        { id: 'admin-pengguna', label: 'Pengguna', Icon: Users },
         { id: 'admin-lokasi', label: 'Unit Kerja', Icon: Building2 },
         { id: 'admin-laporan', label: 'Laporan', Icon: FileSpreadsheet },
       ] as NavItemDef[]
@@ -164,7 +162,7 @@ export function FloatingNav({
 
     const adminCandidates: NavItemDef[] = [
       { id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard },
-      { id: 'admin-pengguna', label: 'Pengguna', Icon: Users, badgeCount: pendingResetCount },
+      { id: 'admin-pengguna', label: 'Pengguna', Icon: Users },
       { id: 'admin-lokasi', label: 'Unit Kerja', Icon: Building2 },
       { id: 'admin-laporan', label: 'Laporan', Icon: FileSpreadsheet },
     ];
@@ -178,7 +176,7 @@ export function FloatingNav({
     return adminBase.length > 0
       ? adminBase
       : [{ id: 'admin-dasbor', label: 'Dasbor', Icon: LayoutDashboard }];
-  }, [role, permissions, pendingVerificationCount, pendingResetCount, hasAnyAdminSubpage]);
+  }, [role, permissions, pendingVerificationCount, hasAnyAdminSubpage]);
 
   const isAdminMoreSubpage = [
     'admin-peran',

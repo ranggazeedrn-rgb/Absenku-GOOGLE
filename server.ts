@@ -3,7 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createSessionToken } from './src/lib/security.js';
-import { addAdminSseClient } from './src/lib/realtime.js';
+import {
+  addAdminSseClient,
+  addRealtimeClient,
+  broadcastRealtimeEvent,
+} from './src/lib/realtime.js';
+import { getSynchronizedWibTime } from './src/utils/clockSync.js';
 import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.js';
 import type { PermissionKey } from './src/types/absenku.js';
 import { mapDatabaseError, sanitizeAdminUserPayload } from './src/utils/userPayload.js';
@@ -123,6 +128,19 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthRequest, res)
   }
 });
 
+// High-precision server authoritative clock synchronization
+app.get('/api/time', (_req, res) => {
+  const nowMs = Date.now();
+  const wib = getSynchronizedWibTime(nowMs);
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.json({
+    serverTimeMs: nowMs,
+    serverTimeIso: new Date(nowMs).toISOString(),
+    wib,
+    timezone: 'Asia/Jakarta (WIB, UTC+7)',
+  });
+});
+
 // Self-service password reset (public request + one-time code confirmation)
 app.post('/api/auth/password-reset/request', async (req, res) => {
   try {
@@ -187,7 +205,7 @@ app.get(
 
     const heartbeat = setInterval(() => {
       try {
-        res.write(': ping\n\n');
+        res.write(`: ping\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: Date.now() })}\n\n`);
       } catch {
         clearInterval(heartbeat);
         removeClient();
@@ -200,6 +218,35 @@ app.get(
     });
   }
 );
+
+// Universal Real-Time SSE stream for all authenticated users (students, supervisors, admins)
+app.get('/api/realtime/events', requireAuth, (req: AuthRequest, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const clientId = `client-${req.authUser!.id}-${Math.random().toString(36).slice(2, 9)}`;
+  const nowMs = Date.now();
+  res.write(`: connected\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: nowMs })}\n\n`);
+
+  const removeClient = addRealtimeClient(clientId, res, req.authUser!);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: ping\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: Date.now() })}\n\n`);
+    } catch {
+      clearInterval(heartbeat);
+      removeClient();
+    }
+  }, 15000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    removeClient();
+  });
+});
 
 // Kiosk Dynamic QR endpoint
 app.get('/api/kiosk/qr/:locationId', requireAuth, async (req: AuthRequest, res) => {
@@ -310,6 +357,15 @@ app.post('/api/attendance/check-in', requireAuth, async (req: AuthRequest, res) 
       res.status(400).json(result);
       return;
     }
+    if (result.record) {
+      broadcastRealtimeEvent({
+        type: 'attendance_updated',
+        record: result.record,
+        studentId: result.record.studentId,
+        message: result.message,
+        timestampMs: Date.now(),
+      });
+    }
     res.json(result);
   } catch (error) {
     console.error('Check-in route failed:', error);
@@ -337,6 +393,15 @@ app.post('/api/attendance/check-out', requireAuth, async (req: AuthRequest, res)
     if (!result.ok) {
       res.status(400).json(result);
       return;
+    }
+    if (result.record) {
+      broadcastRealtimeEvent({
+        type: 'attendance_updated',
+        record: result.record,
+        studentId: result.record.studentId,
+        message: result.message,
+        timestampMs: Date.now(),
+      });
     }
     res.json(result);
   } catch (error) {
@@ -366,6 +431,14 @@ app.post('/api/journals', requireAuth, async (req: AuthRequest, res) => {
       photoDataUrl: typeof req.body?.photoDataUrl === 'string' ? req.body.photoDataUrl : undefined,
       photoName: typeof req.body?.photoName === 'string' ? req.body.photoName : undefined,
     });
+    broadcastRealtimeEvent({
+      type: 'journal_created',
+      journal: saved.journal,
+      studentId: saved.journal.studentId,
+      pembimbingId: saved.journal.pembimbingId,
+      message: saved.isEdit ? 'Jurnal kegiatan diperbarui.' : 'Jurnal kegiatan baru diajukan.',
+      timestampMs: Date.now(),
+    });
     res.json(saved);
   } catch (error) {
     console.error('Save journal failed:', error);
@@ -391,8 +464,17 @@ app.post(
         res.status(400).json({ error: 'Catatan revisi wajib diisi.' });
         return;
       }
-      await reviewStudentJournal(req.authUser!, String(req.params.id), decision, note);
-      res.json({ ok: true });
+      const updated = await reviewStudentJournal(req.authUser!, String(req.params.id), decision, note);
+      broadcastRealtimeEvent({
+        type: 'journal_updated',
+        journal: updated,
+        studentId: updated.studentId,
+        pembimbingId: updated.pembimbingId,
+        decision,
+        message: decision === 'disetujui' ? 'Jurnal disetujui pembimbing.' : 'Jurnal perlu revisi.',
+        timestampMs: Date.now(),
+      });
+      res.json({ ok: true, journal: updated });
     } catch (error) {
       console.error('Review journal failed:', error);
       res.status(400).json({
@@ -416,6 +498,17 @@ app.post(
         return;
       }
       const updated = await bulkReviewStudentJournals(req.authUser!, journalIds, decision, note);
+      for (const j of updated) {
+        broadcastRealtimeEvent({
+          type: 'journal_updated',
+          journal: j,
+          studentId: j.studentId,
+          pembimbingId: j.pembimbingId,
+          decision,
+          message: decision === 'disetujui' ? 'Jurnal disetujui secara massal.' : 'Jurnal perlu revisi massal.',
+          timestampMs: Date.now(),
+        });
+      }
       res.json({ ok: true, journals: updated });
     } catch (error) {
       console.error('Bulk review journals failed:', error);
@@ -442,6 +535,12 @@ app.post('/api/evaluations', requireAuth, async (req: AuthRequest, res) => {
       reportScore: Number(body.reportScore ?? 85),
       notes: typeof body.notes === 'string' ? body.notes : undefined,
       status: body.status === 'final' ? 'final' : 'draft',
+    });
+    broadcastRealtimeEvent({
+      type: 'evaluation_updated',
+      evaluation,
+      studentId: evaluation.studentId,
+      timestampMs: Date.now(),
     });
     res.json({ evaluation });
   } catch (error) {
@@ -516,6 +615,14 @@ app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
           ? req.body.attachmentPreviewUrl
           : undefined,
     });
+    broadcastRealtimeEvent({
+      type: 'leave_created',
+      leave: created,
+      studentId: created.studentId,
+      pembimbingId: created.pembimbingId,
+      message: 'Pengajuan izin baru diajukan oleh mahasiswa.',
+      timestampMs: Date.now(),
+    });
     res.json({ leave: created });
   } catch (error) {
     console.error('Submit leave failed:', error);
@@ -526,6 +633,11 @@ app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
 app.post('/api/leaves/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
   try {
     await cancelStudentLeave(req.authUser!, String(req.params.id));
+    broadcastRealtimeEvent({
+      type: 'data_invalidated',
+      domain: 'leaves',
+      timestampMs: Date.now(),
+    });
     res.json({ ok: true });
   } catch (error) {
     console.error('Cancel leave failed:', error);
@@ -551,8 +663,17 @@ app.post(
         res.status(400).json({ error: 'Alasan penolakan wajib diisi.' });
         return;
       }
-      await reviewStudentLeave(req.authUser!, String(req.params.id), decision, note);
-      res.json({ ok: true });
+      const updatedLeave = await reviewStudentLeave(req.authUser!, String(req.params.id), decision, note);
+      broadcastRealtimeEvent({
+        type: 'leave_updated',
+        leave: updatedLeave,
+        studentId: updatedLeave.studentId,
+        pembimbingId: updatedLeave.pembimbingId,
+        decision,
+        message: decision === 'disetujui' ? 'Pengajuan izin disetujui.' : 'Pengajuan izin ditolak.',
+        timestampMs: Date.now(),
+      });
+      res.json({ ok: true, leave: updatedLeave });
     } catch (error) {
       console.error('Review leave failed:', error);
       res.status(400).json({

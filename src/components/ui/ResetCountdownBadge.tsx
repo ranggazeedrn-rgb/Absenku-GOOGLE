@@ -1,21 +1,18 @@
-import { useEffect, useState } from 'react';
-import { Clock, Timer } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { KeyRound, Timer } from 'lucide-react';
 import type { PasswordResetRequestItem } from '../../types/absenku.js';
 import { getResetCountdownSnapshot } from '../../utils/passwordResetTimer.js';
 
-export function useNowTick(enabled: boolean, intervalMs = 1000): number {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
+export function useNowTick(active = true): number {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!enabled) return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [enabled, intervalMs]);
-
-  return nowMs;
+    if (!active) return;
+    const interval = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [active]);
+  return now;
 }
 
 export function ResetCountdownBadge({
@@ -30,59 +27,22 @@ export function ResetCountdownBadge({
   testId?: string;
 }) {
   const snap = getResetCountdownSnapshot(request, nowMs);
-  if (!snap.hasCountdown) return null;
-
-  const isPending = request.status === 'pending';
-
-  const toneClass =
-    snap.urgency === 'expired'
-      ? 'bg-rose-50 text-rose-700 border-rose-200'
-      : snap.urgency === 'urgent'
-      ? 'bg-rose-50 text-rose-700 border-rose-200'
-      : snap.urgency === 'warning'
-      ? 'bg-amber-50 text-amber-800 border-amber-200'
-      : isPending
-      ? 'bg-amber-50/90 text-amber-800 border-amber-200'
-      : 'bg-emerald-50 text-emerald-800 border-emerald-200';
-
-  const dotClass =
-    snap.urgency === 'expired' || snap.urgency === 'urgent'
-      ? 'bg-rose-500'
-      : snap.urgency === 'warning'
-      ? 'bg-amber-500'
-      : isPending
-      ? 'bg-amber-500'
-      : 'bg-emerald-500';
-
-  const label = isPending
-    ? snap.isExpired
-      ? 'Lewat Batas'
-      : compact
-      ? 'Respon'
-      : 'Batas Respon'
-    : snap.isExpired
-    ? 'Kedaluwarsa'
-    : compact
-    ? 'Kode'
-    : 'Sisa Berlaku';
-
-  const Icon = isPending ? Clock : Timer;
+  const isUrgent = snap.urgency === 'urgent' || snap.urgency === 'expired';
 
   return (
     <span
-      data-testid={testId ?? `reset-countdown-${request.id}`}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold tabular-nums shrink-0 ${toneClass}`}
+      data-testid={testId}
+      className={`inline-flex items-center gap-1.5 font-bold tabular-nums rounded-lg border transition-colors ${
+        compact ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+      } ${
+        isUrgent
+          ? 'bg-rose-50 border-rose-200 text-rose-700 animate-pulse'
+          : 'bg-amber-50 border-amber-200 text-amber-800'
+      }`}
+      title={`Sisa waktu SLA respon admin: ${snap.formatted}`}
     >
-      <span
-        aria-hidden="true"
-        className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass} ${
-          !snap.isExpired ? 'animate-pulse' : ''
-        }`}
-      />
-      <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
-      <span>
-        {label} {snap.formatted}
-      </span>
+      <Timer className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span>{snap.formatted}</span>
     </span>
   );
 }

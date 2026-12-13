@@ -3,7 +3,6 @@ import { ShieldAlert } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext.js';
 import { ToastContainer } from './components/ui/ToastContainer.js';
-import { AdminResetRealtimeBanner } from './components/ui/AdminResetRealtimeBanner.js';
 import { EmptyState, ErrorBoundary } from './components/ui/StateViews.js';
 import { PageTransition } from './components/ui/MotionPrimitives.js';
 import { DesktopSidebar } from './components/layout/DesktopSidebar.js';
@@ -98,11 +97,8 @@ function AppShell() {
     currentUser,
     journals,
     leaves,
-    passwordResetRequests,
     effectivePermissions,
     hasPermission,
-    openResetTabSignal,
-    triggerOpenResetTab,
   } = useApp();
 
   const [activeRoute, setActiveRoute] = useState<string>(() => {
@@ -163,21 +159,10 @@ function AppShell() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [currentUser?.id, currentUser?.role, hasPermission]);
 
-  useEffect(() => {
-    if (openResetTabSignal > 0 && currentUser && hasPermission('admin-pengguna')) {
-      navigateTo('admin-pengguna');
-    }
-  }, [openResetTabSignal, currentUser, hasPermission, navigateTo]);
-
   const pendingForSupervisor = useMemo(() => {
     if (currentUser?.role !== 'pembimbing' || !hasPermission('pembimbing-verifikasi')) return 0;
     return countPendingVerifications(journals, leaves, currentUser.id).total;
   }, [currentUser?.id, currentUser?.role, journals, leaves, hasPermission]);
-
-  const pendingResetCount = useMemo(() => {
-    if (!currentUser || !hasPermission('admin-pengguna')) return 0;
-    return passwordResetRequests.filter((r) => r.status === 'pending').length;
-  }, [currentUser, hasPermission, passwordResetRequests]);
 
   const hasAnyAdminMoreAccess = useMemo(
     () =>
@@ -426,7 +411,6 @@ function AppShell() {
         permissions={effectivePermissions}
         activeRoute={activeRoute}
         pendingVerificationCount={pendingForSupervisor}
-        pendingResetCount={pendingResetCount}
         onSelectRoute={(route) => navigateTo(route)}
         onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
       />
@@ -440,7 +424,6 @@ function AppShell() {
         permissions={effectivePermissions}
         activeTab={activeRoute}
         pendingVerificationCount={pendingForSupervisor}
-        pendingResetCount={pendingResetCount}
         onSelectTab={(tab: NavTabId) => navigateTo(tab)}
         onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
         onOpenAdminMoreSheet={() => setAdminMoreOpen(true)}
@@ -459,7 +442,6 @@ function AppShell() {
       )}
 
       <NotificationsSheet open={notifOpen} onClose={() => setNotifOpen(false)} />
-      <AdminResetRealtimeBanner onReviewResets={triggerOpenResetTab} />
       <ToastContainer />
     </div>
   );

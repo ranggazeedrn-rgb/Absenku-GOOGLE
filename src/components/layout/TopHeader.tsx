@@ -3,16 +3,13 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   ChevronDown,
-  KeyRound,
   LogOut,
   User as UserIcon,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import { getEffectiveRoleName } from '../../utils/rbac.js';
-import { getPendingResetSummary } from '../../utils/passwordResetTimer.js';
 import { AbsenKuLogo } from '../ui/AbsenKuLogo.js';
 import { SMOOTH_EASE } from '../ui/MotionPrimitives.js';
-import { useNowTick } from '../ui/ResetCountdownBadge.js';
 
 export function AvatarMenu({
   onOpenProfile,
@@ -130,24 +127,14 @@ export function TopHeader({
   const {
     currentUser,
     notifications,
-    passwordResetRequests,
-    hasPermission,
-    triggerOpenResetTab,
     isSyncing,
     refreshData,
+    synchronizedClock,
+    clockOffsetMs,
   } = useApp();
   const unreadCount = notifications.filter(
     (n) => n.userId === currentUser?.id && !n.read
   ).length;
-  const canMonitorResets = Boolean(
-    currentUser && (hasPermission('admin-pengguna') || hasPermission('action.manage_users'))
-  );
-  const hasPendingResets =
-    canMonitorResets && passwordResetRequests.some((r) => r.status === 'pending');
-  const nowMs = useNowTick(hasPendingResets);
-  const pendingSummary = canMonitorResets
-    ? getPendingResetSummary(passwordResetRequests, nowMs)
-    : { count: 0, urgentRequest: null, countdown: null };
 
   return (
     <header className="sticky top-0 z-20 desktop-glass-header">
@@ -172,36 +159,21 @@ export function TopHeader({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {pendingSummary.count > 0 && pendingSummary.countdown && (
-            <button
-              type="button"
-              data-testid="header-reset-countdown-badge"
-              onClick={triggerOpenResetTab}
-              title={`${pendingSummary.count} permintaan reset kata sandi menunggu (${pendingSummary.countdown.formatted})`}
-              aria-label={`${pendingSummary.count} permintaan reset sandi menunggu, sisa waktu respon ${pendingSummary.countdown.formatted}`}
-              className={`min-h-[38px] px-2.5 sm:px-3 rounded-full border text-xs font-extrabold inline-flex items-center gap-1.5 tabular-nums transition-all duration-200 interactive-press ${
-                pendingSummary.countdown.urgency === 'urgent' ||
-                pendingSummary.countdown.urgency === 'expired'
-                  ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100 shadow-xs'
-                  : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100 shadow-xs'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  pendingSummary.countdown.urgency === 'urgent' ||
-                  pendingSummary.countdown.urgency === 'expired'
-                    ? 'bg-rose-500'
-                    : 'bg-amber-500'
-                } animate-pulse`}
-              />
-              <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">{pendingSummary.count} Reset ·</span>
-              <span className="sm:hidden">{pendingSummary.count} ·</span>
-              <span>{pendingSummary.countdown.formatted}</span>
-            </button>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Synchronized Server Time with Milliseconds Badge */}
+          <div
+            data-testid="header-sync-clock"
+            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/80 border border-slate-200/80 text-xs font-bold text-slate-800 tabular-nums select-none shadow-2xs"
+            title={`Jam Server Kampus (WIB) tersinkronisasi presisi milidetik (Offset: ${clockOffsetMs}ms)`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span>{synchronizedClock.timeFormatted}</span>
+            <span className="text-[11px] font-mono text-brand-600 font-semibold">
+              .{synchronizedClock.millisFormatted}
+            </span>
+            <span className="text-[10px] text-slate-400 font-medium ml-0.5">WIB</span>
+          </div>
+
           {rightSlot}
           <button
             type="button"

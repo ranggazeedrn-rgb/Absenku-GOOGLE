@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp, type KioskQrData } from '../../context/AppContext.js';
 import type { PklLocation } from '../../types/absenku.js';
-import { getWibTimeParts } from '../../utils/attendanceLogic.js';
+import { getSynchronizedNowMs, getSynchronizedWibTime } from '../../utils/clockSync.js';
 import { StatusBadge } from './StatusBadge.js';
 import { SMOOTH_EASE } from './MotionPrimitives.js';
 
@@ -30,7 +30,7 @@ export function KioskQrModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [remainingSec, setRemainingSec] = useState<number>(45);
-  const [wib, setWib] = useState(() => getWibTimeParts());
+  const [wib, setWib] = useState(() => getSynchronizedWibTime());
 
   const loadQr = useCallback(async () => {
     if (!location) return;
@@ -62,14 +62,14 @@ export function KioskQrModal({
     void loadQr();
   }, [location, loadQr]);
 
-  // Countdown + automatic QR rotation every 45 seconds + live WIB clock
+  // Countdown + automatic QR rotation every 45 seconds + live WIB clock with millisecond sync
   useEffect(() => {
     if (!location) return;
     const timer = window.setInterval(() => {
-      setWib(getWibTimeParts());
+      setWib(getSynchronizedWibTime());
       setData((prev) => {
         if (!prev) return prev;
-        const left = Math.max(0, Math.ceil((prev.qr.expiresAtMs - Date.now()) / 1000));
+        const left = Math.max(0, Math.ceil((prev.qr.expiresAtMs - getSynchronizedNowMs()) / 1000));
         setRemainingSec(left);
         if (left <= 0) {
           void loadQr();

@@ -1,117 +1,96 @@
-const SOUND_PREF_KEY = 'absenku_admin_reset_sound_enabled';
-
-let sharedAudioCtx: AudioContext | null = null;
-let audioUnlockAttached = false;
-
-function getAudioContextConstructor(): typeof AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  const win = window as unknown as {
-    AudioContext?: typeof AudioContext;
-    webkitAudioContext?: typeof AudioContext;
-  };
-  return win.AudioContext ?? win.webkitAudioContext ?? null;
-}
-
-function ensureAudioContext(): AudioContext | null {
-  const Ctor = getAudioContextConstructor();
-  if (!Ctor) return null;
-  if (!sharedAudioCtx) {
-    try {
-      sharedAudioCtx = new Ctor();
-    } catch {
-      return null;
-    }
-  }
-  return sharedAudioCtx;
-}
+let resetSoundEnabled = true;
+const STORAGE_KEY = 'absenku_reset_sound_enabled';
 
 export function getResetSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;
   try {
-    const raw = window.localStorage.getItem(SOUND_PREF_KEY);
-    return raw !== 'false';
+    const val = localStorage.getItem(STORAGE_KEY);
+    if (val === 'false') return false;
   } catch {
-    return true;
+    // Ignore storage restrictions
   }
+  return resetSoundEnabled;
 }
 
 export function setResetSoundEnabled(enabled: boolean): void {
+  resetSoundEnabled = enabled;
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SOUND_PREF_KEY, enabled ? 'true' : 'false');
+    localStorage.setItem(STORAGE_KEY, String(enabled));
   } catch {
-    // ignore storage errors
+    // Ignore storage restrictions
   }
 }
 
-export function attachResetAudioUnlock(): () => void {
-  if (typeof window === 'undefined' || audioUnlockAttached) {
-    return () => {};
-  }
-  audioUnlockAttached = true;
+let sharedAudioCtx: AudioContext | null = null;
 
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    try {
+      sharedAudioCtx = new AudioCtx();
+    } catch {
+      return null;
+    }
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    void sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+export function attachResetAudioUnlock(): () => void {
+  if (typeof window === 'undefined') return () => {};
   const unlock = () => {
-    const ctx = ensureAudioContext();
+    const ctx = getAudioContext();
     if (ctx && ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
     }
   };
-
-  window.addEventListener('pointerdown', unlock, { passive: true });
-  window.addEventListener('keydown', unlock, { passive: true });
-
+  window.addEventListener('click', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
   return () => {
-    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('click', unlock);
     window.removeEventListener('keydown', unlock);
-    audioUnlockAttached = false;
   };
 }
 
-/**
- * Plays a pleasant, crisp three-note notification chime via Web Audio API.
- * Safe in headless browsers and when autoplay policies restrict AudioContext.
- */
 export async function playResetAlertChime(force = false): Promise<boolean> {
-  if (!force && !getResetSoundEnabled()) {
-    return false;
-  }
-
-  const ctx = ensureAudioContext();
-  if (!ctx) return false;
-
+  if (!force && !getResetSoundEnabled()) return false;
   try {
+    const ctx = getAudioContext();
+    if (!ctx) return false;
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    if (ctx.state !== 'running') {
-      return false;
-    }
 
     const now = ctx.currentTime;
-    // Three-note crisp chime: A5 -> C#6 -> E6
-    const notes = [
-      { freq: 880, offset: 0, duration: 0.16, peak: 0.12 },
-      { freq: 1108.73, offset: 0.11, duration: 0.18, peak: 0.14 },
-      { freq: 1318.51, offset: 0.23, duration: 0.32, peak: 0.16 },
-    ];
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain = ctx.createGain();
 
-    for (const note of notes) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(note.freq, now + note.offset);
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(880, now); // A5
+    osc1.frequency.exponentialRampToValueAtTime(1320, now + 0.18);
 
-      gain.gain.setValueAtTime(0.0001, now + note.offset);
-      gain.gain.exponentialRampToValueAtTime(note.peak, now + note.offset + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.offset + note.duration);
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(587.33, now); // D5
+    osc2.frequency.exponentialRampToValueAtTime(880, now + 0.18);
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.2, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
 
-      osc.start(now + note.offset);
-      osc.stop(now + note.offset + note.duration + 0.02);
-    }
+    osc1.connect(gain);
+    osc2.connect(gain);
+    gain.connect(ctx.destination);
 
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.36);
+    osc2.stop(now + 0.36);
     return true;
   } catch {
     return false;

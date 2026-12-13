@@ -7,6 +7,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Mail,
   ShieldCheck,
   User,
   UserCheck,
@@ -60,7 +61,7 @@ export function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Self-service password reset modal state
+  // Self-service password reset modal state (Admin approval OTP flow)
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetTab, setResetTab] = useState<'request' | 'confirm'>('request');
   const [resetIdentifier, setResetIdentifier] = useState('');
@@ -70,6 +71,15 @@ export function LoginPage() {
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState('');
   const [resetSuccess, setResetSuccess] = useState('');
+  const [resendCooldownSec, setResendCooldownSec] = useState(0);
+
+  React.useEffect(() => {
+    if (resendCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldownSec]);
 
   const showDemoBox = shouldShowDemoAccounts();
 
@@ -116,8 +126,7 @@ export function LoginPage() {
     setForgotOpen(true);
   };
 
-  const handleRequestReset = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const triggerSendResetEmail = async (switchToConfirm: boolean) => {
     setResetError('');
     setResetSuccess('');
     if (!resetIdentifier.trim()) {
@@ -131,20 +140,32 @@ export function LoginPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: resetIdentifier.trim() }),
       });
-      const json = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
       if (!res.ok) {
-        setResetError(json.error ?? 'Gagal mengirim permintaan reset kata sandi.');
+        setResetError(json.error ?? 'Gagal mengirim permintaan reset ke admin.');
       } else {
         setResetSuccess(
           json.message ??
-            'Permintaan reset telah dikirim ke Admin Kampus. Setelah disetujui, masukkan kode satu kali di tab Konfirmasi Kode.'
+            'Permintaan reset kata sandi telah dikirim ke Admin UPT TIPD. Mohon tunggu persetujuan Admin.'
         );
+        if (switchToConfirm) {
+          setResetTab('confirm');
+        }
       }
     } catch {
       setResetError('Tidak dapat terhubung ke server. Coba lagi sesaat lagi.');
     } finally {
       setResetBusy(false);
     }
+  };
+
+  const handleRequestReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await triggerSendResetEmail(true);
   };
 
   const handleConfirmReset = async (e: React.FormEvent) => {
@@ -156,7 +177,7 @@ export function LoginPage() {
       return;
     }
     if (resetCode.trim().length < 6) {
-      setResetError('Masukkan kode reset satu kali dari Admin Kampus.');
+      setResetError('Masukkan kode reset satu kali yang dikirim ke email Anda.');
       return;
     }
     if (newResetPassword.length < 6) {
@@ -476,12 +497,12 @@ export function LoginPage() {
         </motion.div>
       </main>
 
-      {/* Self-Service Password Reset Flow (2 Tabs: Request + Confirm Code) */}
+      {/* Self-Service Password Reset Flow via Admin Approval */}
       <BottomSheet
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
-        title="Pemulihan Kata Sandi"
-        subtitle="Ajukan reset mandiri atau masukkan kode satu kali dari Admin Kampus"
+        title="Reset Kata Sandi Akun"
+        subtitle="Permintaan kode verifikasi satu kali diverifikasi oleh Admin UPT TIPD"
       >
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100">
@@ -490,7 +511,6 @@ export function LoginPage() {
               onClick={() => {
                 setResetTab('request');
                 setResetError('');
-                setResetSuccess('');
               }}
               className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
                 resetTab === 'request'
@@ -498,14 +518,13 @@ export function LoginPage() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              1. Ajukan Reset
+              1. Ajukan ke Admin
             </button>
             <button
               type="button"
               onClick={() => {
                 setResetTab('confirm');
                 setResetError('');
-                setResetSuccess('');
               }}
               className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
                 resetTab === 'confirm'
@@ -529,18 +548,17 @@ export function LoginPage() {
           {resetSuccess && (
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3 text-xs font-medium text-emerald-900 flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <p>{resetSuccess}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setResetTab('confirm');
-                    setResetSuccess('');
-                  }}
-                  className="text-brand-700 font-bold underline"
-                >
-                  Sudah punya kode? Lanjut ke Konfirmasi Kode
-                </button>
+                {resetTab === 'request' && (
+                  <button
+                    type="button"
+                    onClick={() => setResetTab('confirm')}
+                    className="text-brand-700 font-bold underline"
+                  >
+                    Sudah menerima kode? Lanjut ke Konfirmasi Kode
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -548,8 +566,8 @@ export function LoginPage() {
           {resetTab === 'request' ? (
             <form onSubmit={handleRequestReset} className="space-y-3.5" noValidate>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Masukkan email kampus atau NIM terdaftar. Admin Kampus akan menyetujui permintaan
-                Anda dan memberikan kode reset satu kali yang berlaku selama 30 menit.
+                Masukkan email kampus atau NIM yang terdaftar. Permintaan reset akan dikirimkan secara
+                real-time ke panel Admin UPT TIPD untuk ditinjau dan disetujui.
               </p>
 
               <div className="space-y-1">
@@ -577,9 +595,9 @@ export function LoginPage() {
                 {resetBusy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <KeyRound className="w-4 h-4" />
+                  <Mail className="w-4 h-4" />
                 )}
-                <span>Kirim Permintaan Reset</span>
+                <span>Kirim Permintaan ke Admin</span>
               </button>
             </form>
           ) : (
@@ -602,18 +620,30 @@ export function LoginPage() {
               </div>
 
               <div className="space-y-1">
-                <label
-                  htmlFor="reset-conf-code"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Kode Reset Satu Kali (dari Admin)
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="reset-conf-code"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Kode Reset Satu Kali (dari Admin)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={resetBusy || resendCooldownSec > 0}
+                    onClick={() => void triggerSendResetEmail(false)}
+                    className="text-[11px] font-semibold text-brand-700 hover:text-brand-800 disabled:text-slate-400 transition-colors"
+                  >
+                    {resendCooldownSec > 0
+                      ? `Kirim ulang dalam ${resendCooldownSec}d`
+                      : 'Minta ulang ke Admin'}
+                  </button>
+                </div>
                 <input
                   id="reset-conf-code"
                   type="text"
                   value={resetCode}
                   onChange={(e) => setResetCode(e.target.value.toUpperCase())}
-                  placeholder="Contoh: AB12-CD34"
+                  placeholder="Contoh: K7MP-4R9Q"
                   className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 font-mono text-sm font-bold uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>

@@ -26,8 +26,6 @@ import type { PermissionKey, UserRole } from '../../types/absenku.js';
 import { getEffectiveRoleName } from '../../utils/rbac.js';
 import { AbsenKuLogo } from '../ui/AbsenKuLogo.js';
 import { SNAPPY_SPRING } from '../ui/MotionPrimitives.js';
-import { getPendingResetSummary } from '../../utils/passwordResetTimer.js';
-import { useNowTick } from '../ui/ResetCountdownBadge.js';
 
 interface SidebarItem {
   id: string;
@@ -47,7 +45,6 @@ export function DesktopSidebar({
   permissions,
   activeRoute,
   pendingVerificationCount = 0,
-  pendingResetCount = 0,
   onSelectRoute,
   onOpenAbsenSheet,
 }: {
@@ -55,15 +52,11 @@ export function DesktopSidebar({
   permissions: Set<PermissionKey>;
   activeRoute: string;
   pendingVerificationCount?: number;
-  pendingResetCount?: number;
   onSelectRoute: (routeId: string) => void;
   onOpenAbsenSheet: () => void;
 }) {
-  const { currentUser, roles, passwordResetRequests, logout } = useApp();
+  const { currentUser, roles, logout } = useApp();
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
-  const nowMs = useNowTick(pendingResetCount > 0);
-  const pendingSummary =
-    pendingResetCount > 0 ? getPendingResetSummary(passwordResetRequests, nowMs) : null;
 
   if (!currentUser) return null;
 
@@ -110,7 +103,6 @@ export function DesktopSidebar({
       label: 'Kelola Pengguna',
       Icon: Users,
       permission: 'admin-pengguna',
-      badgeCount: pendingResetCount,
     },
     { id: 'admin-lokasi', label: 'Unit Kerja & QR', Icon: Building2, permission: 'admin-lokasi' },
     { id: 'admin-laporan', label: 'Laporan Kehadiran', Icon: FileSpreadsheet, permission: 'admin-laporan' },
@@ -251,20 +243,8 @@ export function DesktopSidebar({
                       <span className="truncate">{item.label}</span>
                     </span>
                     {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                      <span className="relative z-10 inline-flex items-center gap-1 shrink-0">
-                        {item.id === 'admin-pengguna' && pendingSummary?.countdown && (
-                          <span
-                            data-testid="sidebar-reset-countdown"
-                            className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold tabular-nums"
-                          >
-                            {pendingSummary.countdown.formatted}
-                          </span>
-                        )}
-                        <span
-                          className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-2xs"
-                        >
-                          {item.badgeCount}
-                        </span>
+                      <span className="relative z-10 min-w-[20px] h-5 px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-2xs shrink-0">
+                        {item.badgeCount}
                       </span>
                     )}
                   </button>

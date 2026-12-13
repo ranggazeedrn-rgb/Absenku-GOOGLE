@@ -24,6 +24,16 @@ import type {
   UserRole,
 } from '../types/absenku.js';
 import { getWibTimeParts } from '../utils/attendanceLogic.js';
+import {
+  getSynchronizedNowMs,
+  getSynchronizedWibTime,
+  syncClockWithServer,
+  applyServerTimePing,
+  getClockOffset,
+  isClockSynced,
+  type SynchronizedWibTime,
+} from '../utils/clockSync.js';
+import type { RealtimeAppEvent } from '../lib/realtime.js';
 import { INITIAL_ROLES, resolveEffectivePermissions } from '../utils/rbac.js';
 import { findNewlyArrivedPendingResets } from '../utils/passwordResetTimer.js';
 import {
@@ -101,6 +111,12 @@ interface AppContextValue {
   recentResetIds: string[];
   resetSoundEnabled: boolean;
   openResetTabSignal: number;
+
+  // Realtime Clock Synchronization (down to milliseconds)
+  synchronizedClock: SynchronizedWibTime;
+  clockOffsetMs: number;
+  isClockSynchronized: boolean;
+  resyncClock: () => Promise<void>;
 
   // Toast & UI helpers
   showToast: (message: string, type?: ToastItem['type']) => void;
@@ -287,6 +303,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const showToast = useCallback((message: string, type: ToastItem['type'] = 'success') => {
+    const id = Math.random().toString(36).slice(2, 9);
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4000);
+  }, []);
   const [isSimulatingLoad, setIsSimulatingLoad] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [simulatedError, setSimulatedError] = useState<string | null>(null);
@@ -297,6 +321,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     getResetSoundEnabled()
   );
   const [openResetTabSignal, setOpenResetTabSignal] = useState(0);
+
+  // Authoritative server clock synchronized down to milliseconds
+  const [synchronizedClock, setSynchronizedClock] = useState<SynchronizedWibTime>(() =>
+    getSynchronizedWibTime()
+  );
+  const [clockOffsetMs, setClockOffsetMs] = useState(() => getClockOffset());
+  const [isClockSynchronized, setIsClockSynchronized] = useState(() => isClockSynced());
+
+  const resyncClock = useCallback(async () => {
+    try {
+      const res = await syncClockWithServer();
+      setClockOffsetMs(res.offsetMs);
+      setIsClockSynchronized(true);
+    } catch {
+      // Clock sync fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    void resyncClock();
+  }, [resyncClock]);
+
+  // High-precision clock tick (updates every 50ms for smooth millisecond display)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const nowWib = getSynchronizedWibTime();
+      setSynchronizedClock(nowWib);
+      setTodayIso(nowWib.dateIso);
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const knownPendingResetIdsRef = useRef<Set<string>>(new Set());
   const hasHydratedResetsRef = useRef(false);
@@ -401,17 +456,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const triggerOpenResetTab = useCallback(() => {
     setOpenResetTabSignal((s) => s + 1);
   }, []);
-
-  const showToast = useCallback(
-    (message: string, type: ToastItem['type'] = 'success') => {
-      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev, { id, message, type }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3600);
-    },
-    []
-  );
 
   const clearSessionState = useCallback(() => {
     tokenRef.current = null;
@@ -525,6 +569,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
         tokenRef.current = res.token;
         applyBootstrap(res.bootstrap);
+        void resyncClock();
         return { ok: true };
       } catch (err) {
         return {
@@ -533,7 +578,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       }
     },
-    [apiFetch, applyBootstrap]
+    [apiFetch, applyBootstrap, resyncClock]
   );
 
   const logout = useCallback(() => {
@@ -838,6 +883,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [apiFetch, refreshBootstrap, showToast, users]
+  );
+
+  const resolvePasswordReset: AppContextValue['resolvePasswordReset'] = useCallback(
+    async (requestId, action) => {
+      try {
+        const res = await apiFetch<{ ok: boolean; oneTimeCode?: string }>(
+          `/api/admin/password-resets/${encodeURIComponent(requestId)}/resolve`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ action }),
+          }
+        );
+        await refreshBootstrap();
+        if (action === 'approve') {
+          showToast('Permintaan reset disetujui. Kode sekali pakai telah dihasilkan.');
+        } else {
+          showToast('Permintaan reset ditolak.', 'info');
+        }
+        return { ok: true, oneTimeCode: res.oneTimeCode };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal memproses reset kata sandi.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+    },
+    [apiFetch, refreshBootstrap, showToast]
   );
 
   const saveLocation: AppContextValue['saveLocation'] = useCallback(
@@ -1224,187 +1295,203 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [apiFetch, showToast]
   );
 
-  const resolvePasswordReset: AppContextValue['resolvePasswordReset'] = useCallback(
-    async (requestId, action) => {
-      try {
-        const res = await apiFetch<{
-          request: PasswordResetRequestItem;
-          oneTimeCode?: string;
-        }>(`/api/admin/password-resets/${encodeURIComponent(requestId)}/resolve`, {
-          method: 'POST',
-          body: JSON.stringify({ action }),
-        });
-        setPasswordResetRequests((prev) =>
-          prev.map((r) => (r.id === res.request.id ? res.request : r))
-        );
-        if (res.request.status !== 'pending') {
-          knownPendingResetIdsRef.current.delete(res.request.id);
-          setLatestRealtimeReset((cur) => (cur?.id === res.request.id ? null : cur));
-        }
-        showToast(
-          action === 'approve'
-            ? 'Kode reset kata sandi berhasil diterbitkan (berlaku 30 menit).'
-            : 'Permintaan reset kata sandi ditolak.',
-          action === 'approve' ? 'success' : 'info'
-        );
-        return { ok: true, oneTimeCode: res.oneTimeCode };
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Gagal memproses permintaan reset kata sandi.';
-        showToast(message, 'error');
-        return { ok: false, error: message };
-      }
-    },
-    [apiFetch, showToast]
-  );
-
-  const canMonitorResets = Boolean(
-    currentUser &&
-      (effectivePermissions.has('admin-pengguna') ||
-        effectivePermissions.has('action.manage_users'))
-  );
-
+  // Universal Real-Time SSE EventSource listener (auto updates journals, leaves, attendance, etc. in split-second)
   useEffect(() => {
-    if (!canMonitorResets) return;
-    return attachResetAudioUnlock();
-  }, [canMonitorResets]);
+    if (!tokenRef.current || !currentUser) return;
 
-  // Realtime SSE stream + quiet background fallback for admin password reset requests
-  useEffect(() => {
-    if (!canMonitorResets || !tokenRef.current) return;
+    let isCancelled = false;
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    let cancelled = false;
-    let controller: AbortController | null = null;
-    let reconnectTimer: number | null = null;
-    let sseConnected = false;
+    const connectSSE = () => {
+      if (isCancelled || !tokenRef.current) return;
+      const url = `/api/realtime/events?token=${encodeURIComponent(tokenRef.current)}`;
+      es = new EventSource(url);
 
-    const silentSync = async () => {
-      if (cancelled || !tokenRef.current) return;
-      try {
-        const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
-        if (!cancelled) {
-          applyBootstrap(data);
+      es.addEventListener('journal_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'journal_updated' }>;
+          if (data.journal) {
+            setJournals((prev) =>
+              prev.map((j) => (j.id === data.journal.id ? { ...j, ...data.journal } : j))
+            );
+          }
+          if (currentUser.id === data.studentId) {
+            showToast(
+              data.decision === 'disetujui'
+                ? `Jurnal Anda ("${data.journal.activity}") telah disetujui pembimbing!`
+                : `Jurnal Anda ("${data.journal.activity}") memerlukan revisi: ${data.journal.supervisorNote ?? ''}`,
+              data.decision === 'disetujui' ? 'success' : 'info'
+            );
+          }
+          void refreshBootstrap();
+        } catch (err) {
+          console.error('Error handling journal_updated SSE:', err);
         }
-      } catch {
-        // Ignore transient background sync errors
-      }
+      });
+
+      es.addEventListener('journal_created', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'journal_created' }>;
+          if (data.journal) {
+            setJournals((prev) => [
+              data.journal,
+              ...prev.filter((j) => j.id !== data.journal.id),
+            ]);
+          }
+          if (currentUser.id === data.pembimbingId) {
+            showToast(
+              `Mahasiswa bimbingan mengirim jurnal baru: "${data.journal.activity}".`,
+              'info'
+            );
+          }
+          void refreshBootstrap();
+        } catch (err) {
+          console.error('Error handling journal_created SSE:', err);
+        }
+      });
+
+      es.addEventListener('leave_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'leave_updated' }>;
+          if (data.leave) {
+            setLeaves((prev) =>
+              prev.map((l) => (l.id === data.leave.id ? { ...l, ...data.leave } : l))
+            );
+          }
+          if (currentUser.id === data.studentId) {
+            showToast(
+              data.decision === 'disetujui'
+                ? `Pengajuan ${data.leave.type} Anda disetujui pembimbing!`
+                : `Pengajuan ${data.leave.type} Anda ditolak: ${data.leave.supervisorNote ?? ''}`,
+              data.decision === 'disetujui' ? 'success' : 'info'
+            );
+          }
+          void refreshBootstrap();
+        } catch (err) {
+          console.error('Error handling leave_updated SSE:', err);
+        }
+      });
+
+      es.addEventListener('leave_created', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'leave_created' }>;
+          if (data.leave) {
+            setLeaves((prev) => [
+              data.leave,
+              ...prev.filter((l) => l.id !== data.leave.id),
+            ]);
+          }
+          if (currentUser.id === data.pembimbingId) {
+            showToast(
+              `Pengajuan izin baru diajukan oleh mahasiswa bimbingan.`,
+              'info'
+            );
+          }
+          void refreshBootstrap();
+        } catch (err) {
+          console.error('Error handling leave_created SSE:', err);
+        }
+      });
+
+      es.addEventListener('attendance_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'attendance_updated' }>;
+          if (data.record) {
+            setAttendance((prev) => [
+              data.record,
+              ...prev.filter((a) => a.id !== data.record.id),
+            ]);
+          }
+          void refreshBootstrap();
+        } catch (err) {
+          console.error('Error handling attendance_updated SSE:', err);
+        }
+      });
+
+      es.addEventListener('evaluation_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'evaluation_updated' }>;
+          if (data.evaluation) {
+            setEvaluations((prev) => [
+              data.evaluation,
+              ...prev.filter((ev) => ev.studentId !== data.evaluation.studentId),
+            ]);
+          }
+          if (currentUser.id === data.studentId) {
+            showToast('Nilai akhir PKL Anda telah dipublikasikan oleh pembimbing.', 'success');
+          }
+          void refreshBootstrap();
+        } catch (err) {
+          console.error('Error handling evaluation_updated SSE:', err);
+        }
+      });
+
+      es.addEventListener('password_reset_new', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'password_reset_new' }>;
+          if (data.request) {
+            setPasswordResetRequests((prev) => [
+              data.request,
+              ...prev.filter((r) => r.id !== data.request.id),
+            ]);
+            triggerRealtimeResetAlert([data.request]);
+          }
+        } catch (err) {
+          console.error('Error handling password_reset_new SSE:', err);
+        }
+      });
+
+      es.addEventListener('password_reset_updated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'password_reset_updated' }>;
+          setPasswordResetRequests((prev) =>
+            prev.map((r) => (r.id === data.requestId ? { ...r, status: data.status } : r))
+          );
+        } catch (err) {
+          console.error('Error handling password_reset_updated SSE:', err);
+        }
+      });
+
+      es.addEventListener('time_sync', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as { serverTimeMs?: number };
+          if (typeof data.serverTimeMs === 'number' && Number.isFinite(data.serverTimeMs)) {
+            applyServerTimePing(data.serverTimeMs);
+            setClockOffsetMs(getClockOffset());
+            setIsClockSynchronized(true);
+          }
+        } catch {
+          // Ignore time sync ping error
+        }
+      });
+
+      es.addEventListener('data_invalidated', () => {
+        void refreshBootstrap();
+      });
+
+      es.onerror = () => {
+        if (es) {
+          es.close();
+          es = null;
+        }
+        if (!isCancelled) {
+          reconnectTimer = setTimeout(connectSSE, 4000);
+        }
+      };
     };
 
-    const handleSsePayload = (eventType: string, rawData: string) => {
-      try {
-        const parsed = JSON.parse(rawData) as
-          | { type: 'password_reset_new'; request: PasswordResetRequestItem }
-          | { type: 'password_reset_updated'; requestId: string; status: PasswordResetRequestItem['status'] };
-
-        if (eventType === 'password_reset_new' && parsed.type === 'password_reset_new') {
-          const reqItem = parsed.request;
-          const isNew = !knownPendingResetIdsRef.current.has(reqItem.id);
-          knownPendingResetIdsRef.current.add(reqItem.id);
-
-          setPasswordResetRequests((prev) => {
-            const updatedPrev = prev.map((r) => {
-              if (
-                r.userId === reqItem.userId &&
-                (r.status === 'pending' || r.status === 'approved') &&
-                r.id !== reqItem.id
-              ) {
-                knownPendingResetIdsRef.current.delete(r.id);
-                return { ...r, status: 'rejected' as const, resolvedAt: reqItem.createdAt };
-              }
-              return r;
-            });
-            return [reqItem, ...updatedPrev.filter((r) => r.id !== reqItem.id)];
-          });
-
-          if (isNew) {
-            triggerRealtimeResetAlert([reqItem]);
-          }
-          void silentSync();
-        } else if (
-          eventType === 'password_reset_updated' &&
-          parsed.type === 'password_reset_updated'
-        ) {
-          if (parsed.status !== 'pending') {
-            knownPendingResetIdsRef.current.delete(parsed.requestId);
-            setLatestRealtimeReset((cur) => (cur?.id === parsed.requestId ? null : cur));
-          }
-          void silentSync();
-        }
-      } catch {
-        // Ignore malformed SSE event payload
-      }
-    };
-
-    const connectSse = async () => {
-      if (cancelled || !tokenRef.current) return;
-      controller = new AbortController();
-      try {
-        const response = await fetch('/api/admin/events', {
-          headers: { Authorization: `Bearer ${tokenRef.current}` },
-          signal: controller.signal,
-        });
-        if (!response.ok || !response.body) {
-          throw new Error(`SSE HTTP ${response.status}`);
-        }
-        sseConnected = true;
-        void silentSync();
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (!cancelled) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() ?? '';
-
-          for (const frame of frames) {
-            if (!frame.trim() || frame.startsWith(':')) continue;
-            let evName = 'message';
-            const dataLines: string[] = [];
-            for (const line of frame.split('\n')) {
-              if (line.startsWith('event:')) {
-                evName = line.slice('event:'.length).trim();
-              } else if (line.startsWith('data:')) {
-                dataLines.push(line.slice('data:'.length).trim());
-              }
-            }
-            if (dataLines.length > 0 && evName !== 'ready') {
-              handleSsePayload(evName, dataLines.join('\n'));
-            }
-          }
-        }
-      } catch {
-        // Reconnect below if still active
-      } finally {
-        sseConnected = false;
-        if (!cancelled && tokenRef.current) {
-          reconnectTimer = window.setTimeout(() => {
-            void connectSse();
-          }, 3000);
-        }
-      }
-    };
-
-    void connectSse();
-
-    // Fallback poll when SSE is disconnected, plus gentle 15s safety sync
-    let tickCount = 0;
-    const fallbackTimer = window.setInterval(() => {
-      tickCount += 1;
-      if (!sseConnected || tickCount % 3 === 0) {
-        void silentSync();
-      }
-    }, 5000);
+    connectSSE();
 
     return () => {
-      cancelled = true;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      window.clearInterval(fallbackTimer);
-      controller?.abort();
+      isCancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (es) {
+        es.close();
+        es = null;
+      }
     };
-  }, [canMonitorResets, currentUser?.id, apiFetch, applyBootstrap, triggerRealtimeResetAlert]);
+  }, [currentUser, refreshBootstrap, showToast, triggerRealtimeResetAlert]);
 
   return (
     <AppContext.Provider
@@ -1435,6 +1522,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recentResetIds,
         resetSoundEnabled,
         openResetTabSignal,
+        synchronizedClock,
+        clockOffsetMs,
+        isClockSynchronized,
+        resyncClock,
         showToast,
         dismissToast,
         dismissRealtimeReset,

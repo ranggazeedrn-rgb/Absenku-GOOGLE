@@ -1337,7 +1337,7 @@ export async function reviewStudentJournal(
   journalId: string,
   decision: 'disetujui' | 'revisi',
   note?: string
-): Promise<void> {
+): Promise<JournalEntry> {
   try {
     const wib = getWibTimeParts();
     const rows = await db.select().from(journals).where(eq(journals.id, journalId)).limit(1);
@@ -1347,14 +1347,41 @@ export async function reviewStudentJournal(
       throw new Error('Anda tidak berwenang memverifikasi jurnal mahasiswa ini.');
     }
 
-    await db
+    const reviewedAt = `${wib.dateIso} ${wib.hmFormatted}`;
+    const supervisorNote = note?.trim() || target.supervisorNote;
+
+    const updatedRows = await db
       .update(journals)
       .set({
         status: decision,
-        supervisorNote: note?.trim() || target.supervisorNote,
-        reviewedAt: `${wib.dateIso} ${wib.hmFormatted}`,
+        supervisorNote,
+        reviewedAt,
       })
-      .where(eq(journals.id, journalId));
+      .where(eq(journals.id, journalId))
+      .returning();
+
+    const row = updatedRows[0] ?? {
+      ...target,
+      status: decision,
+      supervisorNote,
+      reviewedAt,
+    };
+
+    const updatedEntry: JournalEntry = {
+      id: row.id,
+      studentId: row.studentId,
+      pembimbingId: row.pembimbingId,
+      date: row.date,
+      activity: row.activity,
+      description: row.description,
+      durationMinutes: row.durationMinutes,
+      photoDataUrl: row.photoDataUrl ?? undefined,
+      photoName: row.photoName ?? undefined,
+      status: (row.status as JournalEntry['status']) ?? decision,
+      supervisorNote: row.supervisorNote ?? undefined,
+      reviewedAt: row.reviewedAt ?? undefined,
+      createdAt: row.createdAt,
+    };
 
     await db.insert(notifications).values({
       id: `notif-${Date.now()}`,
@@ -1375,6 +1402,8 @@ export async function reviewStudentJournal(
       target.activity,
       note ? `Catatan: ${note}` : 'Disetujui oleh dosen pembimbing'
     );
+
+    return updatedEntry;
   } catch (error) {
     if (error instanceof Error && error.message.includes('Jurnal')) throw error;
     throw wrapDbError('reviewStudentJournal', error);
@@ -1386,7 +1415,7 @@ export async function reviewStudentLeave(
   leaveId: string,
   decision: 'disetujui' | 'ditolak',
   note?: string
-): Promise<void> {
+): Promise<LeaveRequest> {
   try {
     const wib = getWibTimeParts();
     const rows = await db
@@ -1400,14 +1429,25 @@ export async function reviewStudentLeave(
       throw new Error('Anda tidak berwenang memverifikasi pengajuan izin mahasiswa ini.');
     }
 
-    await db
+    const reviewedAt = `${wib.dateIso} ${wib.hmFormatted}`;
+    const supervisorNote = note?.trim() || target.supervisorNote;
+
+    const updatedRows = await db
       .update(leaveRequests)
       .set({
         status: decision,
-        supervisorNote: note?.trim() || target.supervisorNote,
-        reviewedAt: `${wib.dateIso} ${wib.hmFormatted}`,
+        supervisorNote,
+        reviewedAt,
       })
-      .where(eq(leaveRequests.id, leaveId));
+      .where(eq(leaveRequests.id, leaveId))
+      .returning();
+
+    const row = updatedRows[0] ?? {
+      ...target,
+      status: decision,
+      supervisorNote,
+      reviewedAt,
+    };
 
     if (decision === 'disetujui') {
       const stuRows = await db
@@ -1460,6 +1500,25 @@ export async function reviewStudentLeave(
       `Pengajuan ${target.type}`,
       note ? `Catatan: ${note}` : 'Disetujui pembimbing'
     );
+
+    const updatedLeave: LeaveRequest = {
+      id: row.id,
+      studentId: row.studentId,
+      pembimbingId: row.pembimbingId,
+      type: row.type as LeaveRequest['type'],
+      startDate: row.startDate,
+      endDate: row.endDate,
+      reason: row.reason,
+      attachmentName: row.attachmentName ?? undefined,
+      attachmentSizeBytes: row.attachmentSizeBytes ?? undefined,
+      attachmentPreviewUrl: row.attachmentPreviewUrl ?? undefined,
+      status: (row.status as LeaveRequest['status']) ?? decision,
+      supervisorNote: row.supervisorNote ?? undefined,
+      createdAt: row.createdAt,
+      reviewedAt: row.reviewedAt ?? undefined,
+    };
+
+    return updatedLeave;
   } catch (error) {
     if (error instanceof Error && error.message.includes('Pengajuan')) throw error;
     throw wrapDbError('reviewStudentLeave', error);

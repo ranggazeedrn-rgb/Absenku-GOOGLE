@@ -19,7 +19,7 @@ export interface WibTimeParts {
   fullDateIndonesian: string;
 }
 
-const INDONESIAN_DAYS = [
+export const INDONESIAN_DAYS = [
   'Minggu',
   'Senin',
   'Selasa',
@@ -29,7 +29,7 @@ const INDONESIAN_DAYS = [
   'Sabtu',
 ];
 
-const INDONESIAN_MONTHS = [
+export const INDONESIAN_MONTHS = [
   'Januari',
   'Februari',
   'Maret',

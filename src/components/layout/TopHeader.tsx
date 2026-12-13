@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, ChevronDown, KeyRound, LogOut, User as UserIcon } from 'lucide-react';
+import {
+  Bell,
+  ChevronDown,
+  KeyRound,
+  LogOut,
+  User as UserIcon,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import { getEffectiveRoleName } from '../../utils/rbac.js';
 import { getPendingResetSummary } from '../../utils/passwordResetTimer.js';

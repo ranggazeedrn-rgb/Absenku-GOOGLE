@@ -268,7 +268,7 @@ export function resolveEffectivePermissions(
   const basePerms = assigned ? assigned.permissions : DEFAULT_ROLE_PERMISSIONS[user.role];
   const resolved = new Set<PermissionKey>(basePerms);
 
-  // Ensure existing seeded pembimbing/admin system roles automatically include newly added pembimbing-qr
+  // Ensure existing seeded supervisor roles automatically include newly added QR feature
   if (
     user.role === 'pembimbing' &&
     (!assigned || assigned.id === 'role-pembimbing' || assigned.id === 'role-koordinator-unit')

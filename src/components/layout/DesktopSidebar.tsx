@@ -260,7 +260,9 @@ export function DesktopSidebar({
                             {pendingSummary.countdown.formatted}
                           </span>
                         )}
-                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-2xs">
+                        <span
+                          className="min-w-[20px] h-5 px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums shadow-2xs"
+                        >
                           {item.badgeCount}
                         </span>
                       </span>

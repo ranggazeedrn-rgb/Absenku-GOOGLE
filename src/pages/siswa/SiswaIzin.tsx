@@ -1,5 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { FileCheck2, FilePlus2, Loader2, Paperclip, Trash2 } from 'lucide-react';
+import {
+  FileCheck2,
+  FilePlus2,
+  Loader2,
+  Paperclip,
+  Trash2,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
 import { prepareAttachmentFile } from '../../utils/fileUpload.js';
@@ -16,7 +22,14 @@ export function SiswaIzin({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, leaves, todayIso, submitLeave, cancelLeave, uploadAttachment } = useApp();
+  const {
+    currentUser,
+    leaves,
+    todayIso,
+    submitLeave,
+    cancelLeave,
+    uploadAttachment,
+  } = useApp();
 
   const [dateMode, setDateMode] = useState<'single' | 'range'>('single');
   const [type, setType] = useState<'izin' | 'sakit'>('izin');

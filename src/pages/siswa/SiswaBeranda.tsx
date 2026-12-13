@@ -266,7 +266,7 @@ export function SiswaBeranda({
             </div>
 
             {attendanceNudge.canAbsen && attendanceNudge.actionLabel && onOpenAbsenSheet && (
-              <div className="mt-3 pt-3 border-t border-black/5 flex justify-end">
+              <div className="mt-3 pt-3 border-t border-black/5 flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={onOpenAbsenSheet}

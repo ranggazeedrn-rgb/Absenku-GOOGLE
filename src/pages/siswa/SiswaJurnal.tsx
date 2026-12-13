@@ -1,5 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Calendar, Clock, ImagePlus, Loader2, Pencil, Plus } from 'lucide-react';
+import {
+  BookOpen,
+  Calendar,
+  Clock,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  Plus,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import type { JournalEntry } from '../../types/absenku.js';
 import {
@@ -21,7 +29,14 @@ export function SiswaJurnal({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { currentUser, journals, attendance, todayIso, submitJournal, uploadAttachment } = useApp();
+  const {
+    currentUser,
+    journals,
+    attendance,
+    todayIso,
+    submitJournal,
+    uploadAttachment,
+  } = useApp();
 
   const myJournals = useMemo(
     () =>

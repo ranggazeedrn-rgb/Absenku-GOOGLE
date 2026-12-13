@@ -687,7 +687,10 @@ export async function getBootstrapForUser(authUser: User) {
           .map((u) => u.id)
       );
       scopedUsers = publicUsers.filter(
-        (u) => u.id === authUser.id || u.role === 'pembimbing' || assignedStudents.has(u.id)
+        (u) =>
+          u.id === authUser.id ||
+          u.role === 'pembimbing' ||
+          assignedStudents.has(u.id)
       );
       scopedAttendance = (allAttendance as AttendanceRecord[]).filter((a) =>
         assignedStudents.has(a.studentId)

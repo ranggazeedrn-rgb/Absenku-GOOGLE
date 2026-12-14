@@ -33,6 +33,7 @@ import { AdminPengguna } from './pages/admin/AdminPengguna.js';
 import { AdminLokasi } from './pages/admin/AdminLokasi.js';
 import { AdminLaporan } from './pages/admin/AdminLaporan.js';
 import { AdminPeran } from './pages/admin/AdminPeran.js';
+import { AdminJadwalSeragam } from './pages/admin/AdminJadwalSeragam.js';
 import {
   AdminAngkatan,
   AdminHariLibur,
@@ -88,6 +89,9 @@ function isRouteAllowedForUser(
   if (routeId === `${role}-profil`) return true;
   if (routeId === 'admin-peran') {
     return hasPermission('admin-peran') || hasPermission('action.manage_roles');
+  }
+  if (routeId === 'admin-jadwal-seragam') {
+    return hasPermission('admin-angkatan') || hasPermission('admin-pengaturan');
   }
   return hasPermission(routeId as PermissionKey);
 }
@@ -360,6 +364,15 @@ function AppShell() {
           <AdminAngkatan onOpenNotifications={openNotifications} onOpenProfile={openProfile} />
         ) : (
           renderRestrictedView('Angkatan')
+        );
+      case 'admin-jadwal-seragam':
+        return hasPermission('admin-angkatan') || hasPermission('admin-pengaturan') ? (
+          <AdminJadwalSeragam
+            onOpenNotifications={openNotifications}
+            onOpenProfile={openProfile}
+          />
+        ) : (
+          renderRestrictedView('Jadwal & Seragam PKL')
         );
       case 'admin-libur':
         return hasPermission('admin-libur') ? (

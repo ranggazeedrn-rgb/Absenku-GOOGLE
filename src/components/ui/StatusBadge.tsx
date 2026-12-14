@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Archive,
   Ban,
+  CalendarClock,
   CheckCircle2,
   Clock,
   FileEdit,
@@ -19,6 +20,7 @@ type AnyStatus =
   | 'dibatalkan'
   | 'aktif'
   | 'nonaktif'
+  | 'akan-datang'
   | 'selesai'
   | 'arsip'
   | 'belum';
@@ -94,6 +96,11 @@ const STATUS_MAP: Record<AnyStatus, StatusConfig> = {
     label: 'Nonaktif',
     classes: 'bg-slate-100 text-slate-700 border-slate-200',
     Icon: Ban,
+  },
+  'akan-datang': {
+    label: 'Akan Datang',
+    classes: 'bg-sky-50 text-sky-800 border-sky-200',
+    Icon: CalendarClock,
   },
   selesai: {
     label: 'Selesai',

@@ -41,6 +41,8 @@ import {
 } from '../../components/ui/MotionPrimitives.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { EmptyState, SkeletonDashboard } from '../../components/ui/StateViews.js';
+import { UniformTodayCard } from '../../components/ui/UniformTodayCard.js';
+import { SchoolPeriodOverviewCard } from '../../components/ui/PklPeriodCard.js';
 
 function formatWibClock(date: Date): string {
   return new Intl.DateTimeFormat('id-ID', {
@@ -97,6 +99,9 @@ export function PembimbingBeranda({
     attendance,
     journals,
     leaves,
+    schoolSchedules,
+    dailyUniforms,
+    settings,
     todayIso,
     isSimulatingLoad,
     isSyncing,
@@ -446,6 +451,21 @@ export function PembimbingBeranda({
                 );
               })}
             </StaggerContainer>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <UniformTodayCard
+                uniforms={dailyUniforms}
+                todayIso={todayIso}
+                breakStart={settings.breakStart}
+                breakEnd={settings.breakEnd}
+                workRules={settings.workRules}
+              />
+              <SchoolPeriodOverviewCard
+                students={myStudentsAll}
+                schedules={schoolSchedules}
+                todayIso={todayIso}
+              />
+            </div>
 
             {/* Charts Row 1 */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  CalendarClock,
   CalendarDays,
   DatabaseBackup,
   Download,
@@ -19,6 +20,7 @@ export type AdminSubpageId =
   | 'admin-peran'
   | 'admin-penempatan'
   | 'admin-angkatan'
+  | 'admin-jadwal-seragam'
   | 'admin-libur'
   | 'admin-pengaturan'
   | 'admin-backup'
@@ -57,6 +59,13 @@ export function AdminMoreSheet({
       desc: 'Kelola periode PKL kampus aktif dan arsip',
       Icon: GraduationCap,
       allowed: hasPermission('admin-angkatan'),
+    },
+    {
+      id: 'admin-jadwal-seragam' as const,
+      label: 'Jadwal & Seragam',
+      desc: 'Jadwal PKL per sekolah, jam kerja & pakaian harian',
+      Icon: CalendarClock,
+      allowed: hasPermission('admin-angkatan') || hasPermission('admin-pengaturan'),
     },
     {
       id: 'admin-libur' as const,

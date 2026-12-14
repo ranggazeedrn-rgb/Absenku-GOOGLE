@@ -41,7 +41,12 @@ export const INITIAL_SETTINGS: AppSettings = {
   maxAttachmentMb: 2,
   breakStart: '12:00',
   breakEnd: '13:00',
-  workRules: [],
+  workRules: [
+    'Wajib memakai name tag peserta PKL selama berada di lingkungan kampus.',
+    'Dilarang merokok, bermain game, atau panggilan video pribadi saat jam kerja.',
+    'Berpakaian rapi, sopan, dan sesuai ketentuan seragam harian.',
+    'Menjaga kebersihan meja kerja dan mengikuti arahan pembimbing lapangan.',
+  ],
 };
 
 export const INITIAL_SCHOOL_SCHEDULES: SchoolSchedule[] = [
@@ -95,6 +100,66 @@ export const INITIAL_SCHOOL_SCHEDULES: SchoolSchedule[] = [
     notes: 'Gelombang 2',
     aliases: ['SMK Negeri 4 Tasikmalaya', 'SMKN 4 Tasikmalaya'],
   },
+  {
+    id: 'sch-6',
+    schoolName: 'SMK Negeri 1 Tasikmalaya',
+    wave: 1,
+    startDate: '2026-12-07',
+    endDate: '2027-04-07',
+    status: 'aktif',
+    notes: 'Gelombang 1',
+    aliases: ['SMKN 1 Tasikmalaya', 'SMK N 1 Tasikmalaya'],
+  },
+  {
+    id: 'sch-7',
+    schoolName: 'SMK Negeri 2 Tasikmalaya',
+    wave: 1,
+    startDate: '2026-12-07',
+    endDate: '2027-04-07',
+    status: 'aktif',
+    notes: 'Gelombang 1',
+    aliases: ['SMKN 2 Tasikmalaya', 'SMK N 2 Tasikmalaya'],
+  },
+  {
+    id: 'sch-8',
+    schoolName: 'SMK Negeri 3 Tasikmalaya',
+    wave: 1,
+    startDate: '2026-12-07',
+    endDate: '2027-04-07',
+    status: 'aktif',
+    notes: 'Gelombang 1',
+    aliases: ['SMKN 3 Tasikmalaya', 'SMK N 3 Tasikmalaya'],
+  },
+  {
+    id: 'sch-9',
+    schoolName: 'SMK YPC Tasikmalaya',
+    wave: 2,
+    startDate: '2027-01-11',
+    endDate: '2027-05-11',
+    status: 'aktif',
+    notes: 'Gelombang 2',
+    aliases: ['SMK YPC'],
+  },
+  {
+    id: 'sch-10',
+    schoolName: 'SMK Bhakti Kencana Tasikmalaya',
+    wave: 2,
+    startDate: '2027-01-11',
+    endDate: '2027-05-11',
+    status: 'aktif',
+    notes: 'Gelombang 2',
+    aliases: ['SMK Bhakti Kencana'],
+  },
+  {
+    id: 'sch-11',
+    schoolName: 'SMK Mujahidin Tasikmalaya',
+    wave: 2,
+    startDate: '2027-01-11',
+    endDate: '2027-05-11',
+    status: 'aktif',
+    notes: 'Gelombang 2',
+    aliases: ['SMK Mujahidin'],
+  },
 ];
 
 export const INITIAL_DAILY_UNIFORMS: DailyUniform[] = [
@@ -104,30 +169,35 @@ export const INITIAL_DAILY_UNIFORMS: DailyUniform[] = [
     label: 'Senin',
     uniform:
       'Kemeja putih, dasi hitam, celana/rok kain hitam (bukan jeans), kerudung hitam bagi perempuan, sepatu bebas',
+    notes: 'Wajib name tag, sepatu tertutup, dan rambut rapi.',
   },
   {
     id: 'uni-2',
     dayOfWeek: 2,
     label: 'Selasa',
     uniform: 'Seragam praktek sekolah dengan bawahan hitam atau abu-abu',
+    notes: 'Name tag wajib dipakai selama jam kerja.',
   },
   {
     id: 'uni-3',
     dayOfWeek: 3,
     label: 'Rabu',
     uniform: 'Baju batik (batik sekolah atau kemeja batik bebas)',
+    notes: 'Batik tidak boleh ketat atau transparan; name tag tetap dipakai.',
   },
   {
     id: 'uni-4',
     dayOfWeek: 4,
     label: 'Kamis',
     uniform: 'Pakaian kasual berkerah/rapi (bukan kaos oblong)',
+    notes: 'Kaos oblong, sandal, dan celana jeans tidak diperbolehkan.',
   },
   {
     id: 'uni-5',
     dayOfWeek: 5,
     label: 'Jumat',
     uniform: 'Baju koko/gamis untuk laki-laki, baju muslim untuk perempuan',
+    notes: 'Berpakaian sopan dan tetap memakai name tag.',
   },
 ];
 

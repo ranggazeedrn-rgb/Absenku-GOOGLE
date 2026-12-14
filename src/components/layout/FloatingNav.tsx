@@ -182,6 +182,7 @@ export function FloatingNav({
     'admin-peran',
     'admin-penempatan',
     'admin-angkatan',
+    'admin-jadwal-seragam',
     'admin-libur',
     'admin-pengaturan',
     'admin-backup',

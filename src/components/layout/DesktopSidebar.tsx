@@ -32,6 +32,7 @@ interface SidebarItem {
   label: string;
   Icon: typeof Home;
   permission?: PermissionKey;
+  alternativePermission?: PermissionKey;
   badgeCount?: number;
 }
 
@@ -112,9 +113,18 @@ export function DesktopSidebar({
   const masterDataRaw: SidebarItem[] = [
     { id: 'admin-penempatan', label: 'Penempatan', Icon: MapPin, permission: 'admin-penempatan' },
     { id: 'admin-angkatan', label: 'Angkatan PKL', Icon: GraduationCap, permission: 'admin-angkatan' },
+    {
+      id: 'admin-jadwal-seragam',
+      label: 'Jadwal & Seragam',
+      Icon: CalendarClock,
+      permission: 'admin-angkatan',
+      alternativePermission: 'admin-pengaturan',
+    },
     { id: 'admin-libur', label: 'Hari Libur', Icon: CalendarDays, permission: 'admin-libur' },
   ];
-  const masterData = masterDataRaw.filter((it) => can(it.permission));
+  const masterData = masterDataRaw.filter(
+    (it) => can(it.permission) || can(it.alternativePermission)
+  );
 
   const sistemRaw: SidebarItem[] = [
     {

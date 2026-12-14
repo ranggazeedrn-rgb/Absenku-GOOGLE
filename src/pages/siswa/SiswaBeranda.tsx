@@ -20,7 +20,10 @@ import {
 } from '../../utils/attendanceLogic.js';
 import { calculatePklProgress, scoreToGrade } from '../../utils/pklEvaluation.js';
 import { exportEvaluationPdf } from '../../utils/reportExport.js';
+import { findSchoolScheduleForOrigin, getSchedulePeriodStatus } from '../../utils/schoolSchedule.js';
 import { AvatarMenu } from '../../components/layout/TopHeader.js';
+import { UniformTodayCard } from '../../components/ui/UniformTodayCard.js';
+import { PklPeriodCard } from '../../components/ui/PklPeriodCard.js';
 
 export function SiswaBeranda({
   onOpenNotifications,
@@ -42,6 +45,9 @@ export function SiswaBeranda({
     leaves,
     evaluations,
     notifications,
+    schoolSchedules,
+    dailyUniforms,
+    settings,
     todayIso,
     showToast,
     synchronizedClock,
@@ -69,6 +75,16 @@ export function SiswaBeranda({
           (l.status === 'disetujui' || l.status === 'menunggu')
       ),
     [leaves, currentUser?.id, todayIso]
+  );
+
+  const mySchoolSchedule = useMemo(
+    () => findSchoolScheduleForOrigin(currentUser?.schoolOrigin, schoolSchedules),
+    [currentUser?.schoolOrigin, schoolSchedules]
+  );
+
+  const pklPeriodStatus = useMemo(
+    () => (mySchoolSchedule ? getSchedulePeriodStatus(mySchoolSchedule, todayIso) : null),
+    [mySchoolSchedule, todayIso]
   );
 
   const attendanceNudge = useMemo(() => {
@@ -259,7 +275,7 @@ export function SiswaBeranda({
         </div>
 
         {/* Attendance Reminder / Status Card */}
-        {attendanceNudge && (
+        {attendanceNudge && pklPeriodStatus !== 'akan-datang' && (
           <section
             aria-label="Pengingat dan status presensi hari ini"
             className={`w-full max-w-xl rounded-2xl border p-4 shadow-xs transition-all ${attendanceNudge.tone}`}
@@ -298,10 +314,29 @@ export function SiswaBeranda({
           </section>
         )}
 
+        {/* Uniform & PKL period widgets */}
+        <div className="w-full max-w-xl space-y-3">
+          <UniformTodayCard
+            uniforms={dailyUniforms}
+            todayIso={todayIso}
+            breakStart={settings.breakStart}
+            breakEnd={settings.breakEnd}
+            workRules={settings.workRules}
+          />
+          <PklPeriodCard
+            schoolName={currentUser?.schoolOrigin}
+            schedule={mySchoolSchedule}
+            fallbackStartDate={pklContext?.startDate}
+            fallbackEndDate={pklContext?.endDate}
+            todayIso={todayIso}
+            holidayDates={holidays.map((holiday) => holiday.date)}
+          />
+        </div>
+
         {/* Compact PKL Progress & Final Evaluation Cards */}
         {pklContext && (
           <div className="w-full max-w-xl space-y-3">
-            {pklContext.progress && pklContext.progress.totalWorkingDays > 0 && (
+            {pklContext.progress && pklContext.progress.totalWorkingDays > 0 && !mySchoolSchedule && (
               <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-800">

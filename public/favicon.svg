@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t-favicon">
+  <title id="t-favicon">AbsenKu</title>
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="#0a7a5a"/>
+  <!-- Simplified for 16px: thicker checkmark, no lower right foot detail -->
+  <path fill="#ffffff" d="M111.5 46 H144.5 L163.2 92.8 L139.4 116.6 L128 88 L80 208 H48 Z"/>
+  <path fill="#ffffff" d="M159.1 165.9 L182.9 142.1 L208 208 H176 Z"/>
+  <path fill="#6ee7b7" d="M84 110 L124 150 L192 82 L208 98 L124 182 L68 126 Z"/>
+</svg>

@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
 import { getEffectiveRoleName } from '../../utils/rbac.js';
-import { AbsenKuLogo } from '../ui/AbsenKuLogo.js';
+import { BrandLogo } from '../ui/BrandLogo.js';
 import { SMOOTH_EASE } from '../ui/MotionPrimitives.js';
 
 export function AvatarMenu({
@@ -149,7 +149,7 @@ export function TopHeader({
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="lg:hidden shrink-0">
-            <AbsenKuLogo size="sm" />
+            <BrandLogo variant="icon" size="sm" />
           </div>
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">{title}</h1>

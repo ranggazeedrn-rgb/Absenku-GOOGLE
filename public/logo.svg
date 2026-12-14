@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t-logo">
+  <title id="t-logo">AbsenKu — Sistem Absensi PKL Universitas Mayasari Bakti</title>
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="#0a7a5a"/>
+  <path fill="#ffffff" d="M111.5 46 H144.5 L163.2 92.8 L139.4 116.6 L128 88 L80 208 H48 Z"/>
+  <path fill="#ffffff" d="M159.1 165.9 L182.9 142.1 L208 208 H176 Z"/>
+  <path fill="#6ee7b7" d="M81.2 105.3 L124.0 148.1 L194.8 77.3 L213.2 95.7 L124.0 184.9 L62.8 123.7 Z"/>
+</svg>

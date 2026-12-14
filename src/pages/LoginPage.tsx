@@ -16,7 +16,7 @@ import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext.js';
 import { BottomSheet } from '../components/ui/BottomSheet.js';
 import { CampusBuildingVector } from '../components/ui/CampusBuildingVector.js';
-import { AbsenKuLogo } from '../components/ui/AbsenKuLogo.js';
+import { BrandLogo } from '../components/ui/BrandLogo.js';
 import { SMOOTH_EASE } from '../components/ui/MotionPrimitives.js';
 
 const DEMO_ACCOUNTS = [
@@ -240,17 +240,7 @@ export function LoginPage() {
         >
           {/* Top Brand Lockup */}
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3.5">
-              <AbsenKuLogo size="md" />
-              <div>
-                <span className="text-lg font-extrabold tracking-tight text-slate-900 block leading-none">
-                  AbsenKu
-                </span>
-                <span className="text-xs font-semibold text-brand-700 mt-1 block">
-                  Universitas Mayasari Bakti
-                </span>
-              </div>
-            </div>
+            <BrandLogo variant="full" size="md" showTagline />
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"
@@ -299,17 +289,7 @@ export function LoginPage() {
 
         <div className="max-w-md mx-auto space-y-2.5 relative z-10">
           <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5">
-              <AbsenKuLogo size="sm" />
-              <div>
-                <span className="text-base font-extrabold tracking-tight text-slate-900 block leading-none">
-                  AbsenKu
-                </span>
-                <span className="text-[11px] font-semibold text-brand-700 block mt-0.5">
-                  Universitas Mayasari Bakti
-                </span>
-              </div>
-            </div>
+            <BrandLogo variant="full" size="sm" showTagline />
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"

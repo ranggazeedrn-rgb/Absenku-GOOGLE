@@ -24,7 +24,7 @@ import { motion } from 'motion/react';
 import { useApp } from '../../context/AppContext.js';
 import type { PermissionKey, UserRole } from '../../types/absenku.js';
 import { getEffectiveRoleName } from '../../utils/rbac.js';
-import { AbsenKuLogo } from '../ui/AbsenKuLogo.js';
+import { BrandLogo } from '../ui/BrandLogo.js';
 import { SNAPPY_SPRING } from '../ui/MotionPrimitives.js';
 
 interface SidebarItem {
@@ -163,15 +163,7 @@ export function DesktopSidebar({
     >
       {/* Brand Lockup */}
       <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200/45 shrink-0">
-        <AbsenKuLogo size="sm" />
-        <div className="min-w-0">
-          <span className="text-base font-extrabold tracking-tight text-slate-900 block leading-none">
-            AbsenKu
-          </span>
-          <span className="text-[11px] font-semibold text-brand-700 mt-1 block truncate">
-            Universitas Mayasari Bakti
-          </span>
-        </div>
+        <BrandLogo variant="full" size="sm" showTagline />
       </div>
 
       {/* Primary Action for Siswa */}

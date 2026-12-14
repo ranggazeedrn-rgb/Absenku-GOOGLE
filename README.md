@@ -1,7 +1,10 @@
-<!-- Banner 1280×400 · sumber: docs/assets/readme/absenku-banner-dark.jpg -->
+<!-- Banner 1280×400 · sumber: docs/assets/readme/absenku-banner-dark.svg (dark) / absenku-banner-light.svg (light) -->
 <p align="center">
   <a href="https://absenku-rangga.vercel.app">
-    <img src="docs/assets/readme/absenku-banner-dark.jpg" alt="AbsenKu — Kehadiran, jurnal, dan izin PKL dalam satu tempat" width="100%" />
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/absenku-banner-dark.svg" />
+      <img src="docs/assets/readme/absenku-banner-light.svg" alt="AbsenKu — Kehadiran, jurnal, dan izin PKL dalam satu tempat" width="100%" />
+    </picture>
   </a>
 </p>
 

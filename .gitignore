@@ -8,3 +8,4 @@ coverage/
 !.env.example
 .neon
 .env.local
+ACCOUNT-LOGIN.md

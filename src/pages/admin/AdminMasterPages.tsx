@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.js';
-import type { Cohort, Holiday, Placement } from '../../types/absenku.js';
+import type { Cohort, Holiday, Placement, SchoolSchedule } from '../../types/absenku.js';
 import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
@@ -474,7 +474,15 @@ export function AdminAngkatan({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { cohorts, saveCohort, toggleCohortStatus, deleteCohort } = useApp();
+  const {
+    cohorts,
+    saveCohort,
+    toggleCohortStatus,
+    deleteCohort,
+    schoolSchedules,
+    saveSchoolSchedule,
+    deleteSchoolSchedule,
+  } = useApp();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'aktif' | 'arsip'>('all');
   const [formOpen, setFormOpen] = useState(false);
@@ -485,6 +493,26 @@ export function AdminAngkatan({
   const [endDate, setEndDate] = useState('2027-02-28');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<Cohort | null>(null);
+
+  const [scheduleFormOpen, setScheduleFormOpen] = useState(false);
+  const [scheduleEditId, setScheduleEditId] = useState<string | undefined>(undefined);
+  const [schoolName, setSchoolName] = useState('');
+  const [wave, setWave] = useState('1');
+  const [scheduleStart, setScheduleStart] = useState('2026-12-07');
+  const [scheduleEnd, setScheduleEnd] = useState('2027-04-07');
+  const [scheduleStatus, setScheduleStatus] = useState<SchoolSchedule['status']>('aktif');
+  const [scheduleNotes, setScheduleNotes] = useState('');
+  const [scheduleAliases, setScheduleAliases] = useState('');
+  const [scheduleErrors, setScheduleErrors] = useState<Record<string, string>>({});
+  const [scheduleDeleteTarget, setScheduleDeleteTarget] = useState<SchoolSchedule | null>(null);
+
+  const sortedSchedules = useMemo(
+    () =>
+      [...schoolSchedules].sort(
+        (a, b) => a.wave - b.wave || a.schoolName.localeCompare(b.schoolName)
+      ),
+    [schoolSchedules]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -537,6 +565,59 @@ export function AdminAngkatan({
       status: existing?.status ?? 'aktif',
     });
     setFormOpen(false);
+  };
+
+  const openAddSchedule = () => {
+    setScheduleEditId(undefined);
+    setSchoolName('');
+    setWave('1');
+    setScheduleStart('2026-12-07');
+    setScheduleEnd('2027-04-07');
+    setScheduleStatus('aktif');
+    setScheduleNotes('');
+    setScheduleAliases('');
+    setScheduleErrors({});
+    setScheduleFormOpen(true);
+  };
+
+  const openEditSchedule = (schedule: SchoolSchedule) => {
+    setScheduleEditId(schedule.id);
+    setSchoolName(schedule.schoolName);
+    setWave(String(schedule.wave));
+    setScheduleStart(schedule.startDate);
+    setScheduleEnd(schedule.endDate);
+    setScheduleStatus(schedule.status);
+    setScheduleNotes(schedule.notes ?? '');
+    setScheduleAliases(schedule.aliases.join(', '));
+    setScheduleErrors({});
+    setScheduleFormOpen(true);
+  };
+
+  const handleSaveSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextErr: Record<string, string> = {};
+    if (schoolName.trim().length < 3) nextErr.schoolName = 'Nama sekolah minimal 3 karakter.';
+    if (!scheduleStart || !scheduleEnd || scheduleEnd < scheduleStart) {
+      nextErr.date = 'Tanggal selesai tidak valid.';
+    }
+    if (Object.keys(nextErr).length > 0) {
+      setScheduleErrors(nextErr);
+      return;
+    }
+    saveSchoolSchedule({
+      id: scheduleEditId,
+      schoolName: schoolName.trim(),
+      wave: Number(wave) || 1,
+      startDate: scheduleStart,
+      endDate: scheduleEnd,
+      status: scheduleStatus,
+      notes: scheduleNotes.trim() || undefined,
+      aliases: scheduleAliases
+        .split(',')
+        .map((alias) => alias.trim())
+        .filter(Boolean),
+    });
+    setScheduleFormOpen(false);
   };
 
   return (
@@ -636,6 +717,79 @@ export function AdminAngkatan({
             ))}
           </div>
         )}
+
+        <section className="bg-white rounded-2xl shadow-xs border border-slate-200/70 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 inline-flex items-center gap-2">
+                <CalendarDays className="w-4 h-4 text-brand-600" aria-hidden="true" />
+                Jadwal PKL per Sekolah
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Tanggal mulai dan selesai PKL bisa berbeda untuk setiap sekolah dan gelombang.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddSchedule}
+              className="min-h-[44px] px-3.5 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 text-xs font-semibold inline-flex items-center justify-center gap-2"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              Tambah Jadwal
+            </button>
+          </div>
+
+          {sortedSchedules.length === 0 ? (
+            <p className="text-xs text-slate-500">Belum ada jadwal sekolah yang tercatat.</p>
+          ) : (
+            <div className="space-y-3">
+              {sortedSchedules.map((schedule) => (
+                <div
+                  key={schedule.id}
+                  className="rounded-xl border border-slate-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-brand-700 bg-brand-50 border border-brand-100 rounded-full px-2 py-0.5">
+                        Gelombang {schedule.wave}
+                      </span>
+                      <h3 className="text-sm font-bold text-slate-900">{schedule.schoolName}</h3>
+                      <StatusBadge status={schedule.status} size="xs" />
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                      {formatIndonesianDate(schedule.startDate)} –{' '}
+                      {formatIndonesianDate(schedule.endDate)}
+                    </p>
+                    {schedule.notes && (
+                      <p className="text-xs text-slate-500 mt-0.5">{schedule.notes}</p>
+                    )}
+                    {schedule.aliases.length > 0 && (
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Alias: {schedule.aliases.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditSchedule(schedule)}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScheduleDeleteTarget(schedule)}
+                      className="min-h-[44px] px-3 rounded-xl border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
 
       <BottomSheet
@@ -714,6 +868,158 @@ export function AdminAngkatan({
         }}
         title="Hapus Angkatan?"
         description={`Angkatan ${deleteTarget?.name ?? ''} akan dihapus dari daftar.`}
+        confirmLabel="Ya, Hapus"
+      />
+
+      <BottomSheet
+        open={scheduleFormOpen}
+        onClose={() => setScheduleFormOpen(false)}
+        title={scheduleEditId ? 'Edit Jadwal Sekolah' : 'Tambah Jadwal Sekolah'}
+      >
+        <form onSubmit={handleSaveSchedule} className="space-y-3.5">
+          <div>
+            <label
+              htmlFor="sch-school"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Nama Sekolah
+            </label>
+            <input
+              id="sch-school"
+              type="text"
+              value={schoolName}
+              onChange={(e) => setSchoolName(e.target.value)}
+              placeholder="Contoh: SMK Negeri 4 Tasikmalaya"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+            />
+            {scheduleErrors.schoolName && (
+              <p className="text-xs text-rose-600 mt-1">{scheduleErrors.schoolName}</p>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="sch-wave"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Gelombang
+              </label>
+              <select
+                id="sch-wave"
+                value={wave}
+                onChange={(e) => setWave(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              >
+                <option value="1">Gelombang 1</option>
+                <option value="2">Gelombang 2</option>
+                <option value="3">Gelombang 3</option>
+                <option value="4">Gelombang 4</option>
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="sch-status"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Status
+              </label>
+              <select
+                id="sch-status"
+                value={scheduleStatus}
+                onChange={(e) => setScheduleStatus(e.target.value as SchoolSchedule['status'])}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              >
+                <option value="aktif">Aktif</option>
+                <option value="selesai">Selesai</option>
+                <option value="arsip">Arsip</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="sch-start"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Mulai
+              </label>
+              <input
+                id="sch-start"
+                type="date"
+                value={scheduleStart}
+                onChange={(e) => setScheduleStart(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="sch-end"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Selesai
+              </label>
+              <input
+                id="sch-end"
+                type="date"
+                value={scheduleEnd}
+                onChange={(e) => setScheduleEnd(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+          </div>
+          {scheduleErrors.date && <p className="text-xs text-rose-600">{scheduleErrors.date}</p>}
+          <div>
+            <label
+              htmlFor="sch-notes"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Catatan
+            </label>
+            <input
+              id="sch-notes"
+              type="text"
+              value={scheduleNotes}
+              onChange={(e) => setScheduleNotes(e.target.value)}
+              placeholder="Opsional, misal: gelombang pagi"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="sch-aliases"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Alias Nama Sekolah (pisahkan dengan koma)
+            </label>
+            <input
+              id="sch-aliases"
+              type="text"
+              value={scheduleAliases}
+              onChange={(e) => setScheduleAliases(e.target.value)}
+              placeholder="SMK Negeri 4 Tasikmalaya, SMKN 4"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Dipakai agar variasi nama sekolah pada data siswa tetap terhubung ke jadwal ini.
+            </p>
+          </div>
+          <button
+            type="submit"
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold"
+          >
+            Simpan Jadwal
+          </button>
+        </form>
+      </BottomSheet>
+
+      <Dialog
+        open={Boolean(scheduleDeleteTarget)}
+        onClose={() => setScheduleDeleteTarget(null)}
+        onConfirm={() => {
+          if (scheduleDeleteTarget) deleteSchoolSchedule(scheduleDeleteTarget.id);
+        }}
+        title="Hapus Jadwal Sekolah?"
+        description={`Jadwal PKL ${scheduleDeleteTarget?.schoolName ?? ''} akan dihapus dari daftar.`}
         confirmLabel="Ya, Hapus"
       />
     </div>

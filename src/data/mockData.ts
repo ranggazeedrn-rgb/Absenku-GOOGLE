@@ -4,11 +4,13 @@ import type {
   AttendanceRecord,
   AuditLogEntry,
   Cohort,
+  DailyUniform,
   Holiday,
   JournalEntry,
   LeaveRequest,
   Placement,
   PklLocation,
+  SchoolSchedule,
   User,
 } from '../types/absenku.js';
 import { getWibTimeParts } from '../utils/attendanceLogic.js';
@@ -37,7 +39,97 @@ export const INITIAL_SETTINGS: AppSettings = {
   defaultWorkEnd: '16:00',
   defaultToleranceMinutes: 15,
   maxAttachmentMb: 2,
+  breakStart: '12:00',
+  breakEnd: '13:00',
+  workRules: [],
 };
+
+export const INITIAL_SCHOOL_SCHEDULES: SchoolSchedule[] = [
+  {
+    id: 'sch-1',
+    schoolName: 'SMK Muhammadiyah',
+    wave: 1,
+    startDate: '2026-12-07',
+    endDate: '2027-04-07',
+    status: 'aktif',
+    notes: 'Gelombang 1',
+    aliases: ['SMK Muhammadiyah Tasikmalaya', 'SMK Muhammadiyah Kota Tasikmalaya'],
+  },
+  {
+    id: 'sch-2',
+    schoolName: 'SMK Bantar Kalong',
+    wave: 1,
+    startDate: '2026-12-07',
+    endDate: '2027-04-07',
+    status: 'aktif',
+    notes: 'Gelombang 1',
+    aliases: [],
+  },
+  {
+    id: 'sch-3',
+    schoolName: 'SMK Al-Khoiriyah',
+    wave: 1,
+    startDate: '2026-12-07',
+    endDate: '2027-04-07',
+    status: 'aktif',
+    notes: 'Gelombang 1',
+    aliases: [],
+  },
+  {
+    id: 'sch-4',
+    schoolName: 'SMK Cipatujah',
+    wave: 2,
+    startDate: '2027-01-11',
+    endDate: '2027-05-11',
+    status: 'aktif',
+    notes: 'Gelombang 2',
+    aliases: [],
+  },
+  {
+    id: 'sch-5',
+    schoolName: 'SMKN 4',
+    wave: 2,
+    startDate: '2027-01-11',
+    endDate: '2027-05-11',
+    status: 'aktif',
+    notes: 'Gelombang 2',
+    aliases: ['SMK Negeri 4 Tasikmalaya', 'SMKN 4 Tasikmalaya'],
+  },
+];
+
+export const INITIAL_DAILY_UNIFORMS: DailyUniform[] = [
+  {
+    id: 'uni-1',
+    dayOfWeek: 1,
+    label: 'Senin',
+    uniform:
+      'Kemeja putih, dasi hitam, celana/rok kain hitam (bukan jeans), kerudung hitam bagi perempuan, sepatu bebas',
+  },
+  {
+    id: 'uni-2',
+    dayOfWeek: 2,
+    label: 'Selasa',
+    uniform: 'Seragam praktek sekolah dengan bawahan hitam atau abu-abu',
+  },
+  {
+    id: 'uni-3',
+    dayOfWeek: 3,
+    label: 'Rabu',
+    uniform: 'Baju batik (batik sekolah atau kemeja batik bebas)',
+  },
+  {
+    id: 'uni-4',
+    dayOfWeek: 4,
+    label: 'Kamis',
+    uniform: 'Pakaian kasual berkerah/rapi (bukan kaos oblong)',
+  },
+  {
+    id: 'uni-5',
+    dayOfWeek: 5,
+    label: 'Jumat',
+    uniform: 'Baju koko/gamis untuk laki-laki, baju muslim untuk perempuan',
+  },
+];
 
 export const INITIAL_COHORTS: Cohort[] = [
   {

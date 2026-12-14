@@ -8,6 +8,7 @@ import type {
   AuditLogEntry,
   Cohort,
   CustomRole,
+  DailyUniform,
   Holiday,
   JournalEntry,
   LeaveRequest,
@@ -18,6 +19,7 @@ import type {
   Placement,
   PklLocation,
   QrDurationMode,
+  SchoolSchedule,
   ToastItem,
   UnitQrTokenItem,
   User,
@@ -72,6 +74,8 @@ interface BootstrapPayload {
   users: User[];
   locations: PklLocation[];
   cohorts: Cohort[];
+  schoolSchedules: SchoolSchedule[];
+  dailyUniforms: DailyUniform[];
   placements: Placement[];
   holidays: Holiday[];
   attendance: AttendanceRecord[];
@@ -93,6 +97,8 @@ interface AppContextValue {
   users: User[];
   locations: PklLocation[];
   cohorts: Cohort[];
+  schoolSchedules: SchoolSchedule[];
+  dailyUniforms: DailyUniform[];
   placements: Placement[];
   holidays: Holiday[];
   attendance: AttendanceRecord[];
@@ -257,6 +263,12 @@ interface AppContextValue {
   toggleCohortStatus: (cohId: string) => Promise<void>;
   deleteCohort: (cohId: string) => Promise<void>;
 
+  saveSchoolSchedule: (input: Omit<SchoolSchedule, 'id'> & { id?: string }) => Promise<void>;
+  deleteSchoolSchedule: (scheduleId: string) => Promise<void>;
+  updateDailyUniforms: (
+    items: Array<Omit<DailyUniform, 'id'> & { id?: string }>
+  ) => Promise<void>;
+
   saveHoliday: (hol: Omit<Holiday, 'id'> & { id?: string }) => Promise<void>;
   deleteHoliday: (holId: string) => Promise<void>;
 
@@ -291,6 +303,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [users, setUsers] = useState<User[]>([]);
   const [locations, setLocations] = useState<PklLocation[]>([]);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  const [schoolSchedules, setSchoolSchedules] = useState<SchoolSchedule[]>([]);
+  const [dailyUniforms, setDailyUniforms] = useState<DailyUniform[]>([]);
   const [placements, setPlacements] = useState<Placement[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
@@ -416,6 +430,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setUsers(data.users);
       setLocations(data.locations);
       setCohorts(data.cohorts);
+      setSchoolSchedules(Array.isArray(data.schoolSchedules) ? data.schoolSchedules : []);
+      setDailyUniforms(Array.isArray(data.dailyUniforms) ? data.dailyUniforms : []);
       setPlacements(data.placements);
       setHolidays(data.holidays);
       setAttendance(data.attendance);
@@ -1058,6 +1074,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [apiFetch, cohorts, refreshBootstrap, showToast]
   );
 
+  const saveSchoolSchedule: AppContextValue['saveSchoolSchedule'] = useCallback(
+    async (input) => {
+      try {
+        await apiFetch('/api/admin/school-schedules', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        await refreshBootstrap();
+        showToast(
+          input.id
+            ? `Jadwal PKL ${input.schoolName} berhasil diperbarui.`
+            : `Jadwal PKL ${input.schoolName} berhasil ditambahkan.`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan jadwal PKL.', 'error');
+      }
+    },
+    [apiFetch, refreshBootstrap, showToast]
+  );
+
+  const deleteSchoolSchedule = useCallback(
+    async (scheduleId: string) => {
+      try {
+        const target = schoolSchedules.find((s) => s.id === scheduleId);
+        await apiFetch(`/api/admin/school-schedules/${encodeURIComponent(scheduleId)}`, {
+          method: 'DELETE',
+        });
+        await refreshBootstrap();
+        if (target) showToast(`Jadwal PKL ${target.schoolName} dihapus.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menghapus jadwal PKL.', 'error');
+      }
+    },
+    [apiFetch, schoolSchedules, refreshBootstrap, showToast]
+  );
+
+  const updateDailyUniforms: AppContextValue['updateDailyUniforms'] = useCallback(
+    async (items) => {
+      try {
+        await apiFetch('/api/admin/daily-uniforms', {
+          method: 'PUT',
+          body: JSON.stringify({ items }),
+        });
+        await refreshBootstrap();
+        showToast('Ketentuan seragam harian berhasil disimpan.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan seragam harian.', 'error');
+      }
+    },
+    [apiFetch, refreshBootstrap, showToast]
+  );
+
   const saveHoliday: AppContextValue['saveHoliday'] = useCallback(
     async (input) => {
       try {
@@ -1504,6 +1572,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         users,
         locations,
         cohorts,
+        schoolSchedules,
+        dailyUniforms,
         placements,
         holidays,
         attendance,
@@ -1571,6 +1641,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         saveCohort,
         toggleCohortStatus,
         deleteCohort,
+        saveSchoolSchedule,
+        deleteSchoolSchedule,
+        updateDailyUniforms,
         saveHoliday,
         deleteHoliday,
         updateSettings,

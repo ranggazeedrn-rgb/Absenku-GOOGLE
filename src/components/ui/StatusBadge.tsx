@@ -19,6 +19,7 @@ type AnyStatus =
   | 'dibatalkan'
   | 'aktif'
   | 'nonaktif'
+  | 'selesai'
   | 'arsip'
   | 'belum';
 
@@ -93,6 +94,11 @@ const STATUS_MAP: Record<AnyStatus, StatusConfig> = {
     label: 'Nonaktif',
     classes: 'bg-slate-100 text-slate-700 border-slate-200',
     Icon: Ban,
+  },
+  selesai: {
+    label: 'Selesai',
+    classes: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    Icon: CheckCircle2,
   },
   arsip: {
     label: 'Arsip',

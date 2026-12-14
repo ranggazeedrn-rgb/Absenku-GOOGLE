@@ -129,6 +129,27 @@ export interface Cohort {
   status: 'aktif' | 'arsip';
 }
 
+export type SchoolScheduleStatus = 'aktif' | 'selesai' | 'arsip';
+
+export interface SchoolSchedule {
+  id: string;
+  schoolName: string;
+  wave: number;
+  startDate: string;
+  endDate: string;
+  status: SchoolScheduleStatus;
+  notes?: string;
+  aliases: string[];
+}
+
+export interface DailyUniform {
+  id: string;
+  dayOfWeek: number;
+  label: string;
+  uniform: string;
+  notes?: string;
+}
+
 export interface Placement {
   id: string;
   studentId: string;
@@ -254,6 +275,9 @@ export interface AppSettings {
   maxAttachmentMb: number;
   requireGeofence?: boolean;
   requireDynamicQr?: boolean;
+  breakStart: string;
+  breakEnd: string;
+  workRules: string[];
 }
 
 export interface ToastItem {

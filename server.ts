@@ -19,6 +19,7 @@ import {
   adminDeleteLocation,
   adminDeletePlacement,
   adminDeleteRole,
+  adminDeleteSchoolSchedule,
   adminDeleteUser,
   adminImportUsersBatch,
   adminResolvePasswordReset,
@@ -27,12 +28,14 @@ import {
   adminSaveLocation,
   adminSavePlacement,
   adminSaveRole,
+  adminSaveSchoolSchedule,
   adminSaveUser,
   adminToggleCohortStatus,
   adminToggleLocationActive,
   adminTogglePlacementActive,
   adminToggleRoleActive,
   adminToggleUserActive,
+  adminUpdateDailyUniforms,
   adminUpdateSettings,
   adminUpdateUserAccess,
   authenticateWithCredentials,
@@ -1078,6 +1081,79 @@ app.delete(
 );
 
 app.post(
+  '/api/admin/school-schedules',
+  requireAuth,
+  requirePermission('admin-angkatan'),
+  async (req: AuthRequest, res) => {
+    try {
+      const body = req.body ?? {};
+      const status =
+        body.status === 'selesai' || body.status === 'arsip' ? body.status : 'aktif';
+      const saved = await adminSaveSchoolSchedule(req.authUser!, {
+        id: typeof body.id === 'string' && body.id.trim() ? body.id : undefined,
+        schoolName: String(body.schoolName ?? ''),
+        wave: Number(body.wave ?? 1),
+        startDate: String(body.startDate ?? ''),
+        endDate: String(body.endDate ?? ''),
+        status,
+        notes: typeof body.notes === 'string' ? body.notes : undefined,
+        aliases: Array.isArray(body.aliases)
+          ? body.aliases.map((alias: unknown) => String(alias))
+          : [],
+      });
+      res.json({ schedule: saved });
+    } catch (error) {
+      console.error('Admin save school schedule failed:', error);
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan jadwal PKL per sekolah.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/school-schedules/:id',
+  requireAuth,
+  requirePermission('admin-angkatan'),
+  async (req: AuthRequest, res) => {
+    try {
+      await adminDeleteSchoolSchedule(req.authUser!, String(req.params.id));
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Admin delete school schedule failed:', error);
+      const mapped = mapDatabaseError(error, 'Gagal menghapus jadwal PKL per sekolah.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
+    }
+  }
+);
+
+app.put(
+  '/api/admin/daily-uniforms',
+  requireAuth,
+  requirePermission('admin-pengaturan'),
+  async (req: AuthRequest, res) => {
+    try {
+      const body = req.body ?? {};
+      const items: Record<string, unknown>[] = Array.isArray(body.items) ? body.items : [];
+      const saved = await adminUpdateDailyUniforms(
+        req.authUser!,
+        items.map((item) => ({
+          id: typeof item['id'] === 'string' ? item['id'] : undefined,
+          dayOfWeek: Number(item['dayOfWeek'] ?? 0),
+          label: String(item['label'] ?? ''),
+          uniform: String(item['uniform'] ?? ''),
+          notes: typeof item['notes'] === 'string' ? item['notes'] : undefined,
+        }))
+      );
+      res.json({ dailyUniforms: saved });
+    } catch (error) {
+      console.error('Admin update daily uniforms failed:', error);
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan ketentuan seragam harian.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
+    }
+  }
+);
+
+app.post(
   '/api/admin/holidays',
   requireAuth,
   requirePermission('admin-libur'),
@@ -1128,6 +1204,11 @@ app.put(
         maxAttachmentMb: Number(body.maxAttachmentMb ?? 2),
         requireGeofence: Boolean(body.requireGeofence),
         requireDynamicQr: Boolean(body.requireDynamicQr),
+        breakStart: String(body.breakStart ?? '12:00'),
+        breakEnd: String(body.breakEnd ?? '13:00'),
+        workRules: Array.isArray(body.workRules)
+          ? body.workRules.map((rule: unknown) => String(rule))
+          : [],
       });
       res.json({ settings: saved });
     } catch (error) {

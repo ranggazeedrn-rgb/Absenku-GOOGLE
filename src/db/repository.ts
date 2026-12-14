@@ -7,6 +7,7 @@ import {
   attendanceRecords,
   auditLogs,
   cohorts,
+  dailyUniforms,
   fileAttachments,
   holidays,
   journals,
@@ -16,14 +17,17 @@ import {
   pklEvaluations,
   placements,
   roles,
+  schoolSchedules,
   unitQrTokens,
   users,
   workUnits,
 } from './schema.js';
 import {
   INITIAL_COHORTS,
+  INITIAL_DAILY_UNIFORMS,
   INITIAL_HOLIDAYS,
   INITIAL_LOCATIONS,
+  INITIAL_SCHOOL_SCHEDULES,
   INITIAL_SETTINGS,
   createInitialAttendance,
   createInitialAuditLogs,
@@ -74,6 +78,7 @@ import type {
   AuditLogEntry,
   Cohort,
   CustomRole,
+  DailyUniform,
   Holiday,
   JournalEntry,
   LeaveRequest,
@@ -84,6 +89,8 @@ import type {
   Placement,
   PklLocation,
   QrDurationMode,
+  SchoolSchedule,
+  SchoolScheduleStatus,
   UnitQrTokenItem,
   User,
   UserRole,
@@ -107,6 +114,70 @@ function makeInitials(name: string): string {
   if (parts.length === 0) return 'UM';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+const SCHOOL_SCHEDULE_STATUSES: SchoolScheduleStatus[] = ['aktif', 'selesai', 'arsip'];
+const DAY_LABELS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat'];
+
+function sanitizeIsoDate(value: unknown, label: string): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    throw new RepositoryError(400, `Format ${label} harus YYYY-MM-DD.`);
+  }
+  return raw;
+}
+
+function sanitizeClock(value: unknown, fallback: string): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(raw) ? raw : fallback;
+}
+
+function sanitizeWorkRules(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter((item) => item.length > 0)
+    .slice(0, 20)
+    .map((item) => item.slice(0, 240));
+}
+
+function normalizeSchoolName(value: string): string {
+  return value
+    .toUpperCase()
+    .replace(/\bKABUPATEN\b|\bKAB\.?\b/g, ' ')
+    .replace(/\bKOTA\b/g, ' ')
+    .replace(/\bTASIKMALAYA\b/g, ' ')
+    .replace(/\bNEGERI\b/g, 'N')
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\bSMK N\b/g, 'SMKN');
+}
+
+function toSchoolSchedule(row: typeof schoolSchedules.$inferSelect): SchoolSchedule {
+  const status = SCHOOL_SCHEDULE_STATUSES.includes(row.status as SchoolScheduleStatus)
+    ? (row.status as SchoolScheduleStatus)
+    : 'aktif';
+  return {
+    id: row.id,
+    schoolName: row.schoolName,
+    wave: row.wave,
+    startDate: row.startDate,
+    endDate: row.endDate,
+    status,
+    notes: row.notes ?? undefined,
+    aliases: Array.isArray(row.aliases) ? row.aliases : [],
+  };
+}
+
+function toDailyUniform(row: typeof dailyUniforms.$inferSelect): DailyUniform {
+  return {
+    id: row.id,
+    dayOfWeek: row.dayOfWeek,
+    label: row.label,
+    uniform: row.uniform,
+    notes: row.notes ?? undefined,
+  };
 }
 
 function sanitizePermissionKeys(keys: unknown): PermissionKey[] {
@@ -229,17 +300,28 @@ export async function ensureExtendedSchema(): Promise<void> {
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'attendance_records'
-              AND column_name IN ('check_in_lat', 'check_in_lng', 'distance_meters', 'verification_method')) AS att_cols
+              AND column_name IN ('check_in_lat', 'check_in_lng', 'distance_meters', 'verification_method')) AS att_cols,
+          (SELECT count(*)::int FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name IN ('school_schedules', 'daily_uniforms')) AS schedule_tables,
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'app_settings'
+              AND column_name IN ('break_start', 'break_end', 'work_rules')) AS schedule_cols
       `);
       const row = (checkRes.rows?.[0] ?? {}) as {
         extra_tables?: number;
         setting_cols?: number;
         att_cols?: number;
+        schedule_tables?: number;
+        schedule_cols?: number;
       };
       if (
         Number(row.extra_tables ?? 0) >= 4 &&
         Number(row.setting_cols ?? 0) >= 2 &&
-        Number(row.att_cols ?? 0) >= 4
+        Number(row.att_cols ?? 0) >= 4 &&
+        Number(row.schedule_tables ?? 0) >= 2 &&
+        Number(row.schedule_cols ?? 0) >= 3
       ) {
         return;
       }
@@ -314,6 +396,38 @@ export async function ensureExtendedSchema(): Promise<void> {
           created_at timestamp DEFAULT now()
         )
       `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS school_schedules (
+          id text PRIMARY KEY,
+          school_name text NOT NULL,
+          wave integer NOT NULL CHECK (wave BETWEEN 1 AND 4),
+          start_date text NOT NULL CHECK (start_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+          end_date text NOT NULL CHECK (end_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+          status text NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif', 'selesai', 'arsip')),
+          notes text,
+          aliases jsonb NOT NULL DEFAULT '[]'::jsonb,
+          CONSTRAINT school_schedules_date_order CHECK (start_date <= end_date)
+        )
+      `);
+      await db.execute(sql`
+        CREATE UNIQUE INDEX IF NOT EXISTS school_schedules_name_wave_uq
+          ON school_schedules (school_name, wave)
+      `);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS daily_uniforms (
+          id text PRIMARY KEY,
+          day_of_week integer NOT NULL UNIQUE CHECK (day_of_week BETWEEN 1 AND 5),
+          label text NOT NULL,
+          uniform text NOT NULL,
+          notes text
+        )
+      `);
+      await db.execute(sql`
+        ALTER TABLE app_settings
+          ADD COLUMN IF NOT EXISTS break_start text NOT NULL DEFAULT '12:00',
+          ADD COLUMN IF NOT EXISTS break_end text NOT NULL DEFAULT '13:00',
+          ADD COLUMN IF NOT EXISTS work_rules jsonb NOT NULL DEFAULT '[]'::jsonb
+      `);
     } catch (error) {
       schemaExtrasPromise = null;
       throw wrapDbError('ensureExtendedSchema', error);
@@ -355,6 +469,8 @@ export async function ensureDatabaseSeeded(): Promise<void> {
 
         await tx.insert(workUnits).values(INITIAL_LOCATIONS);
         await tx.insert(cohorts).values(INITIAL_COHORTS);
+        await tx.insert(schoolSchedules).values(INITIAL_SCHOOL_SCHEDULES);
+        await tx.insert(dailyUniforms).values(INITIAL_DAILY_UNIFORMS);
         await tx.insert(holidays).values(INITIAL_HOLIDAYS);
 
         await tx.insert(users).values(
@@ -595,6 +711,8 @@ export async function getBootstrapForUser(authUser: User) {
     const [
       allLocations,
       allCohorts,
+      allSchoolSchedules,
+      allDailyUniforms,
       allHolidays,
       settingsRows,
       allUsersRows,
@@ -609,6 +727,8 @@ export async function getBootstrapForUser(authUser: User) {
     ] = await Promise.all([
       db.select().from(workUnits),
       db.select().from(cohorts),
+      db.select().from(schoolSchedules),
+      db.select().from(dailyUniforms),
       db.select().from(holidays),
       db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1),
       db.select().from(users),
@@ -638,6 +758,9 @@ export async function getBootstrapForUser(authUser: User) {
           maxAttachmentMb: settingsRows[0].maxAttachmentMb,
           requireGeofence: Boolean(settingsRows[0].requireGeofence),
           requireDynamicQr: Boolean(settingsRows[0].requireDynamicQr),
+          breakStart: settingsRows[0].breakStart ?? '12:00',
+          breakEnd: settingsRows[0].breakEnd ?? '13:00',
+          workRules: Array.isArray(settingsRows[0].workRules) ? settingsRows[0].workRules : [],
         }
       : { ...INITIAL_SETTINGS, requireGeofence: false, requireDynamicQr: false };
 
@@ -755,6 +878,8 @@ export async function getBootstrapForUser(authUser: User) {
       users: scopedUsers,
       locations: allLocations as PklLocation[],
       cohorts: allCohorts as Cohort[],
+      schoolSchedules: allSchoolSchedules.map(toSchoolSchedule),
+      dailyUniforms: allDailyUniforms.map(toDailyUniform),
       placements: scopedPlacements,
       holidays: allHolidays as Holiday[],
       attendance: scopedAttendance.map((a) => ({
@@ -2077,6 +2202,9 @@ export async function adminUpdateSettings(actor: User, next: AppSettings): Promi
       maxAttachmentMb: Number(next.maxAttachmentMb) || 2,
       requireGeofence: Boolean(next.requireGeofence),
       requireDynamicQr: Boolean(next.requireDynamicQr),
+      breakStart: sanitizeClock(next.breakStart, '12:00'),
+      breakEnd: sanitizeClock(next.breakEnd, '13:00'),
+      workRules: sanitizeWorkRules(next.workRules),
     };
     await db
       .insert(appSettings)
@@ -2097,6 +2225,158 @@ export async function adminUpdateSettings(actor: User, next: AppSettings): Promi
   } catch (error) {
     throw wrapDbError('adminUpdateSettings', error);
   }
+}
+
+export async function adminSaveSchoolSchedule(
+  actor: User,
+  input: Omit<SchoolSchedule, 'id'> & { id?: string }
+): Promise<SchoolSchedule> {
+  try {
+    const schoolName = input.schoolName.trim();
+    if (schoolName.length < 3) {
+      throw new RepositoryError(400, 'Nama sekolah minimal 3 karakter.');
+    }
+    const wave = Number(input.wave);
+    if (!Number.isInteger(wave) || wave < 1 || wave > 4) {
+      throw new RepositoryError(400, 'Gelombang PKL harus bernilai 1 sampai 4.');
+    }
+    const startDate = sanitizeIsoDate(input.startDate, 'tanggal mulai');
+    const endDate = sanitizeIsoDate(input.endDate, 'tanggal selesai');
+    if (endDate < startDate) {
+      throw new RepositoryError(400, 'Tanggal selesai tidak boleh sebelum tanggal mulai.');
+    }
+    const status = SCHOOL_SCHEDULE_STATUSES.includes(input.status) ? input.status : 'aktif';
+    const aliases = Array.from(
+      new Set(
+        (Array.isArray(input.aliases) ? input.aliases : [])
+          .map((alias) => alias.trim())
+          .filter(
+            (alias) => alias.length > 0 && alias.toLowerCase() !== schoolName.toLowerCase()
+          )
+      )
+    )
+      .slice(0, 10)
+      .map((alias) => alias.slice(0, 160));
+    const payload = {
+      schoolName,
+      wave,
+      startDate,
+      endDate,
+      status,
+      notes: input.notes?.trim() || null,
+      aliases,
+    };
+    if (input.id) {
+      const updated = await db
+        .update(schoolSchedules)
+        .set(payload)
+        .where(eq(schoolSchedules.id, input.id))
+        .returning();
+      if (!updated[0]) {
+        throw new RepositoryError(404, 'Jadwal PKL tidak ditemukan.');
+      }
+      await insertAuditLog(
+        actor,
+        'Perbarui Jadwal PKL',
+        schoolName,
+        `Gelombang ${wave} · ${startDate} s.d. ${endDate}`
+      );
+      return toSchoolSchedule(updated[0]);
+    }
+    const inserted = await db
+      .insert(schoolSchedules)
+      .values({ id: `sch-${Date.now()}`, ...payload })
+      .returning();
+    await insertAuditLog(
+      actor,
+      'Tambah Jadwal PKL',
+      schoolName,
+      `Gelombang ${wave} · ${startDate} s.d. ${endDate}`
+    );
+    return toSchoolSchedule(inserted[0]);
+  } catch (error) {
+    throw wrapDbError('adminSaveSchoolSchedule', error);
+  }
+}
+
+export async function adminDeleteSchoolSchedule(actor: User, scheduleId: string): Promise<void> {
+  try {
+    const rows = await db
+      .select()
+      .from(schoolSchedules)
+      .where(eq(schoolSchedules.id, scheduleId))
+      .limit(1);
+    const target = rows[0];
+    if (!target) return;
+    await db.delete(schoolSchedules).where(eq(schoolSchedules.id, scheduleId));
+    await insertAuditLog(actor, 'Hapus Jadwal PKL', target.schoolName, `Gelombang ${target.wave}`);
+  } catch (error) {
+    throw wrapDbError('adminDeleteSchoolSchedule', error);
+  }
+}
+
+export async function adminUpdateDailyUniforms(
+  actor: User,
+  items: Array<Omit<DailyUniform, 'id'> & { id?: string }>
+): Promise<DailyUniform[]> {
+  try {
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new RepositoryError(400, 'Minimal satu ketentuan seragam harus dikirim.');
+    }
+    const payload = items.map((item) => {
+      const dayOfWeek = Number(item.dayOfWeek);
+      if (!Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 5) {
+        throw new RepositoryError(400, 'Hari seragam harus 1 (Senin) sampai 5 (Jumat).');
+      }
+      const uniform = item.uniform.trim();
+      if (uniform.length < 3) {
+        throw new RepositoryError(400, 'Ketentuan seragam minimal 3 karakter.');
+      }
+      return {
+        id: item.id?.trim() || `uni-${dayOfWeek}`,
+        dayOfWeek,
+        label: item.label?.trim() || DAY_LABELS[dayOfWeek - 1] || `Hari ${dayOfWeek}`,
+        uniform: uniform.slice(0, 400),
+        notes: item.notes?.trim() || null,
+      };
+    });
+    for (const row of payload) {
+      await db
+        .insert(dailyUniforms)
+        .values(row)
+        .onConflictDoUpdate({
+          target: dailyUniforms.dayOfWeek,
+          set: { label: row.label, uniform: row.uniform, notes: row.notes },
+        });
+    }
+    await insertAuditLog(
+      actor,
+      'Perbarui Seragam Harian',
+      'Ketentuan Seragam & Jam Kerja',
+      `${payload.length} hari diperbarui`
+    );
+    const rows = await db.select().from(dailyUniforms);
+    return rows.sort((a, b) => a.dayOfWeek - b.dayOfWeek).map(toDailyUniform);
+  } catch (error) {
+    throw wrapDbError('adminUpdateDailyUniforms', error);
+  }
+}
+
+export function resolveSchoolScheduleForOrigin(
+  schoolOrigin: string | undefined,
+  schedules: SchoolSchedule[]
+): SchoolSchedule | undefined {
+  const origin = schoolOrigin?.trim();
+  if (!origin) return undefined;
+  const key = normalizeSchoolName(origin);
+  if (!key) return undefined;
+  return schedules.find(
+    (schedule) =>
+      schedule.status !== 'arsip' &&
+      [schedule.schoolName, ...(Array.isArray(schedule.aliases) ? schedule.aliases : [])].some(
+        (candidate) => normalizeSchoolName(candidate) === key
+      )
+  );
 }
 
 export async function adminSaveRole(

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CalendarDays,
@@ -131,15 +131,35 @@ export function AdminPengaturan({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { settings, updateSettings } = useApp();
+  const { settings, updateSettings, dailyUniforms, updateDailyUniforms } = useApp();
   const [allowManual, setAllowManual] = useState(settings.allowManualAttendance);
   const [requireDynamicQr, setRequireDynamicQr] = useState(Boolean(settings.requireDynamicQr));
   const [workStart, setWorkStart] = useState(settings.defaultWorkStart);
   const [workEnd, setWorkEnd] = useState(settings.defaultWorkEnd);
   const [tolerance, setTolerance] = useState(String(settings.defaultToleranceMinutes));
+  const [breakStart, setBreakStart] = useState(settings.breakStart || '12:00');
+  const [breakEnd, setBreakEnd] = useState(settings.breakEnd || '13:00');
+  const [workRulesText, setWorkRulesText] = useState((settings.workRules ?? []).join('\n'));
+  const [uniformDrafts, setUniformDrafts] = useState(() =>
+    dailyUniforms.map((uniform) => ({ ...uniform }))
+  );
+
+  useEffect(() => {
+    setUniformDrafts(dailyUniforms.map((uniform) => ({ ...uniform })));
+  }, [dailyUniforms]);
+
+  const updateUniformDraft = (dayOfWeek: number, value: string) => {
+    setUniformDrafts((prev) =>
+      prev.map((draft) => (draft.dayOfWeek === dayOfWeek ? { ...draft, uniform: value } : draft))
+    );
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const workRules = workRulesText
+      .split('\n')
+      .map((rule) => rule.trim())
+      .filter(Boolean);
     void updateSettings({
       ...settings,
       allowManualAttendance: allowManual,
@@ -148,7 +168,19 @@ export function AdminPengaturan({
       defaultWorkStart: workStart,
       defaultWorkEnd: workEnd,
       defaultToleranceMinutes: Number(tolerance) || 15,
+      breakStart,
+      breakEnd,
+      workRules,
     });
+    void updateDailyUniforms(
+      uniformDrafts.map((draft) => ({
+        id: draft.id,
+        dayOfWeek: draft.dayOfWeek,
+        label: draft.label,
+        uniform: draft.uniform,
+        notes: draft.notes,
+      }))
+    );
   };
 
   return (
@@ -258,6 +290,88 @@ export function AdminPengaturan({
                 className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm tabular-nums"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="set-break-start"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Istirahat Mulai
+              </label>
+              <input
+                id="set-break-start"
+                type="time"
+                value={breakStart}
+                onChange={(e) => setBreakStart(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="set-break-end"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Istirahat Selesai
+              </label>
+              <input
+                id="set-break-end"
+                type="time"
+                value={breakEnd}
+                onChange={(e) => setBreakEnd(e.target.value)}
+                className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="set-rules" className="block text-xs font-semibold text-slate-700 mb-1">
+              Tata Tertib Jam Kerja (satu aturan per baris)
+            </label>
+            <textarea
+              id="set-rules"
+              rows={5}
+              value={workRulesText}
+              onChange={(e) => setWorkRulesText(e.target.value)}
+              placeholder="Wajib memakai name tag"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm leading-relaxed"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Contoh: dilarang merokok, bermain game, atau panggilan video pribadi saat jam kerja.
+            </p>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 space-y-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Ketentuan Seragam Harian</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Aturan pakaian Senin–Jumat yang berlaku selama pelaksanaan PKL.
+              </p>
+            </div>
+            {uniformDrafts.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Belum ada ketentuan seragam. Muat ulang halaman setelah data tersimpan.
+              </p>
+            ) : (
+              uniformDrafts.map((draft) => (
+                <div key={draft.dayOfWeek}>
+                  <label
+                    htmlFor={`uniform-${draft.dayOfWeek}`}
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    {draft.label}
+                  </label>
+                  <textarea
+                    id={`uniform-${draft.dayOfWeek}`}
+                    rows={2}
+                    value={draft.uniform}
+                    onChange={(e) => updateUniformDraft(draft.dayOfWeek, e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm leading-relaxed"
+                  />
+                </div>
+              ))
+            )}
           </div>
 
           <button

@@ -71,6 +71,25 @@ export const cohorts = pgTable('cohorts', {
   status: text('status').notNull().default('aktif'), // 'aktif' | 'arsip'
 });
 
+export const schoolSchedules = pgTable('school_schedules', {
+  id: text('id').primaryKey(),
+  schoolName: text('school_name').notNull(),
+  wave: integer('wave').notNull(),
+  startDate: text('start_date').notNull(),
+  endDate: text('end_date').notNull(),
+  status: text('status').notNull().default('aktif'), // 'aktif' | 'selesai' | 'arsip'
+  notes: text('notes'),
+  aliases: jsonb('aliases').$type<string[]>().notNull().default([]),
+});
+
+export const dailyUniforms = pgTable('daily_uniforms', {
+  id: text('id').primaryKey(),
+  dayOfWeek: integer('day_of_week').notNull().unique(),
+  label: text('label').notNull(),
+  uniform: text('uniform').notNull(),
+  notes: text('notes'),
+});
+
 export const placements = pgTable('placements', {
   id: text('id').primaryKey(),
   studentId: text('student_id').notNull(),
@@ -169,6 +188,9 @@ export const appSettings = pgTable('app_settings', {
   maxAttachmentMb: integer('max_attachment_mb').notNull().default(2),
   requireGeofence: boolean('require_geofence').notNull().default(false),
   requireDynamicQr: boolean('require_dynamic_qr').notNull().default(false),
+  breakStart: text('break_start').notNull().default('12:00'),
+  breakEnd: text('break_end').notNull().default('13:00'),
+  workRules: jsonb('work_rules').$type<string[]>().notNull().default([]),
 });
 
 export const pklEvaluations = pgTable('pkl_evaluations', {

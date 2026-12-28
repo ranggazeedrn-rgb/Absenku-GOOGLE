@@ -3,7 +3,7 @@ import { adminAuth } from '../lib/firebase-admin.js';
 import { isSessionVersionValid, isThreePartJwt, verifySessionToken } from '../lib/security.js';
 import {
   ensureDatabaseSeeded,
-  findUserById,
+  findUserForAuth,
   getEffectivePermissionsForUser,
   upsertFirebaseUser,
 } from '../db/repository.js';
@@ -11,6 +11,7 @@ import type { PermissionKey, User, UserRole } from '../types/absenku.js';
 
 export interface AuthRequest extends Request {
   authUser?: User;
+  authTokenVersion?: number;
   permissions?: Set<PermissionKey>;
 }
 
@@ -35,20 +36,22 @@ export const requireAuth = async (
 
     const session = verifySessionToken(token);
     if (session) {
-      if (!isSessionVersionValid(session.userId, session.sessionVersion)) {
-        res.status(401).json({ error: 'Sesi telah dicabut atau kedaluwarsa. Silakan masuk ulang.' });
-        return;
-      }
-      const dbUser = await findUserById(session.userId);
-      if (!dbUser) {
+      const authState = await findUserForAuth(session.userId);
+      if (!authState) {
         res.status(401).json({ error: 'Akun pengguna tidak ditemukan.' });
         return;
       }
+      if (!isSessionVersionValid(session.sessionVersion, authState.tokenVersion)) {
+        res.status(401).json({ error: 'Sesi telah dicabut atau kedaluwarsa. Silakan masuk ulang.' });
+        return;
+      }
+      const dbUser = authState.user;
       if (!dbUser.active) {
         res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh administrator.' });
         return;
       }
       req.authUser = dbUser;
+      req.authTokenVersion = authState.tokenVersion;
       req.permissions = await getEffectivePermissionsForUser(dbUser);
       next();
       return;
@@ -60,17 +63,23 @@ export const requireAuth = async (
     }
 
     const decoded = await adminAuth.verifyIdToken(token);
-    const dbUser = await upsertFirebaseUser({
+    const firebaseUser = await upsertFirebaseUser({
       uid: decoded.uid,
       email: decoded.email ?? '',
       name: decoded.name ?? decoded.email?.split('@')[0] ?? 'Pengguna UMB',
     });
-    if (!dbUser.active) {
+    if (!firebaseUser.active) {
       res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh administrator.' });
       return;
     }
-    req.authUser = dbUser;
-    req.permissions = await getEffectivePermissionsForUser(dbUser);
+    const authState = await findUserForAuth(firebaseUser.id);
+    if (!authState) {
+      res.status(401).json({ error: 'Akun pengguna tidak ditemukan.' });
+      return;
+    }
+    req.authUser = authState.user;
+    req.authTokenVersion = authState.tokenVersion;
+    req.permissions = await getEffectivePermissionsForUser(authState.user);
     next();
   } catch (error) {
     const code =

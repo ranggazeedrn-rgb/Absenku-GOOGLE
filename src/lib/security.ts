@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import { parseDynamicQrPayload } from '../utils/geofence.js';
 
 let ephemeralSecret: string | null = null;
-const userSessionVersions = new Map<string, number>();
 const consumedSseTicketJtis = new Map<string, number>();
 export const SSE_TICKET_TTL_MS = 30_000;
 
@@ -30,30 +29,16 @@ export function getSigningSecret(): string {
   return ephemeralSecret;
 }
 
-export function getUserSessionVersion(userId: string): number {
-  return userSessionVersions.get(userId) ?? 0;
-}
-
-export function bumpUserSessionVersion(userId: string): number {
-  const next = getUserSessionVersion(userId) + 1;
-  userSessionVersions.set(userId, next);
-  return next;
-}
-
 export function isSessionVersionValid(
-  userId: string,
-  tokenVersion?: number,
-  authoritativeVersion?: number
+  tokenVersion: number | undefined,
+  currentTokenVersion: number | undefined
 ): boolean {
-  const expected = Math.max(
-    getUserSessionVersion(userId),
-    typeof authoritativeVersion === 'number' && Number.isFinite(authoritativeVersion)
-      ? authoritativeVersion
-      : 0
-  );
+  if (typeof currentTokenVersion !== 'number' || !Number.isFinite(currentTokenVersion)) {
+    return false;
+  }
   const actual =
     typeof tokenVersion === 'number' && Number.isFinite(tokenVersion) ? tokenVersion : 0;
-  return actual === expected;
+  return actual === currentTokenVersion;
 }
 
 export function isThreePartJwt(token: string): boolean {
@@ -89,7 +74,7 @@ export interface SessionPayload {
 }
 
 export function createSessionToken(
-  payload: Omit<SessionPayload, 'exp'>,
+  payload: { userId: string; role: string; sessionVersion: number },
   ttlMs = 1000 * 60 * 60 * 24
 ): string {
   const fullPayload: SessionPayload = {
@@ -98,7 +83,7 @@ export function createSessionToken(
     sessionVersion:
       typeof payload.sessionVersion === 'number' && Number.isFinite(payload.sessionVersion)
         ? payload.sessionVersion
-        : getUserSessionVersion(payload.userId),
+        : 1,
     exp: Date.now() + ttlMs,
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
@@ -159,7 +144,7 @@ function pruneConsumedSseTickets(nowMs: number): void {
 export function createSseTicket(
   userId: string,
   role: string,
-  sessionVersion = getUserSessionVersion(userId),
+  sessionVersion: number,
   ttlMs = SSE_TICKET_TTL_MS
 ): string {
   const payload: SseTicketPayload = {
@@ -211,9 +196,6 @@ export function verifySseTicket(ticket: string): SseTicketPayload | null {
       return null;
     }
     if (nowMs > parsed.exp) {
-      return null;
-    }
-    if (!isSessionVersionValid(parsed.userId, parsed.sessionVersion)) {
       return null;
     }
 

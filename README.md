@@ -212,6 +212,25 @@ Absenku-GOOGLE/
 
 Gunakan connection string **pooled** dari Neon untuk beban serverless. Untuk produksi, pastikan `VITE_SHOW_DEMO_ACCOUNTS=false` dan `SESSION_SECRET` sudah diatur.
 
+Jika database lama belum memiliki kolom versi sesi, jalankan di Neon SQL Editor:
+
+```sql
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version integer NOT NULL DEFAULT 1;
+```
+
+### Bootstrap Admin Produksi
+
+Produksi tidak menjalankan seed akun demo. Buat atau reset akun admin pertama melalui CLI berikut (gunakan variabel lingkungan agar kata sandi tidak tersimpan di riwayat shell):
+
+```bash
+ADMIN_EMAIL="admin@domain.ac.id" \
+ADMIN_PASSWORD="kata-sandi-minimal-12-karakter" \
+ADMIN_NAME="Admin Kampus" \
+npx tsx scripts/create-admin.ts
+```
+
+Opsi CLI yang setara: `--email`, `--password`, dan `--name`. Jika email sudah terdaftar, skrip mereset kata sandi, memastikan akun aktif sebagai Admin, dan menaikkan `token_version` untuk mencabut sesi lama. Skrip ini aman dijalankan berulang dan tidak mengaktifkan lagi seed data demo di produksi.
+
 ## Kualitas
 
 ```bash

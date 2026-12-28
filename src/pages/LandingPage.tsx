@@ -1,14 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowRight,
-  CalendarRange,
-  ChevronDown,
-  ClipboardCheck,
-  NotebookPen,
-  QrCode,
-  Shirt,
-} from 'lucide-react';
-import { motion } from 'motion/react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, ChevronDown, Shirt } from 'lucide-react';
+import { motion, useInView, useReducedMotion, useScroll } from 'motion/react';
 import { useApp } from '../context/AppContext.js';
 import {
   INITIAL_DAILY_UNIFORMS,
@@ -61,26 +53,165 @@ function formatCompactIndoDate(dateIso: string): string {
   return `${day} ${monthLabel} ${year}`;
 }
 
-const FEATURES = [
+interface StoryStep {
+  num: string;
+  label: string;
+  tags: string[];
+  description: string;
+  dark?: boolean;
+}
+
+const STORY_STEPS: StoryStep[] = [
   {
-    title: 'Presensi QR & Geofence',
+    num: '01',
+    label: 'Presensi',
+    tags: ['QR unit', 'Geofence'],
     description:
-      'Check-in dan check-out tervalidasi radius lokasi kampus serta pemindaian kode QR unit kerja.',
-    Icon: QrCode,
+      'Check-in dan check-out dengan memindai kode QR unit kerja, tervalidasi radius lokasi kampus.',
   },
   {
-    title: 'Jurnal Harian',
+    num: '02',
+    label: 'Jurnal',
+    tags: ['Harian', 'Persetujuan'],
     description:
-      'Pencatatan log aktivitas praktik kerja harian lengkap dengan durasi dan persetujuan pembimbing.',
-    Icon: NotebookPen,
+      'Kegiatan harian dicatat lengkap dengan waktu dan lampiran, lalu ditinjau oleh pembimbing.',
   },
   {
-    title: 'Monitoring & Penilaian',
+    num: '03',
+    label: 'Validasi',
+    tags: ['Verifikasi', 'Koreksi'],
     description:
-      'Rekap kehadiran, jurnal, dan evaluasi PKL dipantau pembimbing maupun admin secara langsung.',
-    Icon: ClipboardCheck,
+      'Pembimbing memverifikasi presensi dan jurnal; koreksi tercatat rapi pada data yang sama.',
+    dark: true,
+  },
+  {
+    num: '04',
+    label: 'Nilai',
+    tags: ['Rekap', 'Evaluasi'],
+    description:
+      'Rekap kehadiran dan jurnal menjadi dasar penilaian evaluasi PKL di akhir periode.',
   },
 ];
+
+/** Subtle viewport reveal: opacity + thin blur + translateY, once per element. */
+function Reveal({
+  children,
+  delay = 0,
+  className = '',
+}: {
+  children: ReactNode;
+  delay?: number;
+  className?: string;
+}) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.div
+      className={className}
+      initial={reduceMotion ? false : { opacity: 0, y: 20, filter: 'blur(6px)' }}
+      whileInView={reduceMotion ? undefined : { opacity: 1, y: 0, filter: 'blur(0px)' }}
+      viewport={{ once: true, margin: '0px 0px -10% 0px' }}
+      transition={{ duration: 0.65, delay, ease: SMOOTH_EASE }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function StoryChapter({
+  step,
+  index,
+  onActive,
+}: {
+  step: StoryStep;
+  index: number;
+  onActive: (index: number) => void;
+}) {
+  const ref = useRef<HTMLElement | null>(null);
+  const inView = useInView(ref, { margin: '-45% 0px -45% 0px' });
+  const isDark = Boolean(step.dark);
+
+  useEffect(() => {
+    if (inView) onActive(index);
+  }, [inView, index, onActive]);
+
+  return (
+    <article
+      ref={ref}
+      id={`alur-${step.num}`}
+      className={`relative scroll-mt-16 border-t ${
+        isDark
+          ? 'overflow-hidden border-[#04392B] bg-[#04392B] text-[#F5F2E9]'
+          : 'border-[#09090B]/10'
+      }`}
+    >
+      {isDark && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage:
+                'radial-gradient(65% 85% at 12% 0%, rgba(16,185,129,0.20) 0%, rgba(16,185,129,0) 62%), radial-gradient(50% 75% at 94% 100%, rgba(217,119,6,0.18) 0%, rgba(217,119,6,0) 68%)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="landing-grain pointer-events-none absolute inset-0 opacity-[0.14] mix-blend-soft-light"
+          />
+        </>
+      )}
+
+      <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 lg:py-16">
+        <Reveal>
+          <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 sm:gap-x-7">
+            <span
+              className={`font-display text-[clamp(4.5rem,10vw,8.25rem)] leading-[0.85] tracking-[-0.02em] ${
+                isDark ? 'text-[#F5F2E9]' : 'text-[#047857]'
+              }`}
+            >
+              {step.num}
+            </span>
+            <h3
+              className={`font-display text-[clamp(2.25rem,5vw,4.25rem)] leading-[0.95] tracking-[-0.01em] ${
+                isDark ? 'text-[#F5F2E9]' : 'text-[#09090B]'
+              }`}
+            >
+              {step.label}
+            </h3>
+          </div>
+
+          <p
+            className={`mt-5 max-w-[50ch] text-[15px] sm:text-base leading-relaxed ${
+              isDark ? 'text-[#D5E2DA]' : 'text-[#52525B]'
+            }`}
+          >
+            {step.description}
+          </p>
+
+          <p
+            className={`mt-5 font-label text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.14em] ${
+              isDark ? 'text-[#FBBF24]' : 'text-[#047857]'
+            }`}
+          >
+            {step.tags.map((tag, i) => (
+              <span key={tag}>
+                {i > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className={isDark ? 'mx-2 text-[#F5F2E9]/40' : 'mx-2 text-[#D97706]'}
+                  >
+                    /
+                  </span>
+                )}
+                {tag}
+              </span>
+            ))}
+          </p>
+        </Reveal>
+      </div>
+    </article>
+  );
+}
 
 export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
   const {
@@ -196,160 +327,192 @@ export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
     };
   }, [uniforms, effectiveTodayIso]);
 
+  const reduceMotion = useReducedMotion();
+
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
     }
   };
 
+  // Scroll-storytelling state: active chapter + progress bars
+  const [activeStep, setActiveStep] = useState(0);
+  const storyRef = useRef<HTMLElement | null>(null);
+  const storyInView = useInView(storyRef, { margin: '-30% 0px -30% 0px' });
+  const { scrollYProgress: pageProgress } = useScroll();
+  const { scrollYProgress: storyProgress } = useScroll({
+    target: storyRef,
+    offset: ['start start', 'end end'],
+  });
+
+  const activeStory = STORY_STEPS[activeStep] ?? STORY_STEPS[0];
+  const year = new Date().getFullYear();
+
   return (
     <div id="beranda" className="min-h-dvh flex flex-col bg-white text-[#09090B]">
-      {/* Framed Hero Canvas */}
-      <div className="px-3 pt-3 sm:px-5 sm:pt-5">
-        <section className="relative overflow-hidden rounded-2xl sm:rounded-[28px] border border-[#E4E4E7] bg-white">
-          {/* Geometric accent: faint concentric rings anchored top-right */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none select-none absolute -top-28 -right-28 h-80 w-80 rounded-full border border-[#047857]/10"
+      {/* Thin page-scroll progress */}
+      <motion.div
+        aria-hidden="true"
+        style={{ scaleX: pageProgress }}
+        className="fixed inset-x-0 top-0 z-50 h-[2px] origin-left bg-[#047857]"
+      />
+
+      {/* Hero: layered atmosphere, editorial serif, clean paper surface */}
+      <section className="relative isolate overflow-hidden bg-[#FAFAF7] border-b border-[#09090B]/10">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage:
+              'radial-gradient(70% 60% at 82% -5%, rgba(4,120,87,0.17) 0%, rgba(4,120,87,0) 60%), radial-gradient(55% 50% at -5% 32%, rgba(6,78,59,0.10) 0%, rgba(6,78,59,0) 62%), radial-gradient(65% 45% at 50% 112%, rgba(4,120,87,0.20) 0%, rgba(4,120,87,0) 68%), radial-gradient(38% 34% at 90% 84%, rgba(217,119,6,0.13) 0%, rgba(217,119,6,0) 70%)',
+          }}
+        />
+
+        {/* Campus vector, treated as a quiet etching */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute inset-x-0 bottom-0 h-[280px] opacity-[0.2] sm:h-[380px] sm:opacity-[0.26]"
+          style={{
+            maskImage:
+              'linear-gradient(to top, rgba(0,0,0,0.95) 18%, rgba(0,0,0,0.5) 58%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to top, rgba(0,0,0,0.95) 18%, rgba(0,0,0,0.5) 58%, transparent 100%)',
+          }}
+        >
+          <CampusBuildingVector
+            ariaHidden
+            variant="desktop"
+            preserveAspectRatio="xMidYMax slice"
+            className="hidden sm:block w-full h-full grayscale"
           />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none select-none absolute -top-14 -right-14 h-44 w-44 rounded-full border border-[#047857]/[0.08]"
+          <CampusBuildingVector
+            ariaHidden
+            variant="mobile"
+            preserveAspectRatio="xMidYMax meet"
+            className="sm:hidden w-full h-full grayscale"
           />
+        </div>
 
-          {/* Architectural Campus Vector Backdrop */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none select-none absolute inset-x-0 top-16 h-[300px] opacity-20 sm:top-auto sm:bottom-0 sm:h-[72%] sm:opacity-30"
-            style={{
-              maskImage:
-                'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.6) 35%, rgba(0,0,0,1) 85%, transparent 100%)',
-              WebkitMaskImage:
-                'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.6) 35%, rgba(0,0,0,1) 85%, transparent 100%)',
-            }}
-          >
-            <CampusBuildingVector
-              ariaHidden
-              variant="desktop"
-              preserveAspectRatio="xMidYMax slice"
-              className="hidden sm:block w-full h-full"
-            />
-            <CampusBuildingVector
-              ariaHidden
-              variant="mobile"
-              preserveAspectRatio="xMidYMax meet"
-              className="sm:hidden w-full h-full"
-            />
-          </div>
+        {/* Static grain */}
+        <div
+          aria-hidden="true"
+          className="landing-grain pointer-events-none absolute inset-0 opacity-[0.055] mix-blend-multiply"
+        />
 
-          {/* Legibility wash so the vector never fights the copy */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_42%,rgba(255,255,255,0.92)_0%,rgba(255,255,255,0.45)_60%,transparent_100%)]"
-          />
+        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-14 sm:pb-20 lg:pb-24">
+          {/* Minimal navbar */}
+          <header className="flex items-center justify-between gap-3">
+            <a
+              href="#beranda"
+              onClick={(e) => {
+                e.preventDefault();
+                window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+              }}
+              className="inline-flex items-center shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-[#047857]"
+            >
+              <BrandLogo variant="full" size="sm" showTagline />
+            </a>
 
-          {/* Foreground Content */}
-          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 pt-4 sm:pt-6 pb-6 sm:pb-10">
-            {/* Navbar: logo, quiet section links, ghost sign-in */}
-            <header className="flex items-center justify-between gap-3">
-              <a
-                href="#beranda"
-                onClick={(e) => {
-                  e.preventDefault();
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="inline-flex items-center shrink-0 focus-visible:outline-2 focus-visible:outline-[#047857] rounded-xl"
-              >
-                <BrandLogo variant="full" size="sm" showTagline />
-              </a>
+            <button
+              type="button"
+              onClick={onNavigateToLogin}
+              className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full border border-[#047857]/25 bg-white/60 px-5 text-[13px] font-semibold text-[#0A2A22] transition-colors hover:border-[#047857]/50 hover:bg-white hover:text-[#047857] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] interactive-press"
+            >
+              Masuk
+            </button>
+          </header>
 
-              <nav
-                aria-label="Navigasi halaman utama"
-                className="hidden lg:flex items-center gap-7"
-              >
-                {[
-                  { label: 'Beranda', id: 'beranda' },
-                  { label: 'Fitur', id: 'fitur' },
-                  { label: 'Jadwal', id: 'jadwal' },
-                ].map((navItem) => (
-                  <a
-                    key={navItem.id}
-                    href={`#${navItem.id}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      scrollToSection(navItem.id);
-                    }}
-                    className="text-[13px] font-medium text-[#52525B] hover:text-[#09090B] transition-colors"
+          <div className="mt-12 sm:mt-16 lg:mt-24 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 items-end">
+            <div className="lg:col-span-8">
+              <Reveal>
+                <h1 className="max-w-[15ch] sm:max-w-[17ch] font-display text-[clamp(2.35rem,8.2vw,5rem)] leading-[1.05] tracking-[-0.012em] text-[#09090B] text-balance">
+                  Kehadiran, jurnal, dan izin PKL dalam{' '}
+                  <em className="italic text-[#047857]">satu alur.</em>
+                </h1>
+              </Reveal>
+
+              <Reveal delay={0.08}>
+                <p className="mt-5 sm:mt-6 max-w-[52ch] text-[15px] sm:text-[17px] leading-relaxed text-[#52525B]">
+                  Presensi berbasis lokasi, jurnal harian, dan rekap penilaian yang rapi untuk siswa
+                  PKL, dosen pembimbing, dan admin.
+                </p>
+              </Reveal>
+
+              <Reveal delay={0.14}>
+                <div className="mt-7 sm:mt-9">
+                  <button
+                    type="button"
+                    onClick={onNavigateToLogin}
+                    className="w-full sm:w-auto min-h-[48px] px-6 sm:px-7 rounded-full bg-[#047857] hover:bg-[#065f46] text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 shadow-[0_14px_30px_-16px_rgba(4,120,87,0.6)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] interactive-press"
                   >
-                    {navItem.label}
-                  </a>
-                ))}
-              </nav>
-
-              <button
-                type="button"
-                onClick={onNavigateToLogin}
-                className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full border border-[#E4E4E7] bg-white/80 px-5 text-[13px] font-semibold text-[#3F3F46] transition-colors hover:border-[#047857]/40 hover:bg-[#ECFDF5]/60 hover:text-[#047857] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] interactive-press"
-              >
-                Masuk
-              </button>
-            </header>
-
-            {/* Hero Statement */}
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.42, ease: SMOOTH_EASE }}
-              className="mt-10 sm:mt-14 lg:mt-16 text-center max-w-3xl mx-auto space-y-5"
-            >
-              {/* Clean role badge */}
-              <div className="inline-flex items-center rounded-full border border-[#D1FAE5] bg-[#ECFDF5]/70 px-4 py-1.5">
-                <span className="text-[12.5px] font-medium text-[#047857]">
-                  Untuk Siswa PKL, Dosen Pembimbing &amp; Admin
-                </span>
-              </div>
-
-              <h1 className="mx-auto max-w-[26ch] text-[clamp(1.875rem,4.2vw,3.125rem)] font-semibold leading-[1.15] tracking-[-0.02em] text-balance text-[#09090B]">
-                Kehadiran, jurnal, dan izin PKL dalam satu portal kampus
-              </h1>
-
-              <p className="mx-auto max-w-[58ch] text-[15px] sm:text-base text-[#52525B] leading-relaxed">
-                Pantau presensi berbasis lokasi, laporan harian, dan jadwal gelombang PKL secara terpadu.
-              </p>
-
-              <div className="pt-1 flex justify-center">
-                <button
-                  type="button"
-                  onClick={onNavigateToLogin}
-                  className="w-full sm:w-auto min-h-[46px] px-6 rounded-full bg-[#047857] hover:bg-[#065f46] text-white text-[15px] font-semibold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-14px_rgba(4,120,87,0.5)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] interactive-press"
-                >
-                  <span>Masuk ke Portal PKL</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            </motion.div>
-
-            {/* Quick-Check Card: schedules & uniform, compact blocks */}
-            <motion.div
-              id="jadwal"
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.08, ease: SMOOTH_EASE }}
-              className="mt-10 sm:mt-14 rounded-2xl bg-white border border-[#E4E4E7] p-4 sm:p-5 shadow-[0_16px_36px_-24px_rgba(9,9,11,0.25)]"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-3 mb-3 border-b border-[#E4E4E7]">
-                <div className="flex min-w-0 items-center gap-2">
-                  <CalendarRange className="w-4 h-4 text-[#047857] shrink-0" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-[#09090B]">
-                    Cek Jadwal PKL &amp; Seragam Hari Ini
-                  </h2>
+                    <span>Masuk ke Portal PKL</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
                 </div>
+              </Reveal>
+            </div>
+
+            {/* Editorial index of the PKL stages (desktop) */}
+            <aside className="hidden lg:block lg:col-span-4" aria-label="Tahap alur PKL">
+              <Reveal delay={0.18} className="border-l border-[#09090B]/10 pl-7">
+                <div className="mb-3 flex items-center justify-between font-label text-[10px] font-medium uppercase tracking-[0.16em] text-[#52525B]">
+                  <span>Alur PKL</span>
+                  <span className="text-[#B45309]">01 — 04</span>
+                </div>
+                <ul>
+                  {STORY_STEPS.map((step) => (
+                    <li
+                      key={step.num}
+                      className="border-t border-[#09090B]/10 last:border-b last:border-[#09090B]/10"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => scrollToSection(`alur-${step.num}`)}
+                        className="group flex w-full items-baseline gap-4 py-3 text-left rounded-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
+                      >
+                        <span className="font-label text-[10.5px] font-medium tracking-[0.1em] text-[#B45309]">
+                          {step.num}
+                        </span>
+                        <span className="font-display text-[1.65rem] leading-none text-[#09090B] transition-colors group-hover:text-[#047857]">
+                          {step.label}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </Reveal>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      {/* Interactive schedule & uniform check */}
+      <section id="jadwal" className="bg-white">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
+          <Reveal>
+            <div className="mb-5 flex items-center gap-4">
+              <span className="font-label text-[10px] sm:text-[10.5px] font-medium uppercase tracking-[0.18em] text-[#52525B]">
+                Jadwal &amp; Seragam
+              </span>
+              <span aria-hidden="true" className="h-px flex-1 bg-[#09090B]/10" />
+              <span className="font-label text-[10px] sm:text-[10.5px] font-medium uppercase tracking-[0.18em] text-[#B45309]">
+                Hari ini
+              </span>
+            </div>
+          </Reveal>
+
+          <Reveal delay={0.06}>
+            <div className="rounded-2xl border border-[#E4E4E7] bg-white p-4 sm:p-5 lg:p-6 shadow-[0_18px_40px_-28px_rgba(9,9,11,0.25)]">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-3.5 mb-3.5 border-b border-[#E4E4E7]">
+                <h2 className="font-display text-[1.35rem] sm:text-[1.6rem] leading-[1.15] text-[#09090B]">
+                  Cek Jadwal PKL &amp; Seragam Hari Ini
+                </h2>
                 <button
                   type="button"
                   onClick={() => setShowAllUniforms((prev) => !prev)}
                   aria-expanded={showAllUniforms}
-                  className="ml-auto shrink-0 inline-flex items-center gap-1.5 py-2 rounded-md text-[13px] font-semibold text-[#047857] hover:text-[#065f46] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
+                  className="ml-auto shrink-0 inline-flex min-h-[40px] items-center gap-1.5 rounded-md text-[13px] font-semibold text-[#047857] hover:text-[#065f46] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
                 >
                   <span>Lihat Aturan Seragam</span>
                   <ChevronDown
@@ -363,10 +526,10 @@ export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
                 {/* Asal Sekolah Dropdown */}
-                <div className="lg:col-span-4 rounded-xl bg-[#F6F8F7]/70 border border-[#E4E4E7] px-3.5 py-2 flex flex-col justify-center">
+                <div className="lg:col-span-5 rounded-xl bg-[#FAFAF7] border border-[#E4E4E7] px-3.5 py-2.5 flex flex-col justify-center">
                   <label
                     htmlFor="landing-school-select"
-                    className="text-[12px] font-medium text-[#52525B] mb-0.5"
+                    className="font-label text-[10px] font-medium uppercase tracking-[0.12em] text-[#52525B] mb-1"
                   >
                     Asal sekolah
                   </label>
@@ -374,7 +537,7 @@ export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
                     id="landing-school-select"
                     value={selectedSchedule?.id ?? ''}
                     onChange={(e) => setSelectedSchoolId(e.target.value)}
-                    className="w-full bg-transparent text-sm font-semibold text-[#09090B] focus:outline-none cursor-pointer"
+                    className="w-full bg-transparent text-sm font-semibold text-[#09090B] rounded-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-[#047857] focus-visible:outline-offset-2"
                   >
                     {schedules.map((item) => (
                       <option key={item.id} value={item.id}>
@@ -385,20 +548,20 @@ export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
                 </div>
 
                 {/* Gelombang & Periode */}
-                <div className="lg:col-span-3 rounded-xl bg-[#F6F8F7]/70 border border-[#E4E4E7] px-3.5 py-2 flex flex-col justify-center">
-                  <div className="flex items-center justify-between gap-2 mb-0.5">
-                    <span className="text-[12px] font-medium text-[#52525B]">
+                <div className="lg:col-span-4 rounded-xl bg-[#FAFAF7] border border-[#E4E4E7] px-3.5 py-2.5 flex flex-col justify-center">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-1">
+                    <span className="font-label text-[10px] font-medium uppercase tracking-[0.1em] text-[#52525B]">
                       {selectedSchedule
                         ? getWaveLabel(selectedSchedule.wave, selectedSchedule.startDate)
                         : 'Gelombang 1'}
                     </span>
                     <span
-                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                      className={`font-label text-[9.5px] font-medium uppercase tracking-[0.08em] px-2 py-0.5 rounded-full ring-1 ring-inset ${
                         scheduleStatus === 'aktif'
-                          ? 'bg-[#ECFDF5] text-[#047857]'
+                          ? 'bg-[#ECFDF5] text-[#047857] ring-[#047857]/15'
                           : scheduleStatus === 'akan-datang'
-                          ? 'bg-amber-50 text-amber-800'
-                          : 'bg-zinc-200 text-[#52525B]'
+                          ? 'bg-[#FEF3C7] text-[#B45309] ring-[#D97706]/20'
+                          : 'bg-zinc-100 text-[#52525B] ring-zinc-200'
                       }`}
                     >
                       {scheduleStatus === 'aktif'
@@ -418,28 +581,17 @@ export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
                 </div>
 
                 {/* Seragam Hari Ini */}
-                <div className="lg:col-span-3 rounded-xl bg-[#ECFDF5]/60 border border-[#D1FAE5] px-3.5 py-2 flex flex-col justify-center">
-                  <div className="flex items-center gap-1.5 mb-0.5">
+                <div className="lg:col-span-3 rounded-xl bg-[#ECFDF5]/70 border border-[#D1FAE5] px-3.5 py-2.5 flex flex-col justify-center">
+                  <div className="flex items-center gap-1.5 mb-1">
                     <Shirt className="w-3.5 h-3.5 text-[#047857] shrink-0" aria-hidden="true" />
-                    <span className="text-[12px] font-semibold text-[#047857]">
+                    <span className="font-label text-[10px] font-semibold uppercase tracking-[0.1em] text-[#047857]">
                       Seragam {todayUniformInfo.dayLabel}
-                      {todayUniformInfo.isWeekendFallback ? ' (Jadwal awal pekan)' : ''}
+                      {todayUniformInfo.isWeekendFallback ? ' · awal pekan' : ''}
                     </span>
                   </div>
                   <p className="text-[12.5px] sm:text-[13px] font-medium text-[#09090B] leading-snug">
                     {todayUniformInfo.uniformText}
                   </p>
-                </div>
-
-                {/* Tombol Aksi Sekunder */}
-                <div className="lg:col-span-2 flex">
-                  <button
-                    type="button"
-                    onClick={onNavigateToLogin}
-                    className="w-full min-h-[46px] px-4 rounded-xl border border-[#047857]/30 bg-white text-[#047857] hover:border-[#047857]/50 hover:bg-[#ECFDF5]/70 text-sm font-semibold inline-flex items-center justify-center transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] interactive-press"
-                  >
-                    Masuk Portal
-                  </button>
                 </div>
               </div>
 
@@ -455,11 +607,11 @@ export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
                           className={`rounded-xl p-3 border text-left ${
                             isHighlighted
                               ? 'bg-[#ECFDF5] border-[#047857]/35'
-                              : 'bg-[#F6F8F7] border-[#E4E4E7]'
+                              : 'bg-[#FAFAF7] border-[#E4E4E7]'
                           }`}
                         >
                           <p
-                            className={`text-[13px] font-semibold mb-1 ${
+                            className={`font-label text-[10px] font-semibold uppercase tracking-[0.1em] mb-1 ${
                               isHighlighted ? 'text-[#047857]' : 'text-[#09090B]'
                             }`}
                           >
@@ -482,65 +634,136 @@ export function LandingPage({ onNavigateToLogin }: LandingPageProps) {
                   </div>
                 </div>
               )}
-            </motion.div>
-          </div>
-        </section>
-      </div>
+            </div>
+          </Reveal>
+        </div>
+      </section>
 
-      <main className="flex-1">
-        {/* Core Features: one quiet band, three consistent thin icons */}
-        <section
-          id="fitur"
-          className="mt-10 sm:mt-14 border-y border-[#E4E4E7] bg-[#F6F8F7]/45"
+      {/* Scroll-storytelling: PKL stages 01–04 */}
+      <section
+        id="alur"
+        ref={storyRef}
+        className="relative bg-[#FAFAF7] border-t border-[#09090B]/10"
+      >
+        {/* Sticky stage indicator (mobile – small desktop) */}
+        <div className="sticky top-0 z-30 2xl:hidden border-b border-[#09090B]/10 bg-[#FAFAF7]/90 backdrop-blur-md">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 h-10 flex items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <span className="font-label text-[10px] font-medium uppercase tracking-[0.14em] text-[#B45309] whitespace-nowrap">
+                Tahap {activeStory.num}
+              </span>
+              <span className="font-display text-[1.2rem] leading-none text-[#09090B] truncate">
+                {activeStory.label}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
+              {STORY_STEPS.map((step, i) => (
+                <span
+                  key={step.num}
+                  className={`h-[2px] w-5 rounded-full transition-colors ${
+                    i <= activeStep ? 'bg-[#047857]' : 'bg-[#09090B]/15'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+          <motion.div
+            aria-hidden="true"
+            style={{ scaleX: storyProgress }}
+            className="h-[2px] origin-left bg-[#D97706]"
+          />
+        </div>
+
+        {/* Fixed vertical stage rail (large desktop) */}
+        <nav
+          aria-label="Tahap alur PKL"
+          className={`hidden 2xl:flex fixed right-6 top-1/2 -translate-y-1/2 z-30 flex-col gap-0.5 transition-opacity duration-300 ${
+            storyInView ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
         >
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
-            <div className="max-w-xl space-y-2.5 mb-8 sm:mb-10">
-              <h2 className="text-[clamp(1.375rem,2.6vw,1.75rem)] font-semibold leading-snug tracking-[-0.02em] text-balance text-[#09090B]">
-                Dari presensi sampai penilaian
-              </h2>
-              <p className="text-[15px] text-[#52525B] leading-relaxed">
-                Alur PKL yang utuh: siswa mencatat kehadiran dan jurnal harian, pembimbing serta
-                admin memantau dan menilai dari data yang sama.
-              </p>
-            </div>
+          {STORY_STEPS.map((step, i) => {
+            const isActive = i === activeStep;
+            return (
+              <button
+                key={step.num}
+                type="button"
+                onClick={() => scrollToSection(`alur-${step.num}`)}
+                aria-current={isActive ? 'true' : undefined}
+                className="group flex items-center justify-end gap-2.5 py-2 text-right rounded-md cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
+              >
+                <span
+                  className={`font-label text-[10px] font-medium tracking-[0.12em] transition-colors ${
+                    isActive
+                      ? 'text-[#B45309]'
+                      : 'text-[#52525B] group-hover:text-[#09090B]'
+                  }`}
+                >
+                  {step.num}
+                </span>
+                <span
+                  className={`h-px transition-all duration-300 ${
+                    isActive
+                      ? 'w-7 bg-[#047857]'
+                      : 'w-3.5 bg-[#09090B]/25 group-hover:w-5 group-hover:bg-[#09090B]/50'
+                  }`}
+                />
+                <span
+                  className={`w-[76px] text-left text-[12.5px] transition-colors ${
+                    isActive
+                      ? 'font-semibold text-[#047857]'
+                      : 'text-[#52525B] group-hover:text-[#09090B]'
+                  }`}
+                >
+                  {step.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
 
-            <div className="grid grid-cols-1 gap-7 md:grid-cols-3 md:gap-8 lg:gap-0 lg:divide-x lg:divide-[#E4E4E7]">
-              {FEATURES.map((feat) => {
-                const Icon = feat.Icon;
-                return (
-                  <article
-                    key={feat.title}
-                    className="flex flex-col gap-3 lg:px-7 lg:first:pl-0 lg:last:pr-0"
-                  >
-                    <span className="w-10 h-10 rounded-lg bg-[#ECFDF5]/60 border border-[#D1FAE5] text-[#047857] flex items-center justify-center">
-                      <Icon className="w-5 h-5" strokeWidth={1.5} aria-hidden="true" />
-                    </span>
-                    <h3 className="text-base font-semibold text-[#09090B]">{feat.title}</h3>
-                    <p className="max-w-[42ch] text-sm text-[#52525B] leading-relaxed">
-                      {feat.description}
-                    </p>
-                  </article>
-                );
-              })}
-            </div>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 sm:pt-16 lg:pt-20 pb-8 sm:pb-10">
+          <Reveal>
+            <p className="font-label text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.18em] text-[#B45309]">
+              Alur PKL · 01 — 04
+            </p>
+            <h2 className="mt-3 max-w-[18ch] font-display text-[clamp(2.35rem,5.4vw,4.25rem)] leading-[1.02] tracking-[-0.015em] text-[#09090B] text-balance">
+              Dari presensi pagi hingga <em className="italic text-[#047857]">nilai akhir.</em>
+            </h2>
+            <p className="mt-4 sm:mt-5 max-w-[52ch] text-[15px] sm:text-base leading-relaxed text-[#52525B]">
+              Empat tahap yang saling terhubung: data yang sama mengalir dari siswa ke pembimbing,
+              tanpa catatan ganda.
+            </p>
+          </Reveal>
+        </div>
+
+        <div className="relative">
+          {STORY_STEPS.map((step, index) => (
+            <StoryChapter key={step.num} step={step} index={index} onActive={setActiveStep} />
+          ))}
+        </div>
+      </section>
+
+      {/* Minimal institutional footer */}
+      <footer className="border-t border-[#09090B]/10 bg-white">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+          <div className="space-y-3">
+            <BrandLogo variant="wordmark" size="sm" />
+            <p className="text-[13px] leading-relaxed text-[#52525B]">
+              Universitas Mayasari Bakti · Portal Presensi &amp; Monitoring PKL
+            </p>
           </div>
-        </section>
-      </main>
-
-      {/* Minimal Institutional Footer */}
-      <footer className="bg-white">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-[13px] text-[#52525B] text-center sm:text-left">
-            © {new Date().getFullYear()} Universitas Mayasari Bakti · Portal Presensi &amp;
-            Monitoring PKL
-          </p>
-          <button
-            type="button"
-            onClick={onNavigateToLogin}
-            className="rounded-sm text-[13px] font-semibold text-[#047857] hover:text-[#065f46] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
-          >
-            Masuk ke Portal
-          </button>
+          <div className="flex flex-col items-start sm:items-end gap-1">
+            <button
+              type="button"
+              onClick={onNavigateToLogin}
+              className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-[#047857] transition-colors hover:text-[#065f46] cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857]"
+            >
+              Masuk ke Portal
+            </button>
+            <p className="font-label text-[10px] font-medium uppercase tracking-[0.14em] text-[#52525B]">
+              © {year} AbsenKu
+            </p>
+          </div>
         </div>
       </footer>
     </div>

@@ -25,6 +25,7 @@ export const users = pgTable('users', {
   name: text('name').notNull(),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash'),
+  tokenVersion: integer('token_version').notNull().default(1),
   role: text('role').notNull(), // 'siswa' | 'pembimbing' | 'admin'
   customRoleId: text('custom_role_id'),
   permissionOverrides: jsonb('permission_overrides').$type<{

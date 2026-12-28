@@ -38,7 +38,6 @@ import {
   createInitialUsers,
 } from '../data/mockData.js';
 import {
-  bumpUserSessionVersion,
   generateDynamicQrToken,
   generateOneTimeResetCode,
   generateSignedUnitQrToken,
@@ -54,7 +53,7 @@ import {
   getWibTimeParts,
   validateScannedUnitBarcode,
 } from '../utils/attendanceLogic.js';
-import { parseDynamicQrPayload } from '../utils/geofence.js';
+import { evaluateGeofence, parseDynamicQrPayload } from '../utils/geofence.js';
 import { clampScore, computeFinalScore, scoreToGrade } from '../utils/pklEvaluation.js';
 import {
   QR_DURATION_LABELS,
@@ -347,7 +346,11 @@ export async function ensureExtendedSchema(): Promise<void> {
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'app_settings'
-              AND column_name IN ('break_start', 'break_end', 'work_rules')) AS schedule_cols
+              AND column_name IN ('break_start', 'break_end', 'work_rules')) AS schedule_cols,
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'users'
+              AND column_name = 'token_version') AS user_cols
       `);
       const row = (checkRes.rows?.[0] ?? {}) as {
         extra_tables?: number;
@@ -355,17 +358,23 @@ export async function ensureExtendedSchema(): Promise<void> {
         att_cols?: number;
         schedule_tables?: number;
         schedule_cols?: number;
+        user_cols?: number;
       };
       if (
         Number(row.extra_tables ?? 0) >= 4 &&
         Number(row.setting_cols ?? 0) >= 2 &&
         Number(row.att_cols ?? 0) >= 4 &&
         Number(row.schedule_tables ?? 0) >= 2 &&
-        Number(row.schedule_cols ?? 0) >= 3
+        Number(row.schedule_cols ?? 0) >= 3 &&
+        Number(row.user_cols ?? 0) >= 1
       ) {
         return;
       }
 
+      await db.execute(sql`
+        ALTER TABLE users
+          ADD COLUMN IF NOT EXISTS token_version integer NOT NULL DEFAULT 1
+      `);
       await db.execute(sql`
         ALTER TABLE attendance_records
           ADD COLUMN IF NOT EXISTS check_in_lat double precision,
@@ -632,10 +641,35 @@ export async function findUserById(userId: string): Promise<User | null> {
   }
 }
 
+export async function findUserForAuth(
+  userId: string
+): Promise<{ user: User; tokenVersion: number } | null> {
+  try {
+    const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const row = rows[0];
+    return row ? { user: toPublicUser(row), tokenVersion: row.tokenVersion } : null;
+  } catch (error) {
+    throw wrapDbError('findUserForAuth', error);
+  }
+}
+
+export async function bumpUserTokenVersion(userId: string): Promise<number> {
+  try {
+    const rows = await db
+      .update(users)
+      .set({ tokenVersion: sql`${users.tokenVersion} + 1` })
+      .where(eq(users.id, userId))
+      .returning({ tokenVersion: users.tokenVersion });
+    return rows[0]?.tokenVersion ?? 0;
+  } catch (error) {
+    throw wrapDbError('bumpUserTokenVersion', error);
+  }
+}
+
 export async function authenticateWithCredentials(
   identifier: string,
   plainPassword: string
-): Promise<{ ok: true; user: User } | { ok: false; error: string }> {
+): Promise<{ ok: true; user: User; tokenVersion: number } | { ok: false; error: string }> {
   try {
     await ensureDatabaseSeeded();
     const trimmed = identifier.trim();
@@ -657,7 +691,7 @@ export async function authenticateWithCredentials(
         error: 'Akun Anda sedang dinonaktifkan. Hubungi administrator kampus.',
       };
     }
-    return { ok: true, user: toPublicUser(row) };
+    return { ok: true, user: toPublicUser(row), tokenVersion: row.tokenVersion };
   } catch (error) {
     throw wrapDbError('authenticateWithCredentials', error);
   }
@@ -733,9 +767,11 @@ export async function changeUserPassword(
     }
     await db
       .update(users)
-      .set({ passwordHash: hashPassword(newPassword) })
+      .set({
+        passwordHash: hashPassword(newPassword),
+        tokenVersion: sql`${users.tokenVersion} + 1`,
+      })
       .where(eq(users.id, userId));
-    bumpUserSessionVersion(userId);
     return { ok: true };
   } catch (error) {
     throw wrapDbError('changeUserPassword', error);
@@ -1073,11 +1109,45 @@ async function validateScanAndGeofence(params: {
     scannedCode = validation.scannedCode;
   }
 
+  const lat = typeof params.lat === 'number' && Number.isFinite(params.lat) ? params.lat : undefined;
+  const lng = typeof params.lng === 'number' && Number.isFinite(params.lng) ? params.lng : undefined;
+  if (
+    (lat !== undefined && (lat < -90 || lat > 90)) ||
+    (lng !== undefined && (lng < -180 || lng > 180))
+  ) {
+    return { ok: false, reason: 'Koordinat GPS tidak valid.' };
+  }
+
+  if (params.requireGeofence && (lat === undefined || lng === undefined)) {
+    return {
+      ok: false,
+      reason: 'Lokasi GPS diperlukan untuk verifikasi geofence. Aktifkan izin lokasi lalu coba lagi.',
+    };
+  }
+
+  let distanceMeters: number | undefined;
+  if (lat !== undefined && lng !== undefined) {
+    const geofence = evaluateGeofence(
+      lat,
+      lng,
+      params.unit.lat,
+      params.unit.lng,
+      params.unit.radiusMeters
+    );
+    distanceMeters = geofence.distanceMeters;
+    if (params.requireGeofence && !geofence.withinRadius) {
+      return {
+        ok: false,
+        reason: `Presensi ditolak: jarak Anda ${geofence.distanceMeters} m dari ${params.unit.name}, melebihi radius ${geofence.radiusMeters} m.`,
+      };
+    }
+  }
+
   return {
     ok: true,
     scannedCode,
     verificationMethod,
-    distanceMeters: undefined,
+    distanceMeters,
   };
 }
 
@@ -1124,6 +1194,7 @@ export async function recordCheckIn(
     const unit = allUnits.find((u) => u.id === authUser.locationId);
     let validatedCode: string | undefined;
     let verificationMethod: 'dynamic_qr' | 'unit_qr' | 'static_barcode' | 'manual' = 'manual';
+    let distanceMeters: number | undefined;
 
     if (params.isManual) {
       if (!settings.allowManualAttendance) {
@@ -1141,13 +1212,37 @@ export async function recordCheckIn(
         unit,
         allUnits,
         requireDynamicQr: Boolean(settings.requireDynamicQr),
-        requireGeofence: false,
+        requireGeofence: Boolean(settings.requireGeofence),
+        lat: params.lat,
+        lng: params.lng,
       });
       if (!scanCheck.ok) {
         return { ok: false, message: scanCheck.reason ?? 'Verifikasi presensi gagal.' };
       }
       validatedCode = scanCheck.scannedCode;
       verificationMethod = scanCheck.verificationMethod ?? 'static_barcode';
+      distanceMeters = scanCheck.distanceMeters;
+    }
+
+    const hasValidCoords =
+      typeof params.lat === 'number' &&
+      Number.isFinite(params.lat) &&
+      params.lat >= -90 &&
+      params.lat <= 90 &&
+      typeof params.lng === 'number' &&
+      Number.isFinite(params.lng) &&
+      params.lng >= -180 &&
+      params.lng <= 180;
+    const checkInLat = hasValidCoords ? params.lat! : null;
+    const checkInLng = hasValidCoords ? params.lng! : null;
+    if (distanceMeters === undefined && hasValidCoords && unit) {
+      distanceMeters = evaluateGeofence(
+        checkInLat!,
+        checkInLng!,
+        unit.lat,
+        unit.lng,
+        unit.radiusMeters
+      ).distanceMeters;
     }
 
     const workStart = unit?.workStart ?? settings.defaultWorkStart;
@@ -1167,9 +1262,9 @@ export async function recordCheckIn(
       checkOutBarcode: existing?.checkOutBarcode ?? null,
       isManual: Boolean(params.isManual),
       manualReason: params.isManual ? params.manualReason!.trim() : null,
-      checkInLat: null,
-      checkInLng: null,
-      distanceMeters: null,
+      checkInLat,
+      checkInLng,
+      distanceMeters: distanceMeters ?? null,
       verificationMethod,
     };
 
@@ -1272,7 +1367,9 @@ export async function recordCheckOut(
         unit,
         allUnits,
         requireDynamicQr: Boolean(settings.requireDynamicQr),
-        requireGeofence: false,
+        requireGeofence: Boolean(settings.requireGeofence),
+        lat: params.lat,
+        lng: params.lng,
       });
       if (!scanCheck.ok) {
         return { ok: false, message: scanCheck.reason ?? 'Verifikasi presensi pulang gagal.' };
@@ -1518,7 +1615,7 @@ export async function reviewStudentJournal(
     const rows = await db.select().from(journals).where(eq(journals.id, journalId)).limit(1);
     const target = rows[0];
     if (!target) throw new Error('Jurnal tidak ditemukan.');
-    if (actor.role === 'pembimbing' && target.pembimbingId !== actor.id) {
+    if (actor.role !== 'admin' && target.pembimbingId !== actor.id) {
       throw new Error('Anda tidak berwenang memverifikasi jurnal mahasiswa ini.');
     }
 
@@ -1600,7 +1697,7 @@ export async function reviewStudentLeave(
       .limit(1);
     const target = rows[0];
     if (!target) throw new Error('Pengajuan izin tidak ditemukan.');
-    if (actor.role === 'pembimbing' && target.pembimbingId !== actor.id) {
+    if (actor.role !== 'admin' && target.pembimbingId !== actor.id) {
       throw new Error('Anda tidak berwenang memverifikasi pengajuan izin mahasiswa ini.');
     }
 
@@ -1776,12 +1873,9 @@ export async function sendAttendanceReminders(
       }
     }
 
-    // If supervisor, constrain to their supervised students (if assigned)
+    // Supervisors can only remind their own supervised students (never all active students)
     if (actor.role === 'pembimbing') {
-      const supervisedOnly = targetStudents.filter((s) => s.pembimbingId === actor.id);
-      if (supervisedOnly.length > 0 || options.studentIds?.length) {
-        targetStudents = supervisedOnly;
-      }
+      targetStudents = targetStudents.filter((s) => s.pembimbingId === actor.id);
     }
 
     if (targetStudents.length === 0) {
@@ -1903,9 +1997,16 @@ export async function adminSaveUser(
       if (input.password && input.password.trim().length > 0) {
         updateSet.passwordHash = hashPassword(input.password.trim());
       }
+      const shouldBumpTokenVersion =
+        (input.password && input.password.trim().length > 0) || input.active === false;
       const updated = await db
         .update(users)
-        .set(updateSet)
+        .set({
+          ...updateSet,
+          ...(shouldBumpTokenVersion
+            ? { tokenVersion: sql`${users.tokenVersion} + 1` }
+            : {}),
+        })
         .where(eq(users.id, userId))
         .returning();
       if (!updated[0]) {
@@ -2001,9 +2102,13 @@ export async function adminToggleUserActive(actor: User, userId: string): Promis
     const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const target = rows[0];
     if (!target) return;
-    await db.update(users).set({ active: !target.active }).where(eq(users.id, userId));
     if (target.active) {
-      bumpUserSessionVersion(userId);
+      await db
+        .update(users)
+        .set({ active: false, tokenVersion: sql`${users.tokenVersion} + 1` })
+        .where(eq(users.id, userId));
+    } else {
+      await db.update(users).set({ active: true }).where(eq(users.id, userId));
     }
     await insertAuditLog(
       actor,
@@ -2735,10 +2840,21 @@ export async function adminUpdateUserAccess(
 // ============================================================
 // Kiosk Dynamic QR Token & Live Feed
 // ============================================================
-export async function getKioskQrForLocation(locationId: string) {
+export async function getKioskQrForLocation(actor: User, locationId: string) {
   try {
     await ensureExtendedSchema();
     const wib = getWibTimeParts();
+
+    if (actor.role !== 'admin') {
+      const perms = await getEffectivePermissionsForUser(actor);
+      if (!perms.has('pembimbing-qr')) {
+        throw new RepositoryError(
+          403,
+          'Hanya Admin dan Pembimbing berizin QR yang dapat mengakses QR kiosk unit kerja.'
+        );
+      }
+    }
+
     const unitRows = await db
       .select()
       .from(workUnits)
@@ -2747,6 +2863,38 @@ export async function getKioskQrForLocation(locationId: string) {
     const unit = unitRows[0];
     if (!unit) {
       throw new RepositoryError(404, 'Unit kerja tidak ditemukan.');
+    }
+
+    if (actor.role === 'pembimbing') {
+      const [supervisedStudents, supervisedPlacements] = await Promise.all([
+        db
+          .select({ locationId: users.locationId })
+          .from(users)
+          .where(
+            and(
+              eq(users.role, 'siswa'),
+              eq(users.pembimbingId, actor.id),
+              eq(users.active, true)
+            )
+          ),
+        db
+          .select({ locationId: placements.locationId })
+          .from(placements)
+          .where(and(eq(placements.pembimbingId, actor.id), eq(placements.active, true))),
+      ]);
+      const boundUnitIds = new Set<string>();
+      for (const row of supervisedStudents) {
+        if (row.locationId) boundUnitIds.add(row.locationId);
+      }
+      for (const row of supervisedPlacements) {
+        if (row.locationId) boundUnitIds.add(row.locationId);
+      }
+      if (!boundUnitIds.has(unit.id)) {
+        throw new RepositoryError(
+          403,
+          'Anda hanya dapat mengakses QR kiosk untuk unit kerja mahasiswa bimbingan Anda.'
+        );
+      }
     }
 
     const token = generateDynamicQrToken(unit.barcodeCode);
@@ -3360,14 +3508,16 @@ export async function confirmPasswordReset(
     await db.transaction(async (tx) => {
       await tx
         .update(users)
-        .set({ passwordHash: hashPassword(newPassword) })
+        .set({
+          passwordHash: hashPassword(newPassword),
+          tokenVersion: sql`${users.tokenVersion} + 1`,
+        })
         .where(eq(users.id, targetUser.id));
       await tx
         .update(passwordResetRequests)
         .set({ status: 'completed', tokenHash: null, resolvedAt: completedAt })
         .where(eq(passwordResetRequests.id, activeReq.id));
     });
-    bumpUserSessionVersion(targetUser.id);
 
     await insertAuditLog(
       toPublicUser(targetUser),

@@ -7,11 +7,9 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import {
   SSE_TICKET_TTL_MS,
-  bumpUserSessionVersion,
   createSessionToken,
   createSseTicket,
   getSigningSecret,
-  getUserSessionVersion,
   isSessionVersionValid,
   verifySseTicket,
 } from './src/lib/security.js';
@@ -52,11 +50,12 @@ import {
   adminUpdateUserAccess,
   authenticateWithCredentials,
   bulkReviewStudentJournals,
+  bumpUserTokenVersion,
   cancelStudentLeave,
   changeUserPassword,
   confirmPasswordReset,
   createStudentLeave,
-  findUserById,
+  findUserForAuth,
   generateUnitQrForUser,
   getBootstrapForUser,
   getEffectivePermissionsForUser,
@@ -202,7 +201,7 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
     const token = createSessionToken({
       userId: result.user.id,
       role: result.user.role,
-      sessionVersion: getUserSessionVersion(result.user.id),
+      sessionVersion: result.tokenVersion,
     });
     const bootstrap = await getBootstrapForUser(result.user);
     res.json({ token, bootstrap });
@@ -212,9 +211,15 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
   }
 });
 
-app.post('/api/auth/logout', requireAuth, (req: AuthRequest, res) => {
-  bumpUserSessionVersion(req.authUser!.id);
-  res.json({ ok: true });
+app.post('/api/auth/logout', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await bumpUserTokenVersion(req.authUser!.id);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Logout failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal mengakhiri sesi.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
 });
 
 app.get('/api/bootstrap', requireAuth, async (req: AuthRequest, res) => {
@@ -311,7 +316,11 @@ app.post(
 // Issue a short-lived, single-use SSE ticket so the main Bearer token never appears in URL query strings
 app.post('/api/realtime/ticket', requireAuth, (req: AuthRequest, res) => {
   const user = req.authUser!;
-  const ticket = createSseTicket(user.id, user.role, getUserSessionVersion(user.id));
+  if (typeof req.authTokenVersion !== 'number') {
+    res.status(401).json({ error: 'Sesi tidak valid. Silakan masuk ulang.' });
+    return;
+  }
+  const ticket = createSseTicket(user.id, user.role, req.authTokenVersion);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ticket, expiresInMs: SSE_TICKET_TTL_MS });
 });
@@ -326,17 +335,21 @@ async function authenticateSseTicket(
     return null;
   }
   const verified = verifySseTicket(rawTicket);
-  if (!verified || !isSessionVersionValid(verified.userId, verified.sessionVersion)) {
+  if (!verified) {
     res.status(401).json({ error: 'Tiket koneksi realtime tidak valid atau sudah kedaluwarsa.' });
     return null;
   }
-  const dbUser = await findUserById(verified.userId);
-  if (!dbUser || !dbUser.active) {
+  const authState = await findUserForAuth(verified.userId);
+  if (
+    !authState ||
+    !authState.user.active ||
+    !isSessionVersionValid(verified.sessionVersion, authState.tokenVersion)
+  ) {
     res.status(401).json({ error: 'Akun pengguna tidak aktif atau tidak ditemukan.' });
     return null;
   }
-  const permissions = await getEffectivePermissionsForUser(dbUser);
-  return { user: dbUser, permissions };
+  const permissions = await getEffectivePermissionsForUser(authState.user);
+  return { user: authState.user, permissions };
 }
 
 app.get('/api/admin/events', async (req, res) => {
@@ -430,7 +443,7 @@ app.get('/api/realtime/events', async (req, res) => {
 // Kiosk Dynamic QR endpoint
 app.get('/api/kiosk/qr/:locationId', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const data = await getKioskQrForLocation(String(req.params.locationId));
+    const data = await getKioskQrForLocation(req.authUser!, String(req.params.locationId));
     res.json(data);
   } catch (error) {
     console.error('Kiosk QR route failed:', error);

@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  bumpUserSessionVersion,
   createSessionToken,
   createSseTicket,
   getSigningSecret,
-  getUserSessionVersion,
   isSessionVersionValid,
   isThreePartJwt,
   verifySessionToken,
@@ -13,7 +11,10 @@ import {
 } from '../lib/security.js';
 
 test('createSessionToken and verifySessionToken issue and validate 2-part session tokens', () => {
-  const token = createSessionToken({ userId: 'u-pem-1', role: 'pembimbing' }, 60_000);
+  const token = createSessionToken(
+    { userId: 'u-pem-1', role: 'pembimbing', sessionVersion: 1 },
+    60_000
+  );
   assert.equal(token.split('.').length, 2);
   assert.equal(isThreePartJwt(token), false);
 
@@ -21,15 +22,21 @@ test('createSessionToken and verifySessionToken issue and validate 2-part sessio
   assert.ok(decoded);
   assert.equal(decoded.userId, 'u-pem-1');
   assert.equal(decoded.role, 'pembimbing');
-  assert.equal(typeof decoded.sessionVersion, 'number');
+  assert.equal(decoded.sessionVersion, 1);
 });
 
 test('verifySessionToken rejects tampered, expired, and 3-part JWT tokens', () => {
-  const token = createSessionToken({ userId: 'u-adm-1', role: 'admin' }, 60_000);
+  const token = createSessionToken(
+    { userId: 'u-adm-1', role: 'admin', sessionVersion: 1 },
+    60_000
+  );
   const tampered = `${token}x`;
   assert.equal(verifySessionToken(tampered), null);
 
-  const expired = createSessionToken({ userId: 'u-adm-1', role: 'admin' }, -1000);
+  const expired = createSessionToken(
+    { userId: 'u-adm-1', role: 'admin', sessionVersion: 1 },
+    -1000
+  );
   assert.equal(verifySessionToken(expired), null);
 
   const fakeJwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2ln';
@@ -70,21 +77,16 @@ test('getSigningSecret fails fast in production when SESSION_SECRET is missing o
   }
 });
 
-test('bumpUserSessionVersion revokes previous session tokens and accepts new ones', () => {
-  const userId = 'u-revoke-test';
-  const v0 = getUserSessionVersion(userId);
-  assert.equal(isSessionVersionValid(userId, v0), true);
-
-  const v1 = bumpUserSessionVersion(userId);
-  assert.equal(v1, v0 + 1);
-  assert.equal(isSessionVersionValid(userId, v0), false);
-  assert.equal(isSessionVersionValid(userId, v1), true);
-  assert.equal(isSessionVersionValid(userId, v1, v1 + 1), false);
+test('isSessionVersionValid matches the database token version exactly', () => {
+  assert.equal(isSessionVersionValid(1, 1), true);
+  assert.equal(isSessionVersionValid(1, 2), false);
+  assert.equal(isSessionVersionValid(undefined, 1), false);
+  assert.equal(isSessionVersionValid(1, undefined), false);
 });
 
-test('SSE tickets are short-lived, single-use, tamper-proof, and invalidated on session bump', () => {
+test('SSE tickets are short-lived, single-use, and tamper-proof', () => {
   const userId = 'u-sse-ticket-test';
-  const version = getUserSessionVersion(userId);
+  const version = 1;
 
   const ticket = createSseTicket(userId, 'siswa', version, 30_000);
   const firstUse = verifySseTicket(ticket);
@@ -100,9 +102,5 @@ test('SSE tickets are short-lived, single-use, tamper-proof, and invalidated on 
   assert.equal(verifySseTicket(`${fresh}z`), null);
   const expired = createSseTicket(userId, 'siswa', version, -1000);
   assert.equal(verifySseTicket(expired), null);
-
-  // Revoked sessionVersion must be rejected
-  const beforeBump = createSseTicket(userId, 'siswa', version, 30_000);
-  bumpUserSessionVersion(userId);
-  assert.equal(verifySseTicket(beforeBump), null);
+  assert.equal(isSessionVersionValid(version, version + 1), false);
 });

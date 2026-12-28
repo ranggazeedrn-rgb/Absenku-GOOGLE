@@ -292,6 +292,15 @@ export function generateOneTimeResetCode(): string {
   return out; // e.g. "K7MP-4R9Q"
 }
 
+export function generateNumericResetCode(digits = 6): string {
+  const length = Math.max(4, Math.min(10, Math.trunc(digits)));
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += crypto.randomInt(0, 10).toString();
+  }
+  return out;
+}
+
 export function normalizeResetCode(code: string): string {
   return code.trim().toUpperCase().replace(/[\s-]+/g, '');
 }

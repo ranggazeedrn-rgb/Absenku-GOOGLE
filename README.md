@@ -39,7 +39,7 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 
 **Penilaian PKL.** Nilai akhir dihitung otomatis dari kedisiplinan (25%), sikap (25%), performa kerja (30%), dan laporan akhir (20%), lengkap dengan konversi predikat huruf serta ekspor rekap ke PDF maupun Excel.
 
-**Reset Kata Sandi via Persetujuan Admin.** Pengguna memilih menu _Lupa password?_ di halaman masuk lalu mengajukan reset dengan email kampus atau NIM. Permintaan masuk ke antrean Admin (disertai notifikasi real-time) untuk ditinjau; setelah disetujui, Admin menerbitkan kode sekali pakai yang berlaku 30 menit dan pengguna mengonfirmasikannya di tab Konfirmasi Kode untuk menetapkan kata sandi baru. Alur ini tidak mengirim email dan tidak memerlukan layanan email eksternal.
+**Reset Kata Sandi.** Pengguna memilih menu _Lupa password?_ di halaman masuk lalu mengajukan reset dengan email kampus atau NIM. Jika `RESEND_API_KEY` dan `RESEND_FROM_EMAIL` dikonfigurasi, kode OTP 6 digit dikirim langsung ke email terdaftar (berlaku 15 menit, sekali pakai, dengan jeda kirim 60 detik) melalui Resend REST API. Bila layanan email belum dikonfigurasi atau pengiriman gagal, permintaan otomatis diteruskan ke antrean Admin (disertai notifikasi real-time); setelah disetujui, Admin menerbitkan kode sekali pakai yang berlaku 30 menit. Pengguna memasukkan kode tersebut di tab Konfirmasi Kode untuk menetapkan kata sandi baru.
 
 ## Tampilan
 
@@ -48,7 +48,7 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 <p align="center">
   <img src="docs/assets/readme/tampilan-login.png" alt="Halaman masuk AbsenKu dengan ilustrasi vektor gedung kampus seamless dan akses demo cepat" width="100%" />
 </p>
-<p align="center"><sub>Halaman masuk AbsenKu — ilustrasi gedung kampus seamless, autentikasi Email/NIM, reset kata sandi via persetujuan Admin, dan akun demo cepat.</sub></p>
+<p align="center"><sub>Halaman masuk AbsenKu — ilustrasi gedung kampus seamless, autentikasi Email/NIM, reset kata sandi via OTP email atau persetujuan Admin, dan akun demo cepat.</sub></p>
 
 ### Antarmuka Peran (Desktop)
 
@@ -116,7 +116,7 @@ flowchart LR
 | :--- | :--- |
 | Antarmuka | React 19, TypeScript 7, Vite 8, Tailwind CSS 4, Motion, Recharts, Lucide |
 | Server | Express 4 (`server.ts` / Vercel Functions), sesi stateless HMAC-SHA256, hash `scrypt` |
-| Reset Sandi | Pengajuan dari halaman masuk, persetujuan Admin, kode sekali pakai berlaku 30 menit (tanpa pengiriman email) |
+| Reset Sandi | OTP 6 digit via Resend (15 menit, sekali pakai, cooldown 60 detik) dengan fallback persetujuan Admin |
 | Data | PostgreSQL (Neon / Cloud SQL), Drizzle ORM, 18 tabel terstruktur (termasuk `school_schedules` & `daily_uniforms`) |
 | QR & Ekspor | `qrcode`, `jsqr`, `jspdf`, `jspdf-autotable`, `xlsx` |
 | Deploy | Vercel + Neon PostgreSQL |
@@ -141,6 +141,8 @@ Isi variabel yang dibutuhkan di `.env`:
 | `NODE_ENV` | Tidak | `production` mengaktifkan validasi produksi dan menonaktifkan seed demo; default development |
 | `CORS_ALLOWED_ORIGINS` | Tidak | Daftar origin tambahan dipisahkan koma yang diizinkan memanggil `/api/*` |
 | `APP_URL` | Tidak | URL publik aplikasi untuk origin CORS dan tautan mandiri |
+| `RESEND_API_KEY` | Tidak | API key Resend untuk mengirim OTP reset kata sandi langsung ke email; kosongkan untuk fallback persetujuan Admin |
+| `RESEND_FROM_EMAIL` | Tidak | Alamat pengirim terverifikasi Resend, mis. `AbsenKu UMB <no-reply@domain-anda.com>` |
 | `VITE_SHOW_DEMO_ACCOUNTS` | Tidak | Set `false` untuk menyembunyikan tombol akun demo di produksi |
 | `PORT` | Tidak | Port server lokal, default `3000` |
 
@@ -205,7 +207,7 @@ Absenku-GOOGLE/
 ## Deployment
 
 1. Import repositori ke [Vercel](https://vercel.com).
-2. Tambahkan `DATABASE_URL` dan `SESSION_SECRET` di **Project Settings → Environment Variables**.
+2. Tambahkan `DATABASE_URL` dan `SESSION_SECRET` di **Project Settings → Environment Variables**. Opsional: tambahkan `RESEND_API_KEY` dan `RESEND_FROM_EMAIL` untuk pengiriman OTP reset kata sandi via email.
 3. Deploy. `api/index.ts` otomatis berjalan sebagai serverless function, dan `vercel.json` mengarahkan seluruh permintaan `/api/*` ke sana.
 
 Gunakan connection string **pooled** dari Neon untuk beban serverless. Untuk produksi, pastikan `VITE_SHOW_DEMO_ACCOUNTS=false` dan `SESSION_SECRET` sudah diatur.

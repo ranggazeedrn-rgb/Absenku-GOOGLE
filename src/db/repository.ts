@@ -44,6 +44,7 @@ import {
 } from '../data/mockData.js';
 import {
   generateDynamicQrToken,
+  generateNumericResetCode,
   generateOneTimeResetCode,
   generateSignedUnitQrToken,
   hashPassword,
@@ -52,6 +53,7 @@ import {
   verifyPassword,
   verifyResetCode,
 } from '../lib/security.js';
+import { isEmailDeliveryConfigured, sendPasswordResetOtpEmail } from '../lib/email.js';
 import { broadcastAdminRealtimeEvent } from '../lib/realtime.js';
 import {
   evaluateCheckInStatus,
@@ -3784,8 +3786,14 @@ export async function getFileAttachmentForUser(
 }
 
 // ============================================================
-// Self-Service Password Reset Flow (Request -> Admin Approve -> Confirm)
+// Self-Service Password Reset Flow
+// Direct OTP via Resend (when configured) with Admin approval fallback
 // ============================================================
+const PASSWORD_RESET_OTP_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_OTP_COOLDOWN_MS = 60 * 1000;
+const PASSWORD_RESET_NEUTRAL_MESSAGE =
+  'Jika akun terdaftar dan aktif, kode reset kata sandi telah dikirim ke email terdaftar atau diteruskan ke Administrator Kampus. Masukkan kode sekali pakai pada tab Konfirmasi Kode.';
+
 export async function requestPasswordReset(
   identifier: string
 ): Promise<{ ok: true; message: string }> {
@@ -3804,20 +3812,88 @@ export async function requestPasswordReset(
       .limit(1);
 
     const target = matched[0];
-    if (target && target.active) {
-      const nowMs = Date.now();
-      const wib = getWibTimeParts();
-      const createdAt = `${wib.dateIso} ${wib.hmFormatted}`;
-      const pendingSlaExpiresAt = new Date(nowMs + 15 * 60 * 1000).toISOString();
-      const reqId = `pwr-${nowMs}-${crypto.randomUUID().slice(0, 6)}`;
+    if (!target || !target.active) {
+      return { ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE };
+    }
 
-      // Mark any older pending/approved requests for this user as rejected/superseded
+    const nowMs = Date.now();
+    const wib = getWibTimeParts();
+    const createdAt = `${wib.dateIso} ${wib.hmFormatted}`;
+
+    const activeRequests = await db
+      .select()
+      .from(passwordResetRequests)
+      .where(
+        sql`${passwordResetRequests.userId} = ${target.id} AND ${passwordResetRequests.status} IN ('pending', 'approved')`
+      );
+
+    const emailConfigured = isEmailDeliveryConfigured();
+    if (emailConfigured) {
+      const cooldownCutoffMs =
+        PASSWORD_RESET_OTP_TTL_MS - PASSWORD_RESET_OTP_COOLDOWN_MS;
+      const recentOtp = activeRequests.find((row) => {
+        if (!row.id.includes('-otp-') || !row.tokenHash || !row.expiresAt) return false;
+        const expiresAtMs = new Date(row.expiresAt).getTime();
+        if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) return false;
+        return expiresAtMs - nowMs > cooldownCutoffMs;
+      });
+      if (recentOtp) {
+        return { ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE };
+      }
+    }
+
+    // Supersede any older pending/approved requests for this user
+    if (activeRequests.length > 0) {
       await db
         .update(passwordResetRequests)
         .set({ status: 'rejected', resolvedAt: createdAt })
         .where(
           sql`${passwordResetRequests.userId} = ${target.id} AND ${passwordResetRequests.status} IN ('pending', 'approved')`
         );
+    }
+
+    let emailSent = false;
+    if (emailConfigured) {
+      const otp = generateNumericResetCode(6);
+      const otpReqId = `pwr-${nowMs}-otp-${crypto.randomUUID().slice(0, 6)}`;
+      const otpExpiresAt = new Date(nowMs + PASSWORD_RESET_OTP_TTL_MS).toISOString();
+
+      await db.insert(passwordResetRequests).values({
+        id: otpReqId,
+        userId: target.id,
+        email: target.email,
+        tokenHash: hashResetCode(otp),
+        status: 'approved',
+        expiresAt: otpExpiresAt,
+        createdAt,
+        resolvedBy: null,
+        resolvedAt: null,
+      });
+
+      const delivery = await sendPasswordResetOtpEmail({
+        to: target.email,
+        name: target.name,
+        code: otp,
+        expiresInMinutes: Math.round(PASSWORD_RESET_OTP_TTL_MS / 60_000),
+      });
+
+      if (delivery.ok) {
+        emailSent = true;
+      } else {
+        console.error(
+          'Password reset email delivery failed, falling back to admin approval:',
+          delivery.error
+        );
+        await db
+          .update(passwordResetRequests)
+          .set({ status: 'rejected', tokenHash: null, resolvedAt: createdAt })
+          .where(eq(passwordResetRequests.id, otpReqId));
+      }
+    }
+
+    if (!emailSent) {
+      const pendingSlaExpiresAt = new Date(nowMs + PASSWORD_RESET_OTP_TTL_MS).toISOString();
+      const reqId = `pwr-${nowMs}-${crypto.randomUUID().slice(0, 6)}`;
 
       await db.insert(passwordResetRequests).values({
         id: reqId,
@@ -3863,11 +3939,7 @@ export async function requestPasswordReset(
       });
     }
 
-    return {
-      ok: true,
-      message:
-        'Jika akun terdaftar dan aktif, permintaan reset kata sandi telah dikirim ke Administrator Kampus. Setelah disetujui, masukkan kode reset sekali pakai pada tab Konfirmasi Kode.',
-    };
+    return { ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE };
   } catch (error) {
     throw wrapDbError('requestPasswordReset', error);
   }
@@ -4034,13 +4106,26 @@ export async function confirmPasswordReset(
       throw new RepositoryError(400, 'Kode reset telah kedaluwarsa. Silakan ajukan permintaan baru.');
     }
     if (!verifyResetCode(code, activeReq.tokenHash)) {
-      throw new RepositoryError(400, 'Kode reset tidak sesuai. Periksa kembali kode dari Admin.');
+      throw new RepositoryError(400, 'Kode reset tidak sesuai. Periksa kembali kode yang Anda terima.');
     }
 
     const wib = getWibTimeParts();
     const completedAt = `${wib.dateIso} ${wib.hmFormatted}`;
 
     await db.transaction(async (tx) => {
+      const consumed = await tx
+        .update(passwordResetRequests)
+        .set({ status: 'completed', tokenHash: null, resolvedAt: completedAt })
+        .where(
+          sql`${passwordResetRequests.id} = ${activeReq.id} AND ${passwordResetRequests.status} = 'approved'`
+        )
+        .returning({ id: passwordResetRequests.id });
+      if (consumed.length === 0) {
+        throw new RepositoryError(
+          400,
+          'Kode reset sudah digunakan atau tidak berlaku lagi. Silakan ajukan permintaan baru.'
+        );
+      }
       await tx
         .update(users)
         .set({
@@ -4048,10 +4133,6 @@ export async function confirmPasswordReset(
           tokenVersion: sql`${users.tokenVersion} + 1`,
         })
         .where(eq(users.id, targetUser.id));
-      await tx
-        .update(passwordResetRequests)
-        .set({ status: 'completed', tokenHash: null, resolvedAt: completedAt })
-        .where(eq(passwordResetRequests.id, activeReq.id));
     });
 
     await insertAuditLog(

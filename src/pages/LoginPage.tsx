@@ -143,11 +143,11 @@ export function LoginPage() {
         error?: string;
       };
       if (!res.ok) {
-        setResetError(json.error ?? 'Gagal mengirim permintaan reset ke admin.');
+        setResetError(json.error ?? 'Gagal mengirim permintaan reset kata sandi.');
       } else {
         setResetSuccess(
           json.message ??
-            'Permintaan reset kata sandi telah dikirim ke Admin UPT TIPD. Mohon tunggu persetujuan Admin.'
+            'Jika akun terdaftar dan aktif, kode reset kata sandi telah dikirim ke email Anda atau diteruskan ke Admin UPT TIPD.'
         );
         if (switchToConfirm) {
           setResetTab('confirm');
@@ -479,7 +479,7 @@ export function LoginPage() {
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
         title="Reset Kata Sandi Akun"
-        subtitle="Permintaan kode verifikasi satu kali diverifikasi oleh Admin UPT TIPD"
+        subtitle="Kode verifikasi satu kali dikirim ke email Anda atau melalui persetujuan Admin UPT TIPD"
       >
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100">
@@ -495,7 +495,7 @@ export function LoginPage() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              1. Ajukan ke Admin
+              1. Ajukan Reset
             </button>
             <button
               type="button"
@@ -543,8 +543,8 @@ export function LoginPage() {
           {resetTab === 'request' ? (
             <form onSubmit={handleRequestReset} className="space-y-3.5" noValidate>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Masukkan email kampus atau NIM yang terdaftar. Permintaan reset akan dikirimkan secara
-                real-time ke panel Admin UPT TIPD untuk ditinjau dan disetujui.
+                Masukkan email kampus atau NIM yang terdaftar. Kode reset dikirim ke email Anda bila
+                layanan email aktif, atau diteruskan ke panel Admin UPT TIPD untuk ditinjau.
               </p>
 
               <div className="space-y-1">
@@ -574,7 +574,7 @@ export function LoginPage() {
                 ) : (
                   <Mail className="w-4 h-4" />
                 )}
-                <span>Kirim Permintaan ke Admin</span>
+                <span>Kirim Kode Reset</span>
               </button>
             </form>
           ) : (
@@ -602,7 +602,7 @@ export function LoginPage() {
                     htmlFor="reset-conf-code"
                     className="block text-xs font-semibold text-slate-700"
                   >
-                    Kode Reset Satu Kali (dari Admin)
+                    Kode Reset Satu Kali
                   </label>
                   <button
                     type="button"
@@ -612,7 +612,7 @@ export function LoginPage() {
                   >
                     {resendCooldownSec > 0
                       ? `Kirim ulang dalam ${resendCooldownSec}d`
-                      : 'Minta ulang ke Admin'}
+                      : 'Kirim ulang kode'}
                   </button>
                 </div>
                 <input
@@ -620,7 +620,7 @@ export function LoginPage() {
                   type="text"
                   value={resetCode}
                   onChange={(e) => setResetCode(e.target.value.toUpperCase())}
-                  placeholder="Contoh: K7MP-4R9Q"
+                  placeholder="6 digit dari email atau Admin"
                   className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 font-mono text-sm font-bold uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>

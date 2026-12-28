@@ -9,3 +9,4 @@ coverage/
 .neon
 .env.local
 ACCOUNT-LOGIN.md
+docs/AUDIT.md

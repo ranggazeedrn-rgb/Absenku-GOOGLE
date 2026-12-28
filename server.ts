@@ -74,6 +74,7 @@ import {
   savePklEvaluation,
   saveStudentJournal,
   sendAttendanceReminders,
+  validateInlineAttachmentDataUrl,
 } from './src/db/repository.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -608,13 +609,16 @@ app.post('/api/journals', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
+    const photoDataUrl =
+      typeof req.body?.photoDataUrl === 'string' ? req.body.photoDataUrl : undefined;
+    await validateInlineAttachmentDataUrl(photoDataUrl, 'foto jurnal');
     const saved = await saveStudentJournal(req.authUser!, {
       id: typeof req.body?.id === 'string' ? req.body.id : undefined,
       date,
       activity,
       description,
       durationMinutes: Math.round(durationMinutes),
-      photoDataUrl: typeof req.body?.photoDataUrl === 'string' ? req.body.photoDataUrl : undefined,
+      photoDataUrl,
       photoName: typeof req.body?.photoName === 'string' ? req.body.photoName : undefined,
     });
     broadcastRealtimeEvent({
@@ -785,6 +789,20 @@ app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
       res.status(400).json({ error: 'Lengkapi formulir pengajuan izin/sakit.' });
       return;
     }
+    const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if (
+      !isoDatePattern.test(startDate) ||
+      !isoDatePattern.test(endDate) ||
+      startDate > endDate
+    ) {
+      res.status(400).json({ error: 'Rentang tanggal izin/sakit tidak valid.' });
+      return;
+    }
+    const attachmentPreviewUrl =
+      typeof req.body?.attachmentPreviewUrl === 'string'
+        ? req.body.attachmentPreviewUrl
+        : undefined;
+    await validateInlineAttachmentDataUrl(attachmentPreviewUrl, 'lampiran izin');
 
     const created = await createStudentLeave(req.authUser!, {
       type,
@@ -797,10 +815,7 @@ app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
         typeof req.body?.attachmentSizeBytes === 'number'
           ? req.body.attachmentSizeBytes
           : undefined,
-      attachmentPreviewUrl:
-        typeof req.body?.attachmentPreviewUrl === 'string'
-          ? req.body.attachmentPreviewUrl
-          : undefined,
+      attachmentPreviewUrl,
     });
     broadcastRealtimeEvent({
       type: 'leave_created',
@@ -813,7 +828,8 @@ app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
     res.json({ leave: created });
   } catch (error) {
     console.error('Submit leave failed:', error);
-    res.status(500).json({ error: 'Gagal mengirim pengajuan izin.' });
+    const mapped = mapDatabaseError(error, 'Gagal mengirim pengajuan izin.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
   }
 });
 
@@ -905,6 +921,10 @@ app.post('/api/attendance/remind', requireAuth, async (req: AuthRequest, res) =>
       : typeof req.body?.studentId === 'string'
       ? [req.body.studentId]
       : undefined;
+    if (studentIds !== undefined && studentIds.length === 0) {
+      res.json({ ok: true, count: 0, recipients: [] });
+      return;
+    }
     const customMessage = typeof req.body?.message === 'string' ? req.body.message : undefined;
     const type = req.body?.type === 'check_out' ? 'check_out' : 'check_in';
 

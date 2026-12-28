@@ -182,6 +182,8 @@ export interface AttendanceRecord {
   manualReason?: string;
   checkInLat?: number;
   checkInLng?: number;
+  checkOutLat?: number;
+  checkOutLng?: number;
   distanceMeters?: number;
   verificationMethod?: 'dynamic_qr' | 'unit_qr' | 'static_barcode' | 'manual';
 }

@@ -6,6 +6,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const roles = pgTable('roles', {
@@ -109,23 +110,31 @@ export const holidays = pgTable('holidays', {
   type: text('type').notNull(), // 'nasional' | 'kampus' | 'unit'
 });
 
-export const attendanceRecords = pgTable('attendance_records', {
-  id: text('id').primaryKey(),
-  studentId: text('student_id').notNull(),
-  locationId: text('location_id').notNull(),
-  date: text('date').notNull(),
-  status: text('status').notNull(), // 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'alpa'
-  checkInTime: text('check_in_time'),
-  checkOutTime: text('check_out_time'),
-  scannedBarcode: text('scanned_barcode'),
-  checkOutBarcode: text('check_out_barcode'),
-  isManual: boolean('is_manual').default(false),
-  manualReason: text('manual_reason'),
-  checkInLat: doublePrecision('check_in_lat'),
-  checkInLng: doublePrecision('check_in_lng'),
-  distanceMeters: integer('distance_meters'),
-  verificationMethod: text('verification_method'),
-});
+export const attendanceRecords = pgTable(
+  'attendance_records',
+  {
+    id: text('id').primaryKey(),
+    studentId: text('student_id').notNull(),
+    locationId: text('location_id').notNull(),
+    date: text('date').notNull(),
+    status: text('status').notNull(), // 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'alpa'
+    checkInTime: text('check_in_time'),
+    checkOutTime: text('check_out_time'),
+    scannedBarcode: text('scanned_barcode'),
+    checkOutBarcode: text('check_out_barcode'),
+    isManual: boolean('is_manual').default(false),
+    manualReason: text('manual_reason'),
+    checkInLat: doublePrecision('check_in_lat'),
+    checkInLng: doublePrecision('check_in_lng'),
+    checkOutLat: doublePrecision('check_out_lat'),
+    checkOutLng: doublePrecision('check_out_lng'),
+    distanceMeters: integer('distance_meters'),
+    verificationMethod: text('verification_method'),
+  },
+  (table) => [
+    uniqueIndex('attendance_records_student_id_date_unique').on(table.studentId, table.date),
+  ]
+);
 
 export const journals = pgTable('journals', {
   id: text('id').primaryKey(),

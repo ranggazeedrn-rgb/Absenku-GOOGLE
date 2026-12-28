@@ -25,6 +25,24 @@ import { getSynchronizedWibTime } from '../../utils/clockSync.js';
 import { parseDynamicQrPayload } from '../../utils/geofence.js';
 import { parseManagedUnitQrPayload } from '../../utils/unitQr.js';
 
+function getBrowserCoordinates(): Promise<{ lat?: number; lng?: number }> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return Promise.resolve({});
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        resolve({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        });
+      },
+      () => resolve({}),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+    );
+  });
+}
+
 export function AbsenSheet({
   open,
   onClose,
@@ -260,6 +278,7 @@ export function AbsenSheet({
     try {
       const payload = {
         scannedBarcode: scannedCode,
+        ...(await getBrowserCoordinates()),
       };
       const res = !hasCheckedIn
         ? await checkIn(payload)
@@ -289,6 +308,7 @@ export function AbsenSheet({
       const payload = {
         isManual: true,
         manualReason: manualReason.trim(),
+        ...(await getBrowserCoordinates()),
       };
       const res = !hasCheckedIn
         ? await checkIn(payload)

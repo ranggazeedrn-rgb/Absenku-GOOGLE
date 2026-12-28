@@ -222,7 +222,9 @@ export function AdminPengguna({
       nextErr.email = 'Email sudah terdaftar pada pengguna lain.';
     }
 
-    if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
+    if (!editId && trimmedPassword.length < 6) {
+      nextErr.password = 'Kata sandi wajib diisi minimal 6 karakter untuk pengguna baru.';
+    } else if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
       nextErr.password = 'Kata sandi minimal 6 karakter.';
     }
 
@@ -660,7 +662,7 @@ export function AdminPengguna({
             <label htmlFor="usr-password" className="block text-xs font-semibold text-slate-700 mb-1">
               <span className="inline-flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-slate-400" />
-                {editId ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi (Opsional)'}
+                {editId ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi (Wajib)'}
               </span>
             </label>
             <input
@@ -672,7 +674,7 @@ export function AdminPengguna({
               placeholder={
                 editId
                   ? 'Kosongkan jika tidak ingin mengubah kata sandi'
-                  : 'Kosongkan untuk sandi bawaan: password'
+                  : 'Minimal 6 karakter'
               }
               className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
             />

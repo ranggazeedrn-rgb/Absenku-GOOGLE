@@ -172,7 +172,6 @@ export function AdminPengaturan({
     void updateSettings({
       ...settings,
       allowManualAttendance: allowManual,
-      requireGeofence: false,
       requireDynamicQr,
       defaultWorkStart: workStart,
       defaultWorkEnd: workEnd,

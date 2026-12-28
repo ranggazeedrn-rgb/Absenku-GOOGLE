@@ -8,6 +8,7 @@ import {
   upsertFirebaseUser,
 } from '../db/repository.js';
 import type { PermissionKey, User, UserRole } from '../types/absenku.js';
+import { RepositoryError } from '../utils/userPayload.js';
 
 export interface AuthRequest extends Request {
   authUser?: User;
@@ -62,11 +63,24 @@ export const requireAuth = async (
       return;
     }
 
-    const decoded = await adminAuth.verifyIdToken(token);
+    let decoded: Awaited<ReturnType<typeof adminAuth.verifyIdToken>>;
+    try {
+      decoded = await adminAuth.verifyIdToken(token);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn(`Firebase token verification rejected${code ? ` (${code})` : ''}: ${msg}`);
+      res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk ulang.' });
+      return;
+    }
     const firebaseUser = await upsertFirebaseUser({
       uid: decoded.uid,
       email: decoded.email ?? '',
       name: decoded.name ?? decoded.email?.split('@')[0] ?? 'Pengguna UMB',
+      emailVerified: decoded.email_verified === true,
     });
     if (!firebaseUser.active) {
       res.status(403).json({ error: 'Akun Anda sedang dinonaktifkan oleh administrator.' });
@@ -82,13 +96,12 @@ export const requireAuth = async (
     req.permissions = await getEffectivePermissionsForUser(authState.user);
     next();
   } catch (error) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code)
-        : '';
-    const msg = error instanceof Error ? error.message : String(error);
-    console.warn(`Auth verification rejected${code ? ` (${code})` : ''}: ${msg}`);
-    res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir. Silakan masuk ulang.' });
+    console.error('Auth middleware failed:', error);
+    if (error instanceof RepositoryError && error.statusCode < 500) {
+      res.status(error.statusCode).json({ error: error.message });
+      return;
+    }
+    res.status(500).json({ error: 'Terjadi gangguan pada server. Silakan coba beberapa saat lagi.' });
   }
 };
 

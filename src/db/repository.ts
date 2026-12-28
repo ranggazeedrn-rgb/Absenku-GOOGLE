@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import { RepositoryError, mapDatabaseError, type SanitizedAdminUserInput } from '../utils/userPayload.js';
+import {
+  RepositoryError,
+  extractPgErrorCode,
+  mapDatabaseError,
+  type SanitizedAdminUserInput,
+} from '../utils/userPayload.js';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { db } from './index.js';
 import {
@@ -125,6 +130,36 @@ function sanitizeIsoDate(value: unknown, label: string): string {
     throw new RepositoryError(400, `Format ${label} harus YYYY-MM-DD.`);
   }
   return raw;
+}
+
+function validateLeaveDateRange(
+  startValue: unknown,
+  endValue: unknown
+): { startDate: string; endDate: string; dates: string[] } {
+  const startDate = sanitizeIsoDate(startValue, 'tanggal mulai izin');
+  const endDate = sanitizeIsoDate(endValue, 'tanggal selesai izin');
+  const [startYear, startMonth, startDay] = startDate.split('-').map(Number);
+  const [endYear, endMonth, endDay] = endDate.split('-').map(Number);
+  const startMs = Date.UTC(startYear, startMonth - 1, startDay);
+  const endMs = Date.UTC(endYear, endMonth - 1, endDay);
+  if (
+    new Date(startMs).toISOString().slice(0, 10) !== startDate ||
+    new Date(endMs).toISOString().slice(0, 10) !== endDate
+  ) {
+    throw new RepositoryError(400, 'Tanggal izin tidak valid.');
+  }
+  if (endMs < startMs) {
+    throw new RepositoryError(400, 'Tanggal selesai tidak boleh lebih awal dari tanggal mulai.');
+  }
+  const dayCount = Math.floor((endMs - startMs) / 86_400_000) + 1;
+  if (dayCount > 366) {
+    throw new RepositoryError(400, 'Rentang pengajuan izin maksimal 366 hari.');
+  }
+  const dates: string[] = [];
+  for (let offset = 0; offset < dayCount; offset += 1) {
+    dates.push(new Date(startMs + offset * 86_400_000).toISOString().slice(0, 10));
+  }
+  return { startDate, endDate, dates };
 }
 
 function sanitizeClock(value: unknown, fallback: string): string {
@@ -339,7 +374,7 @@ export async function ensureExtendedSchema(): Promise<void> {
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'attendance_records'
-              AND column_name IN ('check_in_lat', 'check_in_lng', 'distance_meters', 'verification_method')) AS att_cols,
+              AND column_name IN ('check_in_lat', 'check_in_lng', 'check_out_lat', 'check_out_lng', 'distance_meters', 'verification_method')) AS att_cols,
           (SELECT count(*)::int FROM information_schema.tables
             WHERE table_schema = 'public'
               AND table_name IN ('school_schedules', 'daily_uniforms')) AS schedule_tables,
@@ -363,7 +398,7 @@ export async function ensureExtendedSchema(): Promise<void> {
       if (
         Number(row.extra_tables ?? 0) >= 4 &&
         Number(row.setting_cols ?? 0) >= 2 &&
-        Number(row.att_cols ?? 0) >= 4 &&
+        Number(row.att_cols ?? 0) >= 6 &&
         Number(row.schedule_tables ?? 0) >= 2 &&
         Number(row.schedule_cols ?? 0) >= 3 &&
         Number(row.user_cols ?? 0) >= 1
@@ -379,6 +414,8 @@ export async function ensureExtendedSchema(): Promise<void> {
         ALTER TABLE attendance_records
           ADD COLUMN IF NOT EXISTS check_in_lat double precision,
           ADD COLUMN IF NOT EXISTS check_in_lng double precision,
+          ADD COLUMN IF NOT EXISTS check_out_lat double precision,
+          ADD COLUMN IF NOT EXISTS check_out_lng double precision,
           ADD COLUMN IF NOT EXISTS distance_meters integer,
           ADD COLUMN IF NOT EXISTS verification_method text
       `);
@@ -701,6 +738,7 @@ export async function upsertFirebaseUser(input: {
   uid: string;
   email: string;
   name: string;
+  emailVerified: boolean;
 }): Promise<User> {
   try {
     const cleanEmail = input.email.trim().toLowerCase();
@@ -714,6 +752,12 @@ export async function upsertFirebaseUser(input: {
       : [];
 
     if (existingByEmail[0]) {
+      if (existingByEmail[0].firebaseUid !== input.uid && !input.emailVerified) {
+        throw new RepositoryError(
+          403,
+          'Email akun Firebase belum diverifikasi. Verifikasi email terlebih dahulu sebelum menautkan akun.'
+        );
+      }
       const updated = await db
         .update(users)
         .set({ firebaseUid: input.uid })
@@ -974,6 +1018,8 @@ export async function getBootstrapForUser(authUser: User) {
         manualReason: a.manualReason ?? undefined,
         checkInLat: a.checkInLat ?? undefined,
         checkInLng: a.checkInLng ?? undefined,
+        checkOutLat: a.checkOutLat ?? undefined,
+        checkOutLng: a.checkOutLng ?? undefined,
         distanceMeters: a.distanceMeters ?? undefined,
         verificationMethod: (a.verificationMethod as AttendanceRecord['verificationMethod']) ?? undefined,
       })),
@@ -1192,6 +1238,12 @@ export async function recordCheckIn(
     }
 
     const unit = allUnits.find((u) => u.id === authUser.locationId);
+    if (unit && !unit.active) {
+      return {
+        ok: false,
+        message: `Unit kerja penempatan Anda (${unit.name}) sedang nonaktif. Presensi tidak dapat dilakukan.`,
+      };
+    }
     let validatedCode: string | undefined;
     let verificationMethod: 'dynamic_qr' | 'unit_qr' | 'static_barcode' | 'manual' = 'manual';
     let distanceMeters: number | undefined;
@@ -1307,6 +1359,11 @@ export async function recordCheckIn(
       },
     };
   } catch (error) {
+    const pg = extractPgErrorCode(error);
+    const hint = `${pg.constraint ?? ''} ${pg.detail ?? ''}`.toLowerCase();
+    if (pg.code === '23505' && hint.includes('attendance')) {
+      return { ok: false, message: 'Anda sudah tercatat melakukan presensi hari ini.' };
+    }
     throw wrapDbError('recordCheckIn', error);
   }
 }
@@ -1349,6 +1406,12 @@ export async function recordCheckOut(
     }
 
     const unit = allUnits.find((u) => u.id === authUser.locationId);
+    if (unit && !unit.active) {
+      return {
+        ok: false,
+        message: `Unit kerja penempatan Anda (${unit.name}) sedang nonaktif. Presensi tidak dapat dilakukan.`,
+      };
+    }
     let validatedCode: string | undefined;
 
     if (params.isManual) {
@@ -1380,6 +1443,17 @@ export async function recordCheckOut(
     const nextManualReason = params.manualReason
       ? `${existing.manualReason ? existing.manualReason + ' | ' : ''}Pulang: ${params.manualReason.trim()}`
       : existing.manualReason;
+    const hasValidCoords =
+      typeof params.lat === 'number' &&
+      Number.isFinite(params.lat) &&
+      params.lat >= -90 &&
+      params.lat <= 90 &&
+      typeof params.lng === 'number' &&
+      Number.isFinite(params.lng) &&
+      params.lng >= -180 &&
+      params.lng <= 180;
+    const checkOutLat = hasValidCoords ? params.lat! : null;
+    const checkOutLng = hasValidCoords ? params.lng! : null;
 
     const updated = await db
       .update(attendanceRecords)
@@ -1388,6 +1462,8 @@ export async function recordCheckOut(
         checkOutBarcode: params.isManual ? existing.checkOutBarcode : (validatedCode ?? null),
         isManual: Boolean(existing.isManual || params.isManual),
         manualReason: nextManualReason ?? null,
+        checkOutLat,
+        checkOutLng,
       })
       .where(eq(attendanceRecords.id, existing.id))
       .returning();
@@ -1414,6 +1490,8 @@ export async function recordCheckOut(
         manualReason: row.manualReason ?? undefined,
         checkInLat: row.checkInLat ?? undefined,
         checkInLng: row.checkInLng ?? undefined,
+        checkOutLat: row.checkOutLat ?? undefined,
+        checkOutLng: row.checkOutLng ?? undefined,
         distanceMeters: row.distanceMeters ?? undefined,
         verificationMethod: (row.verificationMethod as AttendanceRecord['verificationMethod']) ?? undefined,
       },
@@ -1456,9 +1534,15 @@ export async function saveStudentJournal(
           activity: input.activity.trim(),
           description: input.description.trim(),
           durationMinutes: input.durationMinutes,
-          photoDataUrl: input.photoDataUrl ?? null,
-          photoName: input.photoName ?? null,
+          ...(input.photoDataUrl !== undefined
+            ? {
+                photoDataUrl: input.photoDataUrl,
+                photoName: input.photoName ?? null,
+              }
+            : {}),
           status: 'menunggu',
+          supervisorNote: null,
+          reviewedAt: null,
         })
         .where(eq(journals.id, input.id))
         .returning();
@@ -1533,13 +1617,14 @@ export async function createStudentLeave(
 ): Promise<LeaveRequest> {
   try {
     const wib = getWibTimeParts();
+    const { startDate, endDate } = validateLeaveDateRange(input.startDate, input.endDate);
     const newLeave = {
       id: `lve-${Date.now()}`,
       studentId: authUser.id,
       pembimbingId: authUser.pembimbingId ?? 'pem-1',
       type: input.type,
-      startDate: input.startDate,
-      endDate: input.endDate,
+      startDate,
+      endDate,
       reason: input.reason.trim(),
       attachmentName: input.attachmentName ?? null,
       attachmentSizeBytes: input.attachmentSizeBytes ?? null,
@@ -1555,7 +1640,9 @@ export async function createStudentLeave(
       id: `notif-${Date.now()}`,
       userId: authUser.pembimbingId ?? 'pem-1',
       title: `Pengajuan ${input.type === 'sakit' ? 'Sakit' : 'Izin'} Baru`,
-      message: `${authUser.name} mengajukan ${input.type} untuk tanggal ${input.startDate}.`,
+      message: `${authUser.name} mengajukan ${input.type} untuk tanggal ${startDate}${
+        endDate !== startDate ? ` s.d. ${endDate}` : ''
+      }.`,
       category: 'izin',
       createdAt: `${wib.dateIso} ${wib.hmFormatted}`,
       read: false,
@@ -1701,6 +1788,8 @@ export async function reviewStudentLeave(
       throw new Error('Anda tidak berwenang memverifikasi pengajuan izin mahasiswa ini.');
     }
 
+    const leaveDates =
+      decision === 'disetujui' ? validateLeaveDateRange(target.startDate, target.endDate).dates : [];
     const reviewedAt = `${wib.dateIso} ${wib.hmFormatted}`;
     const supervisorNote = note?.trim() || target.supervisorNote;
 
@@ -1730,26 +1819,24 @@ export async function reviewStudentLeave(
       const stu = stuRows[0];
 
       const existingAtt = await db
-        .select()
+        .select({ date: attendanceRecords.date })
         .from(attendanceRecords)
         .where(
-          sql`${attendanceRecords.studentId} = ${target.studentId} AND ${attendanceRecords.date} = ${target.startDate}`
-        )
-        .limit(1);
-
-      if (existingAtt[0]) {
-        await db
-          .update(attendanceRecords)
-          .set({ status: target.type })
-          .where(eq(attendanceRecords.id, existingAtt[0].id));
-      } else {
-        await db.insert(attendanceRecords).values({
-          id: `att-${Date.now()}`,
+          sql`${attendanceRecords.studentId} = ${target.studentId} AND ${attendanceRecords.date} >= ${target.startDate} AND ${attendanceRecords.date} <= ${target.endDate}`
+        );
+      const existingDates = new Set(existingAtt.map((row) => row.date));
+      const missingRecords = leaveDates
+        .filter((date) => !existingDates.has(date))
+        .map((date) => ({
+          id: `att-leave-${target.id}-${date}`,
           studentId: target.studentId,
           locationId: stu?.locationId ?? 'unit-1',
-          date: target.startDate,
+          date,
           status: target.type,
-        });
+        }));
+
+      if (missingRecords.length > 0) {
+        await db.insert(attendanceRecords).values(missingRecords).onConflictDoNothing();
       }
     }
 
@@ -1838,8 +1925,11 @@ export async function sendAttendanceReminders(
 
     // 1. Fetch eligible active students
     let targetStudents: Array<typeof users.$inferSelect> = [];
-    if (options.studentIds && options.studentIds.length > 0) {
+    if (options.studentIds !== undefined) {
       const idSet = new Set(options.studentIds);
+      if (idSet.size === 0) {
+        return { count: 0, recipients: [] };
+      }
       const rows = await db
         .select()
         .from(users)
@@ -2016,6 +2106,11 @@ export async function adminSaveUser(
       return toPublicUser(updated[0]);
     }
 
+    const newPassword = input.password?.trim();
+    if (!newPassword) {
+      throw new RepositoryError(400, 'Kata sandi wajib diisi untuk pengguna baru.');
+    }
+
     const newId = `usr-${Date.now()}`;
     const inserted = await db
       .insert(users)
@@ -2023,7 +2118,7 @@ export async function adminSaveUser(
         id: newId,
         name: input.name.trim(),
         email: normalizedEmail,
-        passwordHash: hashPassword(input.password?.trim() || "password"),
+        passwordHash: hashPassword(newPassword),
         role: input.role,
         customRoleId: resolvedCustomRoleId,
         permissionOverrides: "permissionOverrides" in input ? (input.permissionOverrides ?? null) : null,
@@ -2065,12 +2160,11 @@ export async function adminImportUsersBatch(
   }>
 ): Promise<User[]> {
   try {
-    const defaultHash = hashPassword('password');
     const values = rows.map((r, i) => ({
       id: `usr-imp-${Date.now()}-${i}`,
       name: r.name,
       email: r.email.trim().toLowerCase(),
-      passwordHash: defaultHash,
+      passwordHash: hashPassword(crypto.randomBytes(32).toString('base64url')),
       role: r.role,
       nis: r.role === 'siswa' ? (r.nis ?? null) : null,
       kelas: r.role === 'siswa' ? r.kelas || 'XII RPL 1' : null,
@@ -3097,6 +3191,39 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   'application/pdf',
 ]);
 
+export async function validateInlineAttachmentDataUrl(
+  dataUrl: string | undefined,
+  label = 'Lampiran'
+): Promise<void> {
+  const trimmed = dataUrl?.trim();
+  if (!trimmed) return;
+  if (!trimmed.startsWith('data:')) {
+    if (!trimmed.startsWith('/api/uploads/')) {
+      throw new RepositoryError(400, `URL ${label} tidak valid.`);
+    }
+    return;
+  }
+
+  const base64Match = /^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/.exec(trimmed);
+  if (!base64Match) {
+    throw new RepositoryError(400, `Format ${label} tidak valid.`);
+  }
+  const mime = base64Match[1].trim().toLowerCase();
+  if (!ALLOWED_UPLOAD_MIMES.has(mime)) {
+    throw new RepositoryError(400, 'Format file tidak didukung. Gunakan JPG, PNG, WebP, atau PDF.');
+  }
+  const sizeBytes = Math.ceil((base64Match[2].length * 3) / 4);
+  const settingsRows = await db
+    .select({ maxAttachmentMb: appSettings.maxAttachmentMb })
+    .from(appSettings)
+    .where(eq(appSettings.id, 1))
+    .limit(1);
+  const maxMb = settingsRows[0]?.maxAttachmentMb ?? 2;
+  if (sizeBytes > maxMb * 1024 * 1024 + 65536) {
+    throw new RepositoryError(400, `Ukuran file melebihi batas maksimal ${maxMb} MB.`);
+  }
+}
+
 export async function saveFileAttachment(
   actor: User,
   input: {
@@ -3298,6 +3425,9 @@ export async function adminResolvePasswordReset(
     if (!reqRow) {
       throw new RepositoryError(404, 'Permintaan reset kata sandi tidak ditemukan.');
     }
+    if (reqRow.status !== 'pending') {
+      throw new RepositoryError(400, 'Permintaan reset kata sandi sudah diproses.');
+    }
 
     const userRows = await db.select().from(users).where(eq(users.id, reqRow.userId)).limit(1);
     const targetUser = userRows[0];
@@ -3414,6 +3544,9 @@ export async function confirmPasswordReset(
     const targetUser = matched[0];
     if (!targetUser) {
       throw new RepositoryError(400, 'Kode reset tidak valid atau sudah kedaluwarsa.');
+    }
+    if (!targetUser.active) {
+      throw new RepositoryError(403, 'Akun Anda sedang dinonaktifkan oleh administrator.');
     }
 
     const reqRows = await db

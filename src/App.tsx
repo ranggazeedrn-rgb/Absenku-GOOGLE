@@ -12,6 +12,7 @@ import { countPendingVerifications } from './utils/attendanceLogic.js';
 import { pathToRouteId, routeIdToPath } from './utils/routing.js';
 import type { PermissionKey } from './types/absenku.js';
 
+import { LandingPage } from './pages/LandingPage.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { NotificationsSheet } from './pages/shared/NotificationsSheet.js';
 import { ProfileView } from './pages/shared/ProfileView.js';
@@ -105,6 +106,13 @@ function AppShell() {
     hasPermission,
   } = useApp();
 
+  const [publicPage, setPublicPage] = useState<'landing' | 'login'>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/login') {
+      return 'login';
+    }
+    return 'landing';
+  });
+
   const [activeRoute, setActiveRoute] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       return pathToRouteId(window.location.pathname) ?? 'siswa-beranda';
@@ -114,6 +122,26 @@ function AppShell() {
   const [absenSheetOpen, setAbsenSheetOpen] = useState(false);
   const [adminMoreOpen, setAdminMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+
+  const goToLogin = useCallback(() => {
+    setPublicPage('login');
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname !== '/login') {
+        window.history.pushState({ publicPage: 'login' }, '', '/login');
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, []);
+
+  const goToLanding = useCallback(() => {
+    setPublicPage('landing');
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname !== '/') {
+        window.history.pushState({ publicPage: 'landing' }, '', '/');
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, []);
 
   const navigateTo = useCallback((routeId: string, replace = false) => {
     setActiveRoute(routeId);
@@ -133,8 +161,16 @@ function AppShell() {
   // Resolve initial URL or reset landing tab whenever role/user changes
   useEffect(() => {
     if (!currentUser) {
-      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-        window.history.replaceState(null, '', '/');
+      if (typeof window !== 'undefined') {
+        const normalized = window.location.pathname.replace(/\/+$/, '') || '/';
+        if (normalized === '/login') {
+          setPublicPage('login');
+        } else {
+          setPublicPage('landing');
+          if (normalized !== '/') {
+            window.history.replaceState(null, '', '/');
+          }
+        }
       }
       return;
     }
@@ -150,8 +186,13 @@ function AppShell() {
 
   // Listen to browser Back/Forward buttons
   useEffect(() => {
-    if (typeof window === 'undefined' || !currentUser) return;
+    if (typeof window === 'undefined') return;
     const handlePopState = () => {
+      if (!currentUser) {
+        const normalized = window.location.pathname.replace(/\/+$/, '') || '/';
+        setPublicPage(normalized === '/login' ? 'login' : 'landing');
+        return;
+      }
       const parsed = pathToRouteId(window.location.pathname);
       if (parsed && isRouteAllowedForUser(parsed, currentUser.role, hasPermission)) {
         setActiveRoute(parsed);
@@ -161,7 +202,7 @@ function AppShell() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [currentUser?.id, currentUser?.role, hasPermission]);
+  }, [currentUser, currentUser?.id, currentUser?.role, hasPermission]);
 
   const pendingForSupervisor = useMemo(() => {
     if (currentUser?.role !== 'pembimbing' || !hasPermission('pembimbing-verifikasi')) return 0;
@@ -184,7 +225,11 @@ function AppShell() {
   if (!currentUser) {
     return (
       <>
-        <LoginPage />
+        {publicPage === 'login' ? (
+          <LoginPage onBackToHome={goToLanding} />
+        ) : (
+          <LandingPage onNavigateToLogin={goToLogin} />
+        )}
         <ToastContainer />
       </>
     );

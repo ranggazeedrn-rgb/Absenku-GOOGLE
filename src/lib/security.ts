@@ -1,53 +1,59 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { parseDynamicQrPayload } from '../utils/geofence.js';
 
 let ephemeralSecret: string | null = null;
-const DEV_SECRET_PATH = path.join(os.tmpdir(), '.absenku-session-secret.key');
+const userSessionVersions = new Map<string, number>();
+const consumedSseTicketJtis = new Map<string, number>();
+export const SSE_TICKET_TTL_MS = 30_000;
 
 export function getSigningSecret(): string {
   const envSecret = process.env['SESSION_SECRET']?.trim();
+  const isProd = process.env['NODE_ENV'] === 'production' || Boolean(process.env['VERCEL']);
+
+  if (envSecret && envSecret.length >= 32) {
+    return envSecret;
+  }
+
+  if (isProd) {
+    throw new Error(
+      'SESSION_SECRET wajib dikonfigurasi pada lingkungan produksi (minimal 32 karakter).'
+    );
+  }
+
   if (envSecret && envSecret.length >= 16) {
     return envSecret;
   }
 
-  // Derive a stable server-only HMAC secret from configured DB credentials
-  // so sessions & dynamic QR signatures survive dev/Cloud Run restarts.
-  const dbUrl = process.env['DATABASE_URL']?.trim();
-  const sqlSeed =
-    dbUrl ||
-    (process.env['SQL_HOST'] && process.env['SQL_USER']
-      ? `${process.env['SQL_HOST']}:${process.env['SQL_USER']}:${process.env['SQL_PASSWORD'] ?? ''}:${process.env['SQL_DB_NAME'] ?? ''}`
-      : '');
-  if (sqlSeed) {
-    return crypto
-      .createHmac('sha256', 'absenku-umb-session-secret-v1')
-      .update(sqlSeed)
-      .digest('hex');
-  }
-
-  if (ephemeralSecret) {
-    return ephemeralSecret;
-  }
-
-  try {
-    if (fs.existsSync(DEV_SECRET_PATH)) {
-      const stored = fs.readFileSync(DEV_SECRET_PATH, 'utf8').trim();
-      if (stored.length >= 32) {
-        ephemeralSecret = stored;
-        return ephemeralSecret;
-      }
-    }
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(DEV_SECRET_PATH, generated, { encoding: 'utf8', mode: 0o600 });
-    ephemeralSecret = generated;
-    return ephemeralSecret;
-  } catch {
+  if (!ephemeralSecret) {
     ephemeralSecret = crypto.randomBytes(32).toString('hex');
-    return ephemeralSecret;
   }
+  return ephemeralSecret;
+}
+
+export function getUserSessionVersion(userId: string): number {
+  return userSessionVersions.get(userId) ?? 0;
+}
+
+export function bumpUserSessionVersion(userId: string): number {
+  const next = getUserSessionVersion(userId) + 1;
+  userSessionVersions.set(userId, next);
+  return next;
+}
+
+export function isSessionVersionValid(
+  userId: string,
+  tokenVersion?: number,
+  authoritativeVersion?: number
+): boolean {
+  const expected = Math.max(
+    getUserSessionVersion(userId),
+    typeof authoritativeVersion === 'number' && Number.isFinite(authoritativeVersion)
+      ? authoritativeVersion
+      : 0
+  );
+  const actual =
+    typeof tokenVersion === 'number' && Number.isFinite(tokenVersion) ? tokenVersion : 0;
+  return actual === expected;
 }
 
 export function isThreePartJwt(token: string): boolean {
@@ -79,6 +85,7 @@ export interface SessionPayload {
   userId: string;
   role: string;
   exp: number;
+  sessionVersion?: number;
 }
 
 export function createSessionToken(
@@ -86,7 +93,12 @@ export function createSessionToken(
   ttlMs = 1000 * 60 * 60 * 24
 ): string {
   const fullPayload: SessionPayload = {
-    ...payload,
+    userId: payload.userId,
+    role: payload.role,
+    sessionVersion:
+      typeof payload.sessionVersion === 'number' && Number.isFinite(payload.sessionVersion)
+        ? payload.sessionVersion
+        : getUserSessionVersion(payload.userId),
     exp: Date.now() + ttlMs,
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
@@ -121,6 +133,97 @@ export function verifySessionToken(token: string): SessionPayload | null {
       return null;
     }
     return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export interface SseTicketPayload {
+  userId: string;
+  role: string;
+  purpose: 'sse_ticket';
+  jti: string;
+  sessionVersion: number;
+  exp: number;
+}
+
+function pruneConsumedSseTickets(nowMs: number): void {
+  if (consumedSseTicketJtis.size < 200) return;
+  for (const [jti, exp] of consumedSseTicketJtis.entries()) {
+    if (nowMs > exp) {
+      consumedSseTicketJtis.delete(jti);
+    }
+  }
+}
+
+export function createSseTicket(
+  userId: string,
+  role: string,
+  sessionVersion = getUserSessionVersion(userId),
+  ttlMs = SSE_TICKET_TTL_MS
+): string {
+  const payload: SseTicketPayload = {
+    userId,
+    role,
+    purpose: 'sse_ticket',
+    jti: crypto.randomBytes(12).toString('base64url'),
+    sessionVersion,
+    exp: Date.now() + ttlMs,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`sse:${encoded}`)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifySseTicket(ticket: string): SseTicketPayload | null {
+  const parts = ticket.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getSigningSecret())
+      .update(`sse:${encoded}`)
+      .digest('base64url');
+    const a = Buffer.from(providedSig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return null;
+    }
+
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as Partial<SseTicketPayload>;
+    const nowMs = Date.now();
+    if (
+      !parsed ||
+      parsed.purpose !== 'sse_ticket' ||
+      typeof parsed.userId !== 'string' ||
+      typeof parsed.role !== 'string' ||
+      typeof parsed.jti !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      typeof parsed.sessionVersion !== 'number'
+    ) {
+      return null;
+    }
+    if (nowMs > parsed.exp) {
+      return null;
+    }
+    if (!isSessionVersionValid(parsed.userId, parsed.sessionVersion)) {
+      return null;
+    }
+
+    pruneConsumedSseTickets(nowMs);
+    if (consumedSseTicketJtis.has(parsed.jti)) {
+      return null;
+    }
+    consumedSseTicketJtis.set(parsed.jti, parsed.exp);
+
+    return parsed as SseTicketPayload;
   } catch {
     return null;
   }

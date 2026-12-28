@@ -389,3 +389,185 @@ export function exportEvaluationPdf(params: {
   doc.save(fileName);
   return fileName;
 }
+
+/**
+ * Generates a printable PDF Digital PKL Participant ID Card with embedded QR code.
+ */
+export function exportStudentIdCardPdf(params: {
+  student: User;
+  cardNumber: string;
+  unitName: string;
+  supervisorName: string;
+  waveLabel: string;
+  periodLabel: string;
+  statusLabel: string;
+  qrDataUrl: string;
+}): string {
+  const {
+    student,
+    cardNumber,
+    unitName,
+    supervisorName,
+    waveLabel,
+    periodLabel,
+    statusLabel,
+    qrDataUrl,
+  } = params;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  // Page header
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(4, 120, 87);
+  doc.text('UNIVERSITAS MAYASARI BAKTI', 105, 18, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(82, 82, 91);
+  doc.text(
+    'Kartu Tanda Peserta Praktik Kerja Lapangan (PKL) Digital · AbsenKu',
+    105,
+    24,
+    { align: 'center' }
+  );
+
+  // Card frame (154mm x 96mm centered on A4)
+  const cardX = 28;
+  const cardY = 34;
+  const cardW = 154;
+  const cardH = 96;
+
+  // Outer dashed cut guide
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineDashPattern([2, 2], 0);
+  doc.roundedRect(cardX - 3, cardY - 3, cardW + 6, cardH + 6, 4, 4, 'S');
+  doc.setLineDashPattern([], 0);
+
+  // Card surface
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(209, 250, 229);
+  doc.setLineWidth(0.6);
+  doc.roundedRect(cardX, cardY, cardW, cardH, 3.5, 3.5, 'FD');
+
+  // Emerald header band
+  doc.setFillColor(4, 120, 87);
+  doc.roundedRect(cardX, cardY, cardW, 20, 3.5, 3.5, 'F');
+  doc.rect(cardX, cardY + 14, cardW, 6, 'F');
+
+  // Monogram tile inside header
+  doc.setFillColor(236, 253, 245);
+  doc.roundedRect(cardX + 6, cardY + 4, 12, 12, 2.2, 2.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(4, 120, 87);
+  doc.text('A', cardX + 12, cardY + 12.2, { align: 'center' });
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(10.5);
+  doc.text('KARTU PESERTA PKL DIGITAL', cardX + 22, cardY + 9.5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.text('Universitas Mayasari Bakti · Portal AbsenKu', cardX + 22, cardY + 14.5);
+
+  // Status pill on top right of header
+  doc.setFillColor(236, 253, 245);
+  doc.roundedRect(cardX + cardW - 34, cardY + 6, 28, 8, 4, 4, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(4, 120, 87);
+  doc.text(statusLabel, cardX + cardW - 20, cardY + 11.2, { align: 'center' });
+
+  // Student identity row
+  const bodyY = cardY + 27;
+  doc.setFillColor(10, 122, 90);
+  doc.roundedRect(cardX + 6, bodyY, 13, 13, 2.5, 2.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(255, 255, 255);
+  doc.text(student.avatarInitials || 'PK', cardX + 12.5, bodyY + 8.6, { align: 'center' });
+
+  doc.setTextColor(9, 9, 11);
+  doc.setFontSize(12);
+  const nameLines = doc.splitTextToSize(student.name, 78);
+  doc.text(nameLines[0] ?? student.name, cardX + 22, bodyY + 5.2);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(82, 82, 91);
+  doc.text(
+    `NIS/NIM: ${student.nis ?? '-'}${student.kelas ? ` · ${student.kelas}` : ''}`,
+    cardX + 22,
+    bodyY + 10.5
+  );
+
+  // Detail rows
+  const detailRows: Array<[string, string]> = [
+    ['Asal Sekolah', student.schoolOrigin ?? '-'],
+    ['Unit Kerja', unitName || 'Belum ditempatkan'],
+    ['Pembimbing', supervisorName || '-'],
+    ['Gelombang', waveLabel],
+    ['Periode PKL', periodLabel],
+  ];
+
+  let rowY = bodyY + 20;
+  for (const [label, val] of detailRows) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(label, cardX + 6, rowY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    const clipped = doc.splitTextToSize(`: ${val}`, 70);
+    doc.text(clipped[0] ?? `: ${val}`, cardX + 29, rowY);
+    rowY += 6.2;
+  }
+
+  // Right-side QR container
+  const qrBoxX = cardX + 105;
+  const qrBoxY = bodyY - 1;
+  const qrBoxW = 43;
+  doc.setFillColor(246, 248, 247);
+  doc.setDrawColor(228, 228, 231);
+  doc.roundedRect(qrBoxX, qrBoxY, qrBoxW, 54, 2.5, 2.5, 'FD');
+
+  if (qrDataUrl) {
+    doc.addImage(qrDataUrl, 'PNG', qrBoxX + 4.5, qrBoxY + 3.5, 34, 34);
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.6);
+  doc.setTextColor(9, 9, 11);
+  doc.text(cardNumber, qrBoxX + qrBoxW / 2, qrBoxY + 42.5, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.2);
+  doc.setTextColor(82, 82, 91);
+  doc.text('Pindai QR untuk verifikasi', qrBoxX + qrBoxW / 2, qrBoxY + 47.5, {
+    align: 'center',
+  });
+
+  // Card footer strip
+  doc.setDrawColor(228, 228, 231);
+  doc.line(cardX + 6, cardY + cardH - 10, cardX + cardW - 6, cardY + cardH - 10);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(82, 82, 91);
+  doc.text(
+    'Wajib dikenakan / ditunjukkan selama kegiatan PKL di Kampus Universitas Mayasari Bakti.',
+    cardX + 6,
+    cardY + cardH - 4.5
+  );
+
+  // Helpful usage instructions below cut guide
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `Dicetak pada ${formatIndonesianDate(safeFileStamp())} · Potong mengikuti garis putus-putus jika dicetak fisik.`,
+    105,
+    cardY + cardH + 13,
+    { align: 'center' }
+  );
+
+  const safeName = student.name.replace(/[^a-zA-Z0-9]+/g, '_');
+  const fileName = `Kartu_Peserta_PKL_${safeName}_${safeFileStamp()}.pdf`;
+  doc.save(fileName);
+  return fileName;
+}

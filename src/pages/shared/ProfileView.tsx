@@ -13,6 +13,7 @@ import {
 import { useApp } from '../../context/AppContext.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { Dialog } from '../../components/ui/Dialog.js';
+import { StudentPklCard } from '../../components/ui/StudentPklCard.js';
 
 export function ProfileView() {
   const { currentUser, locations, users, changePassword, logout } = useApp();
@@ -54,7 +55,7 @@ export function ProfileView() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-4">
-      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/70 p-5 flex items-center gap-4">
+      <div className="qr-no-print bg-white rounded-2xl shadow-xs border border-slate-200/70 p-5 flex items-center gap-4">
         <div className="w-16 h-16 rounded-2xl absenku-gradient text-white text-xl font-extrabold flex items-center justify-center shrink-0 shadow-sm">
           {currentUser.avatarInitials}
         </div>
@@ -73,7 +74,9 @@ export function ProfileView() {
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl shadow-xs border border-slate-200/70 p-5 space-y-3.5">
+      {currentUser.role === 'siswa' && <StudentPklCard student={currentUser} />}
+
+      <div className="qr-no-print bg-white rounded-2xl shadow-xs border border-slate-200/70 p-5 space-y-3.5">
         <h3 className="text-sm font-bold text-slate-900">Informasi Diri</h3>
         <div className="divide-y divide-slate-100 text-sm">
           <div className="py-2.5 flex items-center justify-between gap-3">
@@ -166,7 +169,7 @@ export function ProfileView() {
 
       <form
         onSubmit={handlePassSubmit}
-        className="bg-white rounded-2xl shadow-xs border border-slate-200/70 p-5 space-y-4"
+        className="qr-no-print bg-white rounded-2xl shadow-xs border border-slate-200/70 p-5 space-y-4"
       >
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-brand-600" />
@@ -237,7 +240,7 @@ export function ProfileView() {
       <button
         type="button"
         onClick={() => setLogoutConfirmOpen(true)}
-        className="w-full min-h-[48px] rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+        className="qr-no-print w-full min-h-[48px] rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-sm font-bold flex items-center justify-center gap-2 transition-colors"
       >
         <LogOut className="w-4 h-4" />
         <span>Keluar dari Akun</span>

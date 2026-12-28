@@ -38,6 +38,7 @@ import {
   createInitialUsers,
 } from '../data/mockData.js';
 import {
+  bumpUserSessionVersion,
   generateDynamicQrToken,
   generateOneTimeResetCode,
   generateSignedUnitQrToken,
@@ -260,6 +261,45 @@ async function ensureRolesSeeded(): Promise<void> {
     .onConflictDoNothing();
 }
 
+async function ensureSchedulesAndUniformsSeeded(): Promise<void> {
+  const existingSchedules = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(schoolSchedules);
+  if ((existingSchedules[0]?.count ?? 0) === 0) {
+    await db
+      .insert(schoolSchedules)
+      .values(INITIAL_SCHOOL_SCHEDULES)
+      .onConflictDoNothing();
+  }
+
+  const existingUniforms = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(dailyUniforms);
+  if ((existingUniforms[0]?.count ?? 0) === 0) {
+    await db
+      .insert(dailyUniforms)
+      .values(INITIAL_DAILY_UNIFORMS)
+      .onConflictDoNothing();
+  }
+
+  const settingRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
+  if (
+    settingRows[0] &&
+    (!Array.isArray(settingRows[0].workRules) || settingRows[0].workRules.length === 0) &&
+    INITIAL_SETTINGS.workRules &&
+    INITIAL_SETTINGS.workRules.length > 0
+  ) {
+    await db
+      .update(appSettings)
+      .set({
+        workRules: INITIAL_SETTINGS.workRules,
+        breakStart: settingRows[0].breakStart || INITIAL_SETTINGS.breakStart || '12:00',
+        breakEnd: settingRows[0].breakEnd || INITIAL_SETTINGS.breakEnd || '13:00',
+      })
+      .where(eq(appSettings.id, 1));
+  }
+}
+
 export async function getAllRoles(): Promise<CustomRole[]> {
   try {
     await ensureRolesSeeded();
@@ -444,6 +484,11 @@ export async function ensureDatabaseSeeded(): Promise<void> {
   seedPromise = (async () => {
     try {
       await ensureRolesSeeded();
+      await ensureSchedulesAndUniformsSeeded();
+
+      if (process.env['NODE_ENV'] === 'production') {
+        return;
+      }
 
       const existing = await db
         .select({ count: sql<number>`count(*)::int` })
@@ -690,6 +735,7 @@ export async function changeUserPassword(
       .update(users)
       .set({ passwordHash: hashPassword(newPassword) })
       .where(eq(users.id, userId));
+    bumpUserSessionVersion(userId);
     return { ok: true };
   } catch (error) {
     throw wrapDbError('changeUserPassword', error);
@@ -1433,7 +1479,10 @@ export async function createStudentLeave(
   }
 }
 
-export async function cancelStudentLeave(authUser: User, leaveId: string): Promise<void> {
+export async function cancelStudentLeave(
+  authUser: User,
+  leaveId: string
+): Promise<{ studentId: string; pembimbingId: string }> {
   try {
     const rows = await db
       .select()
@@ -1451,6 +1500,7 @@ export async function cancelStudentLeave(authUser: User, leaveId: string): Promi
       .update(leaveRequests)
       .set({ status: 'dibatalkan' })
       .where(eq(leaveRequests.id, leaveId));
+    return { studentId: existing.studentId, pembimbingId: existing.pembimbingId };
   } catch (error) {
     if (error instanceof Error && error.message.includes('Pengajuan')) throw error;
     throw wrapDbError('cancelStudentLeave', error);
@@ -1952,6 +2002,9 @@ export async function adminToggleUserActive(actor: User, userId: string): Promis
     const target = rows[0];
     if (!target) return;
     await db.update(users).set({ active: !target.active }).where(eq(users.id, userId));
+    if (target.active) {
+      bumpUserSessionVersion(userId);
+    }
     await insertAuditLog(
       actor,
       target.active ? 'Nonaktifkan Pengguna' : 'Aktifkan Pengguna',
@@ -2359,6 +2412,68 @@ export async function adminUpdateDailyUniforms(
     return rows.sort((a, b) => a.dayOfWeek - b.dayOfWeek).map(toDailyUniform);
   } catch (error) {
     throw wrapDbError('adminUpdateDailyUniforms', error);
+  }
+}
+
+export async function getPublicLandingInfo(): Promise<{
+  todayIso: string;
+  schoolSchedules: SchoolSchedule[];
+  dailyUniforms: DailyUniform[];
+  workHours: {
+    defaultWorkStart: string;
+    defaultWorkEnd: string;
+    breakStart: string;
+    breakEnd: string;
+    workRules: string[];
+  };
+}> {
+  const wib = getWibTimeParts();
+  try {
+    await ensureDatabaseSeeded();
+    const [scheduleRows, uniformRows, settingsRows] = await Promise.all([
+      db.select().from(schoolSchedules),
+      db.select().from(dailyUniforms),
+      db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1),
+    ]);
+
+    const activeSchedules = scheduleRows
+      .map(toSchoolSchedule)
+      .filter((s) => s.status !== 'arsip')
+      .sort((a, b) => a.wave - b.wave || a.schoolName.localeCompare(b.schoolName, 'id'));
+
+    const sortedUniforms = uniformRows
+      .map(toDailyUniform)
+      .sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+
+    const sRow = settingsRows[0];
+    return {
+      todayIso: wib.dateIso,
+      schoolSchedules: activeSchedules.length > 0 ? activeSchedules : INITIAL_SCHOOL_SCHEDULES,
+      dailyUniforms: sortedUniforms.length > 0 ? sortedUniforms : INITIAL_DAILY_UNIFORMS,
+      workHours: {
+        defaultWorkStart: sRow?.defaultWorkStart ?? INITIAL_SETTINGS.defaultWorkStart,
+        defaultWorkEnd: sRow?.defaultWorkEnd ?? INITIAL_SETTINGS.defaultWorkEnd,
+        breakStart: sRow?.breakStart ?? INITIAL_SETTINGS.breakStart ?? '12:00',
+        breakEnd: sRow?.breakEnd ?? INITIAL_SETTINGS.breakEnd ?? '13:00',
+        workRules:
+          Array.isArray(sRow?.workRules) && sRow.workRules.length > 0
+            ? sRow.workRules
+            : INITIAL_SETTINGS.workRules ?? [],
+      },
+    };
+  } catch {
+    return {
+      todayIso: wib.dateIso,
+      schoolSchedules: INITIAL_SCHOOL_SCHEDULES,
+      dailyUniforms: INITIAL_DAILY_UNIFORMS,
+      workHours: {
+        defaultWorkStart: INITIAL_SETTINGS.defaultWorkStart,
+        defaultWorkEnd: INITIAL_SETTINGS.defaultWorkEnd,
+        breakStart: INITIAL_SETTINGS.breakStart ?? '12:00',
+        breakEnd: INITIAL_SETTINGS.breakEnd ?? '13:00',
+        workRules: INITIAL_SETTINGS.workRules ?? [],
+      },
+    };
   }
 }
 
@@ -3252,6 +3367,7 @@ export async function confirmPasswordReset(
         .set({ status: 'completed', tokenHash: null, resolvedAt: completedAt })
         .where(eq(passwordResetRequests.id, activeReq.id));
     });
+    bumpUserSessionVersion(targetUser.id);
 
     await insertAuditLog(
       toPublicUser(targetUser),

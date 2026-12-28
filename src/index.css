@@ -189,8 +189,12 @@
     visibility: hidden;
   }
   .qr-print-area,
-  .qr-print-area * {
+  .qr-print-area *,
+  .id-card-print-area,
+  .id-card-print-area * {
     visibility: visible;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .qr-print-area {
     position: fixed;
@@ -203,6 +207,18 @@
     border: 2px solid #064e3b !important;
     border-radius: 20px !important;
     padding: 24px !important;
+    box-shadow: none !important;
+  }
+  .id-card-print-area {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: 100%;
+    max-width: 640px;
+    height: fit-content;
+    background: #ffffff !important;
+    border: 1.5px solid #047857 !important;
+    border-radius: 20px !important;
     box-shadow: none !important;
   }
   .qr-no-print {

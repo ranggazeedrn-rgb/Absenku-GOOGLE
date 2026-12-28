@@ -3,11 +3,15 @@ import { useId } from 'react';
 interface CampusBuildingVectorProps {
   className?: string;
   variant?: 'desktop' | 'mobile';
+  preserveAspectRatio?: string;
+  ariaHidden?: boolean;
 }
 
 export function CampusBuildingVector({
   className = 'w-full h-auto',
   variant = 'desktop',
+  preserveAspectRatio = 'xMidYMid meet',
+  ariaHidden = false,
 }: CampusBuildingVectorProps) {
   const uid = useId().replace(/:/g, '');
   const skyGlowId = `${uid}-skyGlow`;
@@ -28,10 +32,11 @@ export function CampusBuildingVector({
       viewBox={viewBox}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      role="img"
-      aria-label="Ilustrasi vektor gedung kampus Universitas Mayasari Bakti"
+      role={ariaHidden ? undefined : 'img'}
+      aria-hidden={ariaHidden || undefined}
+      aria-label={ariaHidden ? undefined : 'Ilustrasi vektor gedung kampus Universitas Mayasari Bakti'}
       className={className}
-      preserveAspectRatio="xMidYMid meet"
+      preserveAspectRatio={preserveAspectRatio}
     >
       <defs>
         {/* Ambient sky mist that dissolves organically into any surrounding surface */}

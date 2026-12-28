@@ -22,6 +22,7 @@ import { calculatePklProgress, scoreToGrade } from '../../utils/pklEvaluation.js
 import { exportEvaluationPdf } from '../../utils/reportExport.js';
 import { findSchoolScheduleForOrigin, getSchedulePeriodStatus } from '../../utils/schoolSchedule.js';
 import { AvatarMenu } from '../../components/layout/TopHeader.js';
+import { BrandLogo } from '../../components/ui/BrandLogo.js';
 import { UniformTodayCard } from '../../components/ui/UniformTodayCard.js';
 import { PklPeriodCard } from '../../components/ui/PklPeriodCard.js';
 
@@ -210,26 +211,31 @@ export function SiswaBeranda({
 
   return (
     <div className="min-h-dvh flex flex-col justify-between pb-floating-nav">
-      {/* Top-right corner: bell icon (with badge) and avatar */}
-      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 flex items-center justify-end gap-1.5">
-        <button
-          type="button"
-          onClick={onOpenNotifications}
-          aria-label={
-            unreadCount > 0
-              ? `Notifikasi (${unreadCount} belum dibaca)`
-              : 'Notifikasi'
-          }
-          className="relative min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors focus-visible:outline-2 focus-visible:outline-brand-600"
-        >
-          <Bell className="w-5 h-5" />
-          {unreadCount > 0 && (
-            <span className="absolute top-2.5 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-              {unreadCount}
-            </span>
-          )}
-        </button>
-        <AvatarMenu onOpenProfile={onOpenProfile} compact />
+      {/* Top bar: BrandLogo on mobile left, bell icon and avatar on right */}
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 flex items-center justify-between lg:justify-end gap-3">
+        <div className="lg:hidden shrink-0">
+          <BrandLogo variant="full" size="sm" showTagline />
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenNotifications}
+            aria-label={
+              unreadCount > 0
+                ? `Notifikasi (${unreadCount} belum dibaca)`
+                : 'Notifikasi'
+            }
+            className="relative min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors focus-visible:outline-2 focus-visible:outline-brand-600"
+          >
+            <Bell className="w-5 h-5" />
+            {unreadCount > 0 && (
+              <span className="absolute top-2.5 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                {unreadCount}
+              </span>
+            )}
+          </button>
+          <AvatarMenu onOpenProfile={onOpenProfile} compact />
+        </div>
       </div>
 
       {/* Center: Large ticking WIB digital clock + full Indonesian date */}

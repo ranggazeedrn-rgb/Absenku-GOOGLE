@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { adminAuth } from '../lib/firebase-admin.js';
-import { isThreePartJwt, verifySessionToken } from '../lib/security.js';
+import { isSessionVersionValid, isThreePartJwt, verifySessionToken } from '../lib/security.js';
 import {
   ensureDatabaseSeeded,
   findUserById,
@@ -23,8 +23,6 @@ export const requireAuth = async (
   let token = '';
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.slice('Bearer '.length).trim();
-  } else if (typeof req.query?.['token'] === 'string') {
-    token = req.query['token'].trim();
   }
 
   if (!token) {
@@ -37,6 +35,10 @@ export const requireAuth = async (
 
     const session = verifySessionToken(token);
     if (session) {
+      if (!isSessionVersionValid(session.userId, session.sessionVersion)) {
+        res.status(401).json({ error: 'Sesi telah dicabut atau kedaluwarsa. Silakan masuk ulang.' });
+        return;
+      }
       const dbUser = await findUserById(session.userId);
       if (!dbUser) {
         res.status(401).json({ error: 'Akun pengguna tidak ditemukan.' });

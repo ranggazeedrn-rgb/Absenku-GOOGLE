@@ -559,18 +559,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const recordAuditLog = useCallback(
-    async (action: string, target: string, detail: string) => {
-      try {
-        const res = await apiFetch<{ log: AuditLogEntry }>('/api/audit-logs', {
-          method: 'POST',
-          body: JSON.stringify({ action, target, detail }),
-        });
-        setAuditLogs((prev) => [res.log, ...prev]);
-      } catch {
-        // Silently ignore audit log failure on UI-only exports
-      }
+    async (_action: string, _target: string, _detail: string) => {
+      // Audit logging is strictly performed server-side.
     },
-    [apiFetch]
+    []
   );
 
   const login = useCallback(
@@ -598,6 +590,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    const activeToken = tokenRef.current;
+    if (activeToken) {
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeToken}` },
+      }).catch(() => {});
+    }
     clearSessionState();
   }, [clearSessionState]);
 
@@ -1371,9 +1370,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const connectSSE = () => {
+    const connectSSE = async () => {
       if (isCancelled || !tokenRef.current) return;
-      const url = `/api/realtime/events?token=${encodeURIComponent(tokenRef.current)}`;
+      let ticket = '';
+      try {
+        const ticketRes = await fetch('/api/realtime/ticket', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${tokenRef.current}` },
+        });
+        if (!ticketRes.ok) {
+          throw new Error('Failed to obtain SSE ticket');
+        }
+        const ticketJson = (await ticketRes.json()) as { ticket?: string };
+        ticket = typeof ticketJson.ticket === 'string' ? ticketJson.ticket : '';
+      } catch {
+        if (!isCancelled) {
+          reconnectTimer = setTimeout(() => void connectSSE(), 4000);
+        }
+        return;
+      }
+      if (isCancelled || !ticket) return;
+
+      const url = `/api/realtime/events?ticket=${encodeURIComponent(ticket)}`;
       es = new EventSource(url);
 
       es.addEventListener('journal_updated', (e) => {
@@ -1544,12 +1562,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           es = null;
         }
         if (!isCancelled) {
-          reconnectTimer = setTimeout(connectSSE, 4000);
+          reconnectTimer = setTimeout(() => void connectSSE(), 4000);
         }
       };
     };
 
-    connectSSE();
+    void connectSSE();
 
     return () => {
       isCancelled = true;

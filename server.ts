@@ -1,8 +1,20 @@
 import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express from 'express';
-import { createSessionToken } from './src/lib/security.js';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import cors from 'cors';
+import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
+import {
+  SSE_TICKET_TTL_MS,
+  bumpUserSessionVersion,
+  createSessionToken,
+  createSseTicket,
+  getSigningSecret,
+  getUserSessionVersion,
+  isSessionVersionValid,
+  verifySseTicket,
+} from './src/lib/security.js';
 import {
   addAdminSseClient,
   addRealtimeClient,
@@ -44,12 +56,14 @@ import {
   changeUserPassword,
   confirmPasswordReset,
   createStudentLeave,
+  findUserById,
   generateUnitQrForUser,
   getBootstrapForUser,
+  getEffectivePermissionsForUser,
   getFileAttachmentForUser,
   getKioskQrForLocation,
+  getPublicLandingInfo,
   getUnitQrDataForUser,
-  insertAuditLog,
   markAllUserNotificationsRead,
   markUserNotificationRead,
   recordCheckIn,
@@ -67,8 +81,94 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+if (process.env['NODE_ENV'] === 'production' || Boolean(process.env['VERCEL'])) {
+  getSigningSecret();
+}
+
 const app = express();
 app.set('trust proxy', 1);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+    frameguard: process.env['VERCEL'] ? { action: 'sameorigin' } : false,
+  })
+);
+
+function buildAllowedOrigins(): Set<string> {
+  const origins = new Set<string>();
+  const rawExtra = process.env['CORS_ALLOWED_ORIGINS'] ?? '';
+  for (const part of rawExtra.split(',')) {
+    const trimmed = part.trim().replace(/\/+$/, '');
+    if (trimmed) origins.add(trimmed);
+  }
+  const appUrl = process.env['APP_URL']?.trim().replace(/\/+$/, '');
+  if (appUrl) origins.add(appUrl);
+  const vercelUrl = process.env['VERCEL_URL']?.trim().replace(/\/+$/, '');
+  if (vercelUrl) {
+    origins.add(vercelUrl.startsWith('http') ? vercelUrl : `https://${vercelUrl}`);
+  }
+  if (process.env['NODE_ENV'] !== 'production') {
+    origins.add('http://localhost:3000');
+    origins.add('http://127.0.0.1:3000');
+    origins.add('http://localhost:5173');
+    origins.add('http://127.0.0.1:5173');
+  }
+  return origins;
+}
+
+const allowedOrigins = buildAllowedOrigins();
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowedOrigins.has(normalized)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+    credentials: false,
+    maxAge: 600,
+  })
+);
+
+const loginRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Terlalu banyak percobaan login. Silakan coba lagi dalam 15 menit.' },
+});
+
+const passwordResetRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Terlalu banyak permintaan reset kata sandi. Silakan coba lagi dalam 15 menit.',
+  },
+});
+
+const passwordResetConfirmLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Terlalu banyak percobaan verifikasi kode reset. Silakan coba lagi dalam 15 menit.',
+  },
+});
+
 app.use(express.json({ limit: '6mb' }));
 
 // Health endpoint (does not probe DB at boot)
@@ -76,8 +176,15 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+// Public non-sensitive PKL schedule & daily uniform summary for Landing Page
+app.get('/api/public/landing-info', async (_req, res) => {
+  const payload = await getPublicLandingInfo();
+  res.setHeader('Cache-Control', 'no-cache');
+  res.json(payload);
+});
+
 // Authentication routes
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
   try {
     const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -92,13 +199,22 @@ app.post('/api/auth/login', async (req, res) => {
       return;
     }
 
-    const token = createSessionToken({ userId: result.user.id, role: result.user.role });
+    const token = createSessionToken({
+      userId: result.user.id,
+      role: result.user.role,
+      sessionVersion: getUserSessionVersion(result.user.id),
+    });
     const bootstrap = await getBootstrapForUser(result.user);
     res.json({ token, bootstrap });
   } catch (error) {
     console.error('Login route failed:', error);
     res.status(500).json({ error: 'Gagal memproses login. Silakan coba lagi.' });
   }
+});
+
+app.post('/api/auth/logout', requireAuth, (req: AuthRequest, res) => {
+  bumpUserSessionVersion(req.authUser!.id);
+  res.json({ ok: true });
 });
 
 app.get('/api/bootstrap', requireAuth, async (req: AuthRequest, res) => {
@@ -145,7 +261,7 @@ app.get('/api/time', (_req, res) => {
 });
 
 // Self-service password reset (public request + one-time code confirmation)
-app.post('/api/auth/password-reset/request', async (req, res) => {
+app.post('/api/auth/password-reset/request', passwordResetRequestLimiter, async (req, res) => {
   try {
     const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier : '';
     const result = await requestPasswordReset(identifier);
@@ -157,7 +273,7 @@ app.post('/api/auth/password-reset/request', async (req, res) => {
   }
 });
 
-app.post('/api/auth/password-reset/confirm', async (req, res) => {
+app.post('/api/auth/password-reset/confirm', passwordResetConfirmLimiter, async (req, res) => {
   try {
     const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier : '';
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
@@ -192,11 +308,50 @@ app.post(
   }
 );
 
-app.get(
-  '/api/admin/events',
-  requireAuth,
-  requirePermission('admin-pengguna', 'action.manage_users'),
-  (req: AuthRequest, res) => {
+// Issue a short-lived, single-use SSE ticket so the main Bearer token never appears in URL query strings
+app.post('/api/realtime/ticket', requireAuth, (req: AuthRequest, res) => {
+  const user = req.authUser!;
+  const ticket = createSseTicket(user.id, user.role, getUserSessionVersion(user.id));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ticket, expiresInMs: SSE_TICKET_TTL_MS });
+});
+
+async function authenticateSseTicket(
+  req: Request,
+  res: Response
+): Promise<{ user: NonNullable<AuthRequest['authUser']>; permissions: Set<PermissionKey> } | null> {
+  const rawTicket = typeof req.query?.['ticket'] === 'string' ? req.query['ticket'].trim() : '';
+  if (!rawTicket) {
+    res.status(401).json({ error: 'Tiket koneksi realtime diperlukan.' });
+    return null;
+  }
+  const verified = verifySseTicket(rawTicket);
+  if (!verified || !isSessionVersionValid(verified.userId, verified.sessionVersion)) {
+    res.status(401).json({ error: 'Tiket koneksi realtime tidak valid atau sudah kedaluwarsa.' });
+    return null;
+  }
+  const dbUser = await findUserById(verified.userId);
+  if (!dbUser || !dbUser.active) {
+    res.status(401).json({ error: 'Akun pengguna tidak aktif atau tidak ditemukan.' });
+    return null;
+  }
+  const permissions = await getEffectivePermissionsForUser(dbUser);
+  return { user: dbUser, permissions };
+}
+
+app.get('/api/admin/events', async (req, res) => {
+  try {
+    const auth = await authenticateSseTicket(req, res);
+    if (!auth) return;
+    const canAccessAdminEvents =
+      auth.user.role === 'admin' ||
+      auth.permissions.has('admin-pengguna') ||
+      auth.permissions.has('action.manage_users');
+    if (!canAccessAdminEvents) {
+      res.status(403).json({ error: 'Hak akses tidak diizinkan untuk stream admin.' });
+      return;
+    }
+
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -204,11 +359,13 @@ app.get(
     res.flushHeaders?.();
 
     res.write(': connected\n\nevent: ready\ndata: {}\n\n');
-    const removeClient = addAdminSseClient(res);
+    const removeClient = addAdminSseClient(res, auth.user, auth.permissions);
 
     const heartbeat = setInterval(() => {
       try {
-        res.write(`: ping\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: Date.now() })}\n\n`);
+        res.write(
+          `: ping\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: Date.now() })}\n\n`
+        );
       } catch {
         clearInterval(heartbeat);
         removeClient();
@@ -219,36 +376,55 @@ app.get(
       clearInterval(heartbeat);
       removeClient();
     });
+  } catch (error) {
+    console.error('Admin SSE auth failed:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Gagal membuka koneksi realtime admin.' });
+    }
   }
-);
+});
 
 // Universal Real-Time SSE stream for all authenticated users (students, supervisors, admins)
-app.get('/api/realtime/events', requireAuth, (req: AuthRequest, res) => {
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders?.();
+app.get('/api/realtime/events', async (req, res) => {
+  try {
+    const auth = await authenticateSseTicket(req, res);
+    if (!auth) return;
 
-  const clientId = `client-${req.authUser!.id}-${Math.random().toString(36).slice(2, 9)}`;
-  const nowMs = Date.now();
-  res.write(`: connected\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: nowMs })}\n\n`);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
 
-  const removeClient = addRealtimeClient(clientId, res, req.authUser!);
+    const clientId = `client-${auth.user.id}-${Math.random().toString(36).slice(2, 9)}`;
+    const nowMs = Date.now();
+    res.write(
+      `: connected\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: nowMs })}\n\n`
+    );
 
-  const heartbeat = setInterval(() => {
-    try {
-      res.write(`: ping\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: Date.now() })}\n\n`);
-    } catch {
+    const removeClient = addRealtimeClient(clientId, res, auth.user, auth.permissions);
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(
+          `: ping\n\nevent: time_sync\ndata: ${JSON.stringify({ type: 'time_sync', serverTimeMs: Date.now() })}\n\n`
+        );
+      } catch {
+        clearInterval(heartbeat);
+        removeClient();
+      }
+    }, 15000);
+
+    req.on('close', () => {
       clearInterval(heartbeat);
       removeClient();
+    });
+  } catch (error) {
+    console.error('Realtime SSE auth failed:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Gagal membuka koneksi realtime.' });
     }
-  }, 15000);
-
-  req.on('close', () => {
-    clearInterval(heartbeat);
-    removeClient();
-  });
+  }
 });
 
 // Kiosk Dynamic QR endpoint
@@ -365,6 +541,7 @@ app.post('/api/attendance/check-in', requireAuth, async (req: AuthRequest, res) 
         type: 'attendance_updated',
         record: result.record,
         studentId: result.record.studentId,
+        pembimbingId: req.authUser?.pembimbingId,
         message: result.message,
         timestampMs: Date.now(),
       });
@@ -402,6 +579,7 @@ app.post('/api/attendance/check-out', requireAuth, async (req: AuthRequest, res)
         type: 'attendance_updated',
         record: result.record,
         studentId: result.record.studentId,
+        pembimbingId: req.authUser?.pembimbingId,
         message: result.message,
         timestampMs: Date.now(),
       });
@@ -543,6 +721,7 @@ app.post('/api/evaluations', requireAuth, async (req: AuthRequest, res) => {
       type: 'evaluation_updated',
       evaluation,
       studentId: evaluation.studentId,
+      pembimbingId: evaluation.pembimbingId,
       timestampMs: Date.now(),
     });
     res.json({ evaluation });
@@ -635,10 +814,11 @@ app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
 
 app.post('/api/leaves/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
   try {
-    await cancelStudentLeave(req.authUser!, String(req.params.id));
+    const cancelled = await cancelStudentLeave(req.authUser!, String(req.params.id));
     broadcastRealtimeEvent({
       type: 'data_invalidated',
       domain: 'leaves',
+      targetUserIds: [cancelled.studentId, cancelled.pembimbingId],
       timestampMs: Date.now(),
     });
     res.json({ ok: true });
@@ -1218,21 +1398,27 @@ app.put(
   }
 );
 
-app.post('/api/audit-logs', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const action = typeof req.body?.action === 'string' ? req.body.action : '';
-    const target = typeof req.body?.target === 'string' ? req.body.target : '';
-    const detail = typeof req.body?.detail === 'string' ? req.body.detail : '';
-    if (!action.trim()) {
-      res.status(400).json({ error: 'Aksi log tidak boleh kosong.' });
-      return;
-    }
-    const entry = await insertAuditLog(req.authUser!, action, target, detail);
-    res.json({ log: entry });
-  } catch (error) {
-    console.error('Audit log insert failed:', error);
-    res.status(500).json({ error: 'Gagal mencatat log audit.' });
+// Client-side audit log writes are disabled; audit logging is strictly server-side.
+app.post('/api/audit-logs', requireAuth, (_req: AuthRequest, res) => {
+  res.status(403).json({
+    error: 'Pencatatan log audit hanya dilakukan secara otomatis oleh server.',
+  });
+});
+
+// Centralized Express error-handling middleware (prevents stack trace leaks)
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'type' in err &&
+    (err as { type?: unknown }).type === 'entity.parse.failed'
+  ) {
+    res.status(400).json({ error: 'Format JSON pada permintaan tidak valid.' });
+    return;
   }
+  console.error('Unhandled server error:', err);
+  if (res.headersSent) return;
+  res.status(500).json({ error: 'Terjadi kesalahan internal pada server.' });
 });
 
 async function startServer() {

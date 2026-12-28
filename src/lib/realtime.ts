@@ -4,6 +4,7 @@ import type {
   JournalEntry,
   LeaveRequest,
   PasswordResetRequestItem,
+  PermissionKey,
   PklEvaluation,
   User,
 } from '../types/absenku.js';
@@ -47,6 +48,7 @@ export type RealtimeAppEvent =
       type: 'attendance_updated';
       record: AttendanceRecord;
       studentId: string;
+      pembimbingId?: string;
       message: string;
       timestampMs: number;
     }
@@ -54,6 +56,7 @@ export type RealtimeAppEvent =
       type: 'evaluation_updated';
       evaluation: PklEvaluation;
       studentId: string;
+      pembimbingId?: string;
       timestampMs: number;
     }
   | {
@@ -70,6 +73,8 @@ export type RealtimeAppEvent =
   | {
       type: 'data_invalidated';
       domain: 'journals' | 'leaves' | 'attendance' | 'users' | 'all';
+      targetUserIds?: string[];
+      adminOnly?: boolean;
       timestampMs: number;
     }
   | {
@@ -90,24 +95,97 @@ export type AdminRealtimeEvent =
       timestampMs: number;
     };
 
-interface ConnectedClient {
+export interface RealtimeRecipient {
+  user: Pick<User, 'id' | 'role' | 'active'>;
+  permissions?: Set<PermissionKey>;
+}
+
+interface ConnectedClient extends RealtimeRecipient {
   id: string;
   res: Response;
-  user: User;
   connectedAtMs: number;
 }
 
 const connectedClients = new Map<string, ConnectedClient>();
 
+function canManagePasswordResets(recipient: RealtimeRecipient): boolean {
+  return (
+    recipient.user.role === 'admin' ||
+    Boolean(recipient.permissions?.has('admin-pengguna')) ||
+    Boolean(recipient.permissions?.has('action.manage_users'))
+  );
+}
+
+export function canClientReceiveRealtimeEvent(
+  recipient: RealtimeRecipient,
+  event: RealtimeAppEvent
+): boolean {
+  if (!recipient.user.active) {
+    return false;
+  }
+
+  switch (event.type) {
+    case 'time_sync':
+      return true;
+
+    case 'password_reset_new':
+    case 'password_reset_updated':
+      return canManagePasswordResets(recipient);
+
+    case 'journal_updated':
+    case 'journal_created':
+    case 'leave_updated':
+    case 'leave_created':
+      return (
+        recipient.user.role === 'admin' ||
+        recipient.user.id === event.studentId ||
+        (recipient.user.role === 'pembimbing' && recipient.user.id === event.pembimbingId)
+      );
+
+    case 'attendance_updated':
+      return (
+        recipient.user.role === 'admin' ||
+        recipient.user.id === event.studentId ||
+        (recipient.user.role === 'pembimbing' &&
+          Boolean(event.pembimbingId) &&
+          recipient.user.id === event.pembimbingId)
+      );
+
+    case 'evaluation_updated': {
+      const targetPembimbingId = event.pembimbingId ?? event.evaluation.pembimbingId;
+      return (
+        recipient.user.role === 'admin' ||
+        recipient.user.id === event.studentId ||
+        (recipient.user.role === 'pembimbing' &&
+          Boolean(targetPembimbingId) &&
+          recipient.user.id === targetPembimbingId)
+      );
+    }
+
+    case 'data_invalidated':
+      if (event.adminOnly) {
+        return recipient.user.role === 'admin';
+      }
+      if (Array.isArray(event.targetUserIds) && event.targetUserIds.length > 0) {
+        return (
+          recipient.user.role === 'admin' || event.targetUserIds.includes(recipient.user.id)
+        );
+      }
+      return recipient.user.role === 'admin';
+  }
+}
+
 export function addRealtimeClient(
   clientId: string,
   res: Response,
-  user: User
+  user: User,
+  permissions?: Set<PermissionKey>
 ): () => void {
   connectedClients.set(clientId, {
     id: clientId,
     res,
     user,
+    permissions,
     connectedAtMs: Date.now(),
   });
 
@@ -121,6 +199,9 @@ export function broadcastRealtimeEvent(event: RealtimeAppEvent): void {
   const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
   for (const [id, client] of connectedClients.entries()) {
+    if (!canClientReceiveRealtimeEvent(client, event)) {
+      continue;
+    }
     try {
       client.res.write(payload);
     } catch {
@@ -130,8 +211,12 @@ export function broadcastRealtimeEvent(event: RealtimeAppEvent): void {
 }
 
 // Backward-compatible alias for existing admin callers
-export function addAdminSseClient(res: Response): () => void {
-  const dummyUser: User = {
+export function addAdminSseClient(
+  res: Response,
+  adminUser?: User,
+  permissions?: Set<PermissionKey>
+): () => void {
+  const user: User = adminUser ?? {
     id: 'legacy-admin',
     name: 'Admin',
     email: 'admin@system',
@@ -140,7 +225,12 @@ export function addAdminSseClient(res: Response): () => void {
     phone: '-',
     active: true,
   };
-  return addRealtimeClient(`admin-${Math.random().toString(36).slice(2, 9)}`, res, dummyUser);
+  return addRealtimeClient(
+    `admin-${user.id}-${Math.random().toString(36).slice(2, 9)}`,
+    res,
+    user,
+    permissions
+  );
 }
 
 export function broadcastAdminRealtimeEvent(event: AdminRealtimeEvent): void {

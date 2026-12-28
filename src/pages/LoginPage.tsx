@@ -46,10 +46,7 @@ const DEMO_ACCOUNTS = [
 const UMB_LOGO_SRC = '/assets/aistudio/images_34862ec9.png';
 
 function shouldShowDemoAccounts(): boolean {
-  const flag = import.meta.env.VITE_SHOW_DEMO_ACCOUNTS;
-  if (flag === 'false') return false;
-  if (flag === 'true') return true;
-  return !import.meta.env.PROD;
+  return import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true' && !import.meta.env.PROD;
 }
 
 export function LoginPage() {
@@ -356,7 +353,7 @@ export function LoginPage() {
                   autoComplete="username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="siswa1@absenku.test atau 2401001"
+                  placeholder="Masukkan email kampus atau NIM"
                   className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-slate-50/75 border border-slate-200/90 hover:border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/10 focus:border-brand-600 transition-all"
                 />
               </div>
@@ -562,7 +559,7 @@ export function LoginPage() {
                   type="text"
                   value={resetIdentifier}
                   onChange={(e) => setResetIdentifier(e.target.value)}
-                  placeholder="Contoh: siswa1@absenku.test atau 2401001"
+                  placeholder="Masukkan email kampus atau NIM"
                   className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>
@@ -594,7 +591,7 @@ export function LoginPage() {
                   type="text"
                   value={resetIdentifier}
                   onChange={(e) => setResetIdentifier(e.target.value)}
-                  placeholder="siswa1@absenku.test atau 2401001"
+                  placeholder="Masukkan email kampus atau NIM"
                   className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>

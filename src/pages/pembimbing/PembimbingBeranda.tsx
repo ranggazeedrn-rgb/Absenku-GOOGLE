@@ -40,7 +40,7 @@ import {
   StaggerItem,
 } from '../../components/ui/MotionPrimitives.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
-import { EmptyState, SkeletonDashboard } from '../../components/ui/StateViews.js';
+import { EmptyState } from '../../components/ui/StateViews.js';
 import { UniformTodayCard } from '../../components/ui/UniformTodayCard.js';
 import { SchoolPeriodOverviewCard } from '../../components/ui/PklPeriodCard.js';
 
@@ -103,7 +103,6 @@ export function PembimbingBeranda({
     dailyUniforms,
     settings,
     todayIso,
-    isSimulatingLoad,
     isSyncing,
     refreshData,
     hasPermission,
@@ -306,10 +305,7 @@ export function PembimbingBeranda({
       />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {isSimulatingLoad ? (
-          <SkeletonDashboard />
-        ) : (
-          <>
+        <>
             {/* Interactive Filter & Live Sync Toolbar */}
             <section
               aria-label="Filter analitik bimbingan"
@@ -648,7 +644,6 @@ export function PembimbingBeranda({
               </section>
             </div>
           </>
-        )}
       </main>
     </div>
   );

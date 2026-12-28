@@ -37,7 +37,6 @@ import {
   StaggerContainer,
   StaggerItem,
 } from '../../components/ui/MotionPrimitives.js';
-import { SkeletonDashboard } from '../../components/ui/StateViews.js';
 
 function formatWibClock(date: Date): string {
   return new Intl.DateTimeFormat('id-ID', {
@@ -90,7 +89,6 @@ export function AdminDasbor({
     journals,
     leaves,
     todayIso,
-    isSimulatingLoad,
     isSyncing,
     refreshData,
     hasPermission,
@@ -276,10 +274,7 @@ export function AdminDasbor({
       />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {isSimulatingLoad ? (
-          <SkeletonDashboard />
-        ) : (
-          <>
+        <>
             {/* Interactive Filter & Live Sync Toolbar */}
             <section
               aria-label="Filter grafik dasbor"
@@ -617,7 +612,6 @@ export function AdminDasbor({
               </section>
             </div>
           </>
-        )}
       </main>
     </div>
   );

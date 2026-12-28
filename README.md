@@ -1,11 +1,8 @@
-<!-- Banner 1280×400 · sumber: docs/assets/readme/absenku-banner-dark.svg (dark) / absenku-banner-light.svg (light) -->
 <p align="center">
-  <a href="https://absenku-rangga.vercel.app">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/absenku-banner-dark.svg" />
-      <img src="docs/assets/readme/absenku-banner-light.svg" alt="AbsenKu — Kehadiran, jurnal, dan izin PKL dalam satu tempat" width="100%" />
-    </picture>
-  </a>
+  <picture>
+    <source media="(max-width: 640px)" srcset="./docs/banner-absenku-9x16.jpg" />
+    <img src="./docs/banner-absenku-16x9.jpg" alt="AbsenKu — Sistem Presensi & Monitoring PKL Universitas Mayasari Bakti" width="100%" />
+  </picture>
 </p>
 
 <p align="center">

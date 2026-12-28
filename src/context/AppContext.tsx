@@ -110,9 +110,7 @@ interface AppContextValue {
   auditLogs: AuditLogEntry[];
   settings: AppSettings;
   toasts: ToastItem[];
-  isSimulatingLoad: boolean;
   isSyncing: boolean;
-  simulatedError: string | null;
   latestRealtimeReset: PasswordResetRequestItem | null;
   recentResetIds: string[];
   resetSoundEnabled: boolean;
@@ -131,11 +129,8 @@ interface AppContextValue {
   toggleResetSound: () => void;
   testResetSound: () => Promise<boolean>;
   triggerOpenResetTab: () => void;
-  triggerSkeletonDemo: () => void;
   refreshData: () => Promise<void>;
   getAuthToken: () => string | null;
-  clearSimulatedError: () => void;
-  setSimulatedError: (msg: string | null) => void;
 
   // Auth
   login: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -325,9 +320,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4000);
   }, []);
-  const [isSimulatingLoad, setIsSimulatingLoad] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [simulatedError, setSimulatedError] = useState<string | null>(null);
   const [latestRealtimeReset, setLatestRealtimeReset] =
     useState<PasswordResetRequestItem | null>(null);
   const [recentResetIds, setRecentResetIds] = useState<string[]>([]);
@@ -546,17 +539,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsSyncing(false);
     }
   }, [apiFetch, applyBootstrap, showToast]);
-
-  const triggerSkeletonDemo = useCallback(() => {
-    setIsSimulatingLoad(true);
-    void refreshBootstrap().finally(() => {
-      setTimeout(() => setIsSimulatingLoad(false), 350);
-    });
-  }, [refreshBootstrap]);
-
-  const clearSimulatedError = useCallback(() => {
-    setSimulatedError(null);
-  }, []);
 
   const recordAuditLog = useCallback(
     async (_action: string, _target: string, _detail: string) => {
@@ -1603,9 +1585,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         auditLogs,
         settings,
         toasts,
-        isSimulatingLoad,
         isSyncing,
-        simulatedError,
         latestRealtimeReset,
         recentResetIds,
         resetSoundEnabled,
@@ -1620,11 +1600,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toggleResetSound,
         testResetSound,
         triggerOpenResetTab,
-        triggerSkeletonDemo,
         refreshData: refreshBootstrap,
         getAuthToken,
-        clearSimulatedError,
-        setSimulatedError,
         login,
         logout,
         changePassword,

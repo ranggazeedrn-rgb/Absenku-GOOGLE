@@ -40,12 +40,6 @@ import { EmptyState } from '../../components/ui/StateViews.js';
 
 const PAGE_SIZE = 8;
 
-const SAMPLE_CSV = `nama,email,role,nis,kelas,telepon,asal_sekolah
-Naufal Hidayat,naufal@absenku.test,siswa,2401081,XII RPL 1,081345678901,SMK Negeri 1 Tasikmalaya
-Rina Oktaviani,rina@absenku.test,siswa,2401082,XII TKJ 2,081345678902,SMK Negeri 2 Tasikmalaya
-Duplikat Siswa,siswa1@absenku.test,siswa,2401001,XII RPL 1,081200000001,SMK Negeri 1 Tasikmalaya
-Format NIS Salah,budi.salah@absenku.test,siswa,12A,XII AKL 1,081200000002,SMK YPC Tasikmalaya`;
-
 export function AdminPengguna({
   onOpenNotifications,
   onOpenProfile,
@@ -101,12 +95,12 @@ export function AdminPengguna({
   const [role, setRole] = useState<UserRole>('siswa');
   const [customRoleId, setCustomRoleId] = useState<string>('role-siswa');
   const [nis, setNis] = useState('');
-  const [kelas, setKelas] = useState('XII RPL 1');
-  const [jurusan, setJurusan] = useState('Rekayasa Perangkat Lunak');
+  const [kelas, setKelas] = useState('');
+  const [jurusan, setJurusan] = useState('');
   const [fakultas, setFakultas] = useState('');
   const [jabatan, setJabatan] = useState('');
   const [programStudi, setProgramStudi] = useState('');
-  const [schoolOrigin, setSchoolOrigin] = useState('SMK Negeri 1 Tasikmalaya');
+  const [schoolOrigin, setSchoolOrigin] = useState('');
   const [studentInfo, setStudentInfo] = useState('');
   const [phone, setPhone] = useState('');
   const [locationId, setLocationId] = useState(locations[0]?.id ?? '');
@@ -121,7 +115,7 @@ export function AdminPengguna({
 
   // CSV Import state
   const [csvOpen, setCsvOpen] = useState(false);
-  const [csvText, setCsvText] = useState(SAMPLE_CSV);
+  const [csvText, setCsvText] = useState('');
   const [csvPreview, setCsvPreview] = useState<CsvImportRowResult[] | null>(null);
 
   const supervisors = useMemo(() => users.filter((u) => u.role === 'pembimbing'), [users]);
@@ -157,9 +151,9 @@ export function AdminPengguna({
     setRole(defaultSiswaRole?.baseRole ?? 'siswa');
     setCustomRoleId(defaultSiswaRole?.id ?? 'role-siswa');
     setNis('');
-    setKelas('XII RPL 1');
-    setJurusan('Rekayasa Perangkat Lunak');
-    setSchoolOrigin('SMK Negeri 1 Tasikmalaya');
+    setKelas('');
+    setJurusan('');
+    setSchoolOrigin('');
     setStudentInfo('');
     setPhone('');
     setLocationId(locations[0]?.id ?? '');

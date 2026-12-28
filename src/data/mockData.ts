@@ -13,7 +13,6 @@ import type {
   SchoolSchedule,
   User,
 } from '../types/absenku.js';
-import { getWibTimeParts } from '../utils/attendanceLogic.js';
 
 export function buildWorkingDatesBeforeToday(count: number, todayIso: string): string[] {
   const [y, m, d] = todayIso.split('-').map(Number);
@@ -875,23 +874,4 @@ export function createInitialAuditLogs(todayIso: string): AuditLogEntry[] {
       timestamp: 'Kemarin 14:20',
     },
   ];
-}
-
-export function createInitialSnapshot() {
-  const { dateIso } = getWibTimeParts();
-  const users = createInitialUsers();
-  return {
-    todayIso: dateIso,
-    users,
-    locations: INITIAL_LOCATIONS,
-    cohorts: INITIAL_COHORTS,
-    placements: createInitialPlacements(users),
-    holidays: INITIAL_HOLIDAYS,
-    attendance: createInitialAttendance(users, dateIso),
-    journals: createInitialJournals(users, dateIso),
-    leaves: createInitialLeaves(dateIso),
-    notifications: createInitialNotifications(dateIso),
-    auditLogs: createInitialAuditLogs(dateIso),
-    settings: INITIAL_SETTINGS,
-  };
 }

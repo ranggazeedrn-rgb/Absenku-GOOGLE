@@ -156,7 +156,7 @@ function sanitizeAdminImportRows(rawRows: unknown): Array<{
       role,
       nis,
       kelas: role === 'siswa' && typeof row.kelas === 'string' ? row.kelas.trim() : undefined,
-      phone: phone || '-',
+      phone,
       schoolOrigin:
         role === 'siswa' && typeof row.schoolOrigin === 'string'
           ? row.schoolOrigin.trim()

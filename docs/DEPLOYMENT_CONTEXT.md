@@ -23,5 +23,5 @@ Selama proses deployment dari lokal ke Vercel + Neon, beberapa penyesuaian arsit
 
 4. **Koneksi Database Neon & Autentikasi Stateless:**
    - Koneksi pool (`src/db/index.ts`) terhubung ke database `/AbsenKu` menggunakan `DATABASE_URL` (`?sslmode=require` tanpa `channel_binding=require`).
-   - Ke-12 tabel skema Drizzle (`app_settings`, `attendance_records`, `audit_logs`, `cohorts`, `holidays`, `journals`, `leave_requests`, `notifications`, `placements`, `roles`, `users`, `work_units`) sudah dibuat di database `AbsenKu` dan terisi otomatis melalui `ensureDatabaseSeeded()`.
+   - Ke-18 tabel skema Drizzle (`roles`, `work_units`, `cohorts`, `school_schedules`, `daily_uniforms`, `users`, `placements`, `holidays`, `attendance_records`, `journals`, `leave_requests`, `notifications`, `audit_logs`, `app_settings`, `pkl_evaluations`, `file_attachments`, `password_reset_requests`, `unit_qr_tokens`) sudah dibuat di database `AbsenKu` dan diinisialisasi melalui `ensureDatabaseSeeded()`. Seed data demo hanya berjalan bila `SEED_DEMO_DATA=true` dan `NODE_ENV !== 'production'`.
    - Autentikasi sesi menggunakan HMAC-SHA256 stateless token (`src/lib/security.ts`) dengan `SESSION_SECRET` dari environment variable Vercel (tidak menyimpan sesi di memori lokal atau file disk karena filesystem Vercel bersifat *read-only* kecuali `/tmp`).

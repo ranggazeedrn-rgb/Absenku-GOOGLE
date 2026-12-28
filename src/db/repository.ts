@@ -569,7 +569,8 @@ export async function ensureDatabaseSeeded(): Promise<void> {
       await ensureRolesSeeded();
       await ensureSchedulesAndUniformsSeeded();
 
-      if (process.env['NODE_ENV'] === 'production') {
+      const isDemoSeed = process.env['SEED_DEMO_DATA'] === 'true' && process.env['NODE_ENV'] !== 'production';
+      if (!isDemoSeed) {
         return;
       }
 
@@ -803,26 +804,29 @@ export async function upsertFirebaseUser(input: {
       return toPublicUser(updated[0]);
     }
 
-    const fallbackId = `usr-fb-${input.uid.slice(0, 12)}`;
+    if (!input.emailVerified || !cleanEmail) {
+      throw new RepositoryError(
+        400,
+        'Email harus diverifikasi dan valid untuk membuat akun pengguna.'
+      );
+    }
+    const generatedId = `usr-fb-${input.uid.slice(0, 12)}`;
     const result = await db
       .insert(users)
       .values({
-        id: fallbackId,
+        id: generatedId,
         firebaseUid: input.uid,
         name: input.name,
-        email: cleanEmail || `${input.uid}@absenku.test`,
+        email: cleanEmail,
         role: 'siswa',
         phone: '-',
         active: true,
-        cohortId: 'coh-1',
-        pembimbingId: 'pem-1',
-        locationId: 'unit-1',
         avatarInitials: makeInitials(input.name),
       })
       .onConflictDoUpdate({
         target: users.firebaseUid,
         set: {
-          email: cleanEmail || `${input.uid}@absenku.test`,
+          email: cleanEmail,
           name: input.name,
         },
       })
@@ -1253,6 +1257,14 @@ export async function recordCheckIn(
     const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
     const settings = settingsRows[0] ?? INITIAL_SETTINGS;
 
+    if (!authUser.locationId) {
+      return {
+        ok: false,
+        message:
+          'Unit kerja penempatan Anda belum ditetapkan. Hubungi administrator sebelum melakukan presensi.',
+      };
+    }
+
     const todayRows = await db
       .select()
       .from(attendanceRecords)
@@ -1341,7 +1353,7 @@ export async function recordCheckIn(
     const payload = {
       id: recordId,
       studentId: authUser.id,
-      locationId: authUser.locationId ?? 'unit-1',
+      locationId: authUser.locationId,
       date: wib.dateIso,
       status,
       checkInTime: wib.hmFormatted,
@@ -1592,10 +1604,16 @@ export async function saveStudentJournal(
       };
     }
 
+    if (!authUser.pembimbingId) {
+      throw new RepositoryError(
+        400,
+        'Akun Anda belum memiliki pembimbing yang ditetapkan. Hubungi administrator untuk mengatur penempatan.'
+      );
+    }
     const newJournal = {
       id: `jrn-${Date.now()}`,
       studentId: authUser.id,
-      pembimbingId: authUser.pembimbingId ?? 'pem-1',
+      pembimbingId: authUser.pembimbingId,
       date: input.date,
       activity: input.activity.trim(),
       description: input.description.trim(),
@@ -1611,7 +1629,7 @@ export async function saveStudentJournal(
     await db.insert(journals).values(newJournal);
     await db.insert(notifications).values({
       id: `notif-${Date.now()}`,
-      userId: authUser.pembimbingId ?? 'pem-1',
+      userId: authUser.pembimbingId,
       title: 'Jurnal Baru Masuk',
       message: `${authUser.name} mengirim jurnal "${newJournal.activity}".`,
       category: 'jurnal',
@@ -1651,10 +1669,18 @@ export async function createStudentLeave(
   try {
     const wib = getWibTimeParts();
     const { startDate, endDate } = validateLeaveDateRange(input.startDate, input.endDate);
+
+    if (!authUser.pembimbingId) {
+      throw new RepositoryError(
+        400,
+        'Akun Anda belum memiliki pembimbing yang ditetapkan. Hubungi administrator untuk mengatur penempatan.'
+      );
+    }
+
     const newLeave = {
       id: `lve-${Date.now()}`,
       studentId: authUser.id,
-      pembimbingId: authUser.pembimbingId ?? 'pem-1',
+      pembimbingId: authUser.pembimbingId,
       type: input.type,
       startDate,
       endDate,
@@ -1671,7 +1697,7 @@ export async function createStudentLeave(
     await db.insert(leaveRequests).values(newLeave);
     await db.insert(notifications).values({
       id: `notif-${Date.now()}`,
-      userId: authUser.pembimbingId ?? 'pem-1',
+      userId: authUser.pembimbingId,
       title: `Pengajuan ${input.type === 'sakit' ? 'Sakit' : 'Izin'} Baru`,
       message: `${authUser.name} mengajukan ${input.type} untuk tanggal ${startDate}${
         endDate !== startDate ? ` s.d. ${endDate}` : ''
@@ -1826,6 +1852,25 @@ export async function reviewStudentLeave(
     const reviewedAt = `${wib.dateIso} ${wib.hmFormatted}`;
     const supervisorNote = note?.trim() || target.supervisorNote;
 
+    let approvedStudent: typeof users.$inferSelect | undefined;
+    if (decision === 'disetujui') {
+      const stuRows = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, target.studentId))
+        .limit(1);
+      approvedStudent = stuRows[0];
+      if (!approvedStudent) {
+        throw new RepositoryError(404, 'Mahasiswa pengaju izin tidak ditemukan.');
+      }
+      if (!approvedStudent.locationId) {
+        throw new RepositoryError(
+          400,
+          'Unit kerja mahasiswa belum ditetapkan. Tetapkan penempatan sebelum menyetujui izin.'
+        );
+      }
+    }
+
     const updatedRows = await db
       .update(leaveRequests)
       .set({
@@ -1843,14 +1888,8 @@ export async function reviewStudentLeave(
       reviewedAt,
     };
 
-    if (decision === 'disetujui') {
-      const stuRows = await db
-        .select()
-        .from(users)
-        .where(eq(users.id, target.studentId))
-        .limit(1);
-      const stu = stuRows[0];
-
+    if (decision === 'disetujui' && approvedStudent?.locationId) {
+      const studentLocationId = approvedStudent.locationId;
       const existingAtt = await db
         .select({ date: attendanceRecords.date })
         .from(attendanceRecords)
@@ -1863,11 +1902,10 @@ export async function reviewStudentLeave(
         .map((date) => ({
           id: `att-leave-${target.id}-${date}`,
           studentId: target.studentId,
-          locationId: stu?.locationId ?? 'unit-1',
+          locationId: studentLocationId,
           date,
           status: target.type,
         }));
-
       if (missingRecords.length > 0) {
         await db.insert(attendanceRecords).values(missingRecords).onConflictDoNothing();
       }
@@ -2282,10 +2320,10 @@ export async function adminImportUsersBatch(
         email,
         role,
         nis,
-        kelas: role === 'siswa' ? kelasRaw || 'XII RPL 1' : null,
-        schoolOrigin: role === 'siswa' ? schoolOriginRaw || 'SMK Mitra UMB' : null,
+        kelas: role === 'siswa' ? kelasRaw || null : null,
+        schoolOrigin: role === 'siswa' ? schoolOriginRaw || null : null,
         studentInfo: role === 'siswa' ? studentInfoRaw || null : null,
-        phone: phoneRaw || '-',
+        phone: phoneRaw,
       };
     });
 
@@ -2344,7 +2382,7 @@ export async function adminImportUsersBatch(
       role: r.role,
       nis: r.nis,
       kelas: r.kelas,
-      jurusan: r.role === 'siswa' ? 'Rekayasa Perangkat Lunak' : null,
+      jurusan: null,
       schoolOrigin: r.schoolOrigin,
       studentInfo: r.studentInfo,
       phone: r.phone,

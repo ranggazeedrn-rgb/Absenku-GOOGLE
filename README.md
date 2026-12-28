@@ -16,7 +16,7 @@
   <img alt="Vercel" src="https://img.shields.io/badge/Deploy-Vercel-0a7a5a?style=flat-square&logo=vercel&logoColor=white" />
 </p>
 
-<p align="center"><sub><strong>Live</strong> · <a href="https://absenku-rangga.vercel.app">absenku-rangga.vercel.app</a></sub></p>
+<p align="center"><sub><strong>Live</strong> · <a href="https://www.absenkupkl.my.id">absenku-rangga.vercel.app</a></sub></p>
 
 ---
 

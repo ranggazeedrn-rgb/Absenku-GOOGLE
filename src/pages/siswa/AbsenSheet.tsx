@@ -53,9 +53,9 @@ export function AbsenSheet({
   const { currentUser, locations, attendance, settings, checkIn, checkOut } = useApp();
   const [simMode, setSimMode] = useState<BarcodeSimulationMode>('valid_unit');
   const [scannedCode, setScannedCode] = useState<string | null>(null);
-  const [isScanning, setIsScanning] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraNote, setCameraNote] = useState('');
+  const [manualCode, setManualCode] = useState('');
   const [manualReason, setManualReason] = useState('');
   const [manualError, setManualError] = useState('');
   const [submitBusy, setSubmitBusy] = useState(false);
@@ -85,7 +85,7 @@ export function AbsenSheet({
     if (!open) {
       stopCamera();
       setScannedCode(null);
-      setIsScanning(false);
+      setManualCode('');
       setManualError('');
       setSubmitError('');
       setCameraNote('');
@@ -217,9 +217,11 @@ export function AbsenSheet({
       return;
     }
     setCameraNote('');
+    setScannedCode(null);
+    setSubmitError('');
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraNote(
-        'Kamera langsung tidak tersedia pada browser ini. Gunakan tombol Pindai Barcode / QR di bawah.'
+        'Kamera langsung tidak tersedia pada browser ini. Gunakan input kode unit manual di bawah.'
       );
       return;
     }
@@ -237,24 +239,19 @@ export function AbsenSheet({
       }, 60);
     } catch {
       setCameraNote(
-        'Kamera perangkat tidak terdeteksi atau izin ditolak. Gunakan tombol Pindai Barcode Unit di bawah.'
+        'Kamera perangkat tidak terdeteksi atau izin ditolak. Gunakan input kode unit manual di bawah.'
       );
     }
   };
 
-  const handleScanBarcode = () => {
-    if (simMode === 'camera_denied') return;
-    setIsScanning(true);
-    setManualError('');
+  const handleApplyManualCode = () => {
+    const value = manualCode.trim();
+    if (!value) return;
+    stopCamera();
+    setCameraNote('');
     setSubmitError('');
-    setTimeout(() => {
-      const code =
-        simMode === 'valid_unit'
-          ? unit?.barcodeCode ?? 'UMB-UNIT-TIPD-01'
-          : otherUnit?.barcodeCode ?? 'UMB-UNIT-LAIN-99';
-      setScannedCode(code);
-      setIsScanning(false);
-    }, 240);
+    setScannedCode(value);
+    setManualCode('');
   };
 
   const handleSelectMode = (mode: BarcodeSimulationMode) => {
@@ -265,7 +262,7 @@ export function AbsenSheet({
       stopCamera();
       setScannedCode(null);
     } else if (mode === 'wrong_unit') {
-      setScannedCode(otherUnit?.barcodeCode ?? 'UMB-UNIT-BAAK-02');
+      setScannedCode(otherUnit?.barcodeCode ?? null);
     } else {
       setScannedCode(null);
     }
@@ -392,7 +389,12 @@ export function AbsenSheet({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => handleSelectMode(opt.id)}
+                onClick={() => {
+                  handleSelectMode(opt.id);
+                  if (opt.id === 'valid_unit') {
+                    setScannedCode(unit?.barcodeCode ?? null);
+                  }
+                }}
                 className={`min-h-[40px] px-2 rounded-xl text-[11px] font-semibold border transition-colors ${
                   simMode === opt.id
                     ? 'bg-brand-600 text-white border-brand-600'
@@ -438,7 +440,10 @@ export function AbsenSheet({
           </ol>
           <button
             type="button"
-            onClick={() => handleSelectMode('valid_unit')}
+            onClick={() => {
+              handleSelectMode('valid_unit');
+              setCameraNote('');
+            }}
             className="w-full min-h-[44px] mt-1 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
           >
             <RefreshCw className="w-4 h-4" />
@@ -454,14 +459,21 @@ export function AbsenSheet({
                 <ScanBarcode className="w-4 h-4" />
                 <span>Pemindai QR Kios & Barcode</span>
               </span>
-              <button
-                type="button"
-                onClick={handleToggleCamera}
-                className="min-h-[34px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+              <span
+                className={`px-2 py-1 rounded-md text-[10px] font-semibold ${
+                  cameraActive
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : scanValidation?.valid
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-white/10 text-slate-300'
+                }`}
               >
-                <Camera className="w-3.5 h-3.5" />
-                <span>{cameraActive ? 'Matikan Kamera' : 'Buka Kamera QR'}</span>
-              </button>
+                {cameraActive
+                  ? 'Kamera aktif · auto-detect'
+                  : scanValidation?.valid
+                  ? 'Kode terdeteksi'
+                  : 'Kamera nonaktif'}
+              </span>
             </div>
 
             <div className="relative rounded-xl bg-slate-950/90 border border-slate-700/80 h-40 flex flex-col items-center justify-center overflow-hidden px-4">
@@ -484,11 +496,9 @@ export function AbsenSheet({
                 <span className="mt-3 text-[11px] font-medium text-slate-100 text-center bg-slate-950/60 px-2 py-0.5 rounded-md">
                   {cameraActive
                     ? 'Arahkan kamera ke QR Kios Unit Kerja...'
-                    : isScanning
-                    ? 'Membaca kode unit kerja...'
-                    : scanValidation?.valid
+                    : scanValidation
                     ? `Terdeteksi: ${scanValidation.scannedCode}`
-                    : 'Buka kamera atau pindai kode unit kerja'}
+                    : 'Aktifkan kamera untuk memindai QR kode unit'}
                 </span>
               </div>
             </div>
@@ -497,21 +507,64 @@ export function AbsenSheet({
               <p className="text-[11px] text-amber-200 leading-relaxed">{cameraNote}</p>
             )}
 
-            <button
-              type="button"
-              onClick={handleScanBarcode}
-              disabled={isScanning}
-              className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors"
-            >
-              <ScanBarcode className="w-4 h-4" />
-              <span>
-                {isScanning
-                  ? 'Memindai Kode Unit...'
-                  : scanValidation
-                  ? 'Pindai Ulang Barcode Unit'
-                  : 'Pindai Barcode Unit'}
-              </span>
-            </button>
+            {cameraActive ? (
+              <button
+                type="button"
+                onClick={() => void handleToggleCamera()}
+                className="w-full min-h-[44px] rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Camera className="w-4 h-4" />
+                <span>Matikan Kamera</span>
+              </button>
+            ) : !scanValidation?.valid ? (
+              <button
+                type="button"
+                onClick={() => void handleToggleCamera()}
+                className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <ScanBarcode className="w-4 h-4" />
+                <span>Buka Kamera &amp; Pindai QR</span>
+              </button>
+            ) : null}
+
+            {!cameraActive && !scanValidation?.valid && (
+              <details className="rounded-xl border border-white/10 bg-white/5 text-slate-200">
+                <summary className="cursor-pointer select-none px-3 py-2.5 text-[11px] font-semibold text-slate-300 hover:text-white">
+                  Input kode unit manual (fallback)
+                </summary>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleApplyManualCode();
+                  }}
+                  className="px-3 pb-3 space-y-2"
+                >
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <label htmlFor="manual-unit-code-input" className="sr-only">
+                      Kode unit kerja
+                    </label>
+                    <input
+                      id="manual-unit-code-input"
+                      type="text"
+                      value={manualCode}
+                      onChange={(e) => setManualCode(e.target.value)}
+                      placeholder="Tempel barcode atau payload QR unit"
+                      className="flex-1 min-h-[42px] px-3 rounded-lg bg-slate-950/70 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!manualCode.trim()}
+                      className="min-h-[42px] px-3.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors"
+                    >
+                      Terapkan
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Gunakan hanya jika kamera tidak tersedia atau QR tidak terbaca.
+                  </p>
+                </form>
+              </details>
+            )}
           </div>
 
           {submitError && (

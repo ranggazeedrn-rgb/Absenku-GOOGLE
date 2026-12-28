@@ -2520,68 +2520,6 @@ export async function adminUpdateDailyUniforms(
   }
 }
 
-export async function getPublicLandingInfo(): Promise<{
-  todayIso: string;
-  schoolSchedules: SchoolSchedule[];
-  dailyUniforms: DailyUniform[];
-  workHours: {
-    defaultWorkStart: string;
-    defaultWorkEnd: string;
-    breakStart: string;
-    breakEnd: string;
-    workRules: string[];
-  };
-}> {
-  const wib = getWibTimeParts();
-  try {
-    await ensureDatabaseSeeded();
-    const [scheduleRows, uniformRows, settingsRows] = await Promise.all([
-      db.select().from(schoolSchedules),
-      db.select().from(dailyUniforms),
-      db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1),
-    ]);
-
-    const activeSchedules = scheduleRows
-      .map(toSchoolSchedule)
-      .filter((s) => s.status !== 'arsip')
-      .sort((a, b) => a.wave - b.wave || a.schoolName.localeCompare(b.schoolName, 'id'));
-
-    const sortedUniforms = uniformRows
-      .map(toDailyUniform)
-      .sort((a, b) => a.dayOfWeek - b.dayOfWeek);
-
-    const sRow = settingsRows[0];
-    return {
-      todayIso: wib.dateIso,
-      schoolSchedules: activeSchedules.length > 0 ? activeSchedules : INITIAL_SCHOOL_SCHEDULES,
-      dailyUniforms: sortedUniforms.length > 0 ? sortedUniforms : INITIAL_DAILY_UNIFORMS,
-      workHours: {
-        defaultWorkStart: sRow?.defaultWorkStart ?? INITIAL_SETTINGS.defaultWorkStart,
-        defaultWorkEnd: sRow?.defaultWorkEnd ?? INITIAL_SETTINGS.defaultWorkEnd,
-        breakStart: sRow?.breakStart ?? INITIAL_SETTINGS.breakStart ?? '12:00',
-        breakEnd: sRow?.breakEnd ?? INITIAL_SETTINGS.breakEnd ?? '13:00',
-        workRules:
-          Array.isArray(sRow?.workRules) && sRow.workRules.length > 0
-            ? sRow.workRules
-            : INITIAL_SETTINGS.workRules ?? [],
-      },
-    };
-  } catch {
-    return {
-      todayIso: wib.dateIso,
-      schoolSchedules: INITIAL_SCHOOL_SCHEDULES,
-      dailyUniforms: INITIAL_DAILY_UNIFORMS,
-      workHours: {
-        defaultWorkStart: INITIAL_SETTINGS.defaultWorkStart,
-        defaultWorkEnd: INITIAL_SETTINGS.defaultWorkEnd,
-        breakStart: INITIAL_SETTINGS.breakStart ?? '12:00',
-        breakEnd: INITIAL_SETTINGS.breakEnd ?? '13:00',
-        workRules: INITIAL_SETTINGS.workRules ?? [],
-      },
-    };
-  }
-}
-
 export function resolveSchoolScheduleForOrigin(
   schoolOrigin: string | undefined,
   schedules: SchoolSchedule[]

@@ -61,7 +61,6 @@ import {
   getEffectivePermissionsForUser,
   getFileAttachmentForUser,
   getKioskQrForLocation,
-  getPublicLandingInfo,
   getUnitQrDataForUser,
   markAllUserNotificationsRead,
   markUserNotificationRead,
@@ -173,13 +172,6 @@ app.use(express.json({ limit: '6mb' }));
 // Health endpoint (does not probe DB at boot)
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
-});
-
-// Public non-sensitive PKL schedule & daily uniform summary for Landing Page
-app.get('/api/public/landing-info', async (_req, res) => {
-  const payload = await getPublicLandingInfo();
-  res.setHeader('Cache-Control', 'no-cache');
-  res.json(payload);
 });
 
 // Authentication routes

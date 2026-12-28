@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -53,7 +52,7 @@ function shouldShowDemoAccounts(): boolean {
   return !import.meta.env.PROD;
 }
 
-export function LoginPage({ onBackToHome }: { onBackToHome?: () => void }) {
+export function LoginPage() {
   const { login, showToast } = useApp();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -320,17 +319,6 @@ export function LoginPage({ onBackToHome }: { onBackToHome?: () => void }) {
           transition={{ duration: 0.36, delay: 0.06, ease: SMOOTH_EASE }}
           className="w-full max-w-[404px] space-y-5 lg:space-y-6"
         >
-          {onBackToHome && (
-            <button
-              type="button"
-              onClick={onBackToHome}
-              className="inline-flex items-center gap-1.5 min-h-[40px] -ml-1 px-2 py-1 rounded-lg text-xs sm:text-sm font-semibold text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50/70 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Kembali ke Beranda</span>
-            </button>
-          )}
-
           <div className="space-y-1.5">
             <h2 className="text-2xl sm:text-[26px] font-extrabold text-slate-900 tracking-tight">
               Masuk ke Akun

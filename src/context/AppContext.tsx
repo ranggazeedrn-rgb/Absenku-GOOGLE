@@ -1500,6 +1500,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             prev.map((loc) => ({
               ...loc,
               radiusMeters: res.settings.geofenceRadiusMeters,
+              lat: res.settings.geofenceCenterLat ?? loc.lat,
+              lng: res.settings.geofenceCenterLng ?? loc.lng,
             }))
           );
         }

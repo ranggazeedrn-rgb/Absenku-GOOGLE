@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CalendarClock,
@@ -7,6 +7,7 @@ import {
   Download,
   GraduationCap,
   History,
+  Loader2,
   Search,
   Settings,
   ShieldCheck,
@@ -15,6 +16,29 @@ import { useApp } from '../../context/AppContext.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import { BottomSheet } from '../../components/ui/BottomSheet.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
+import type { GeofenceRadiusMapProps } from '../../components/map/GeofenceRadiusMap.js';
+import {
+  DEFAULT_GEOFENCE_CENTER_LAT,
+  DEFAULT_GEOFENCE_CENTER_LNG,
+  GEOFENCE_RADIUS_MAX_METERS,
+  GEOFENCE_RADIUS_MIN_METERS,
+  clampGeofenceRadius,
+} from '../../utils/geofence.js';
+
+const GeofenceRadiusMap = lazy(() =>
+  import('../../components/map/GeofenceRadiusMap.js').then((m) => ({
+    default: m.GeofenceRadiusMap,
+  }))
+);
+
+function GeofenceMapFallback() {
+  return (
+    <div className="h-[340px] sm:h-[420px] rounded-2xl border border-brand-100 bg-gradient-to-br from-brand-50 via-slate-50 to-emerald-100/70 flex flex-col items-center justify-center gap-2 text-center px-5">
+      <Loader2 className="w-5 h-5 animate-spin text-[#047857]" aria-hidden="true" />
+      <p className="text-xs font-semibold text-slate-600">Memuat peta interaktif...</p>
+    </div>
+  );
+}
 
 export type AdminSubpageId =
   | 'admin-peran'
@@ -77,7 +101,7 @@ export function AdminMoreSheet({
     {
       id: 'admin-pengaturan' as const,
       label: 'Pengaturan',
-      desc: 'Toggle absen manual & jam kerja default',
+      desc: 'Toggle absen manual, peta geofence & jam kerja',
       Icon: Settings,
       allowed: hasPermission('admin-pengaturan'),
     },
@@ -141,13 +165,27 @@ export function AdminPengaturan({
   onOpenProfile: () => void;
 }) {
   const { settings, updateSettings, dailyUniforms, updateDailyUniforms } = useApp();
+  const savedCenterLat = Number.isFinite(settings.geofenceCenterLat)
+    ? settings.geofenceCenterLat
+    : DEFAULT_GEOFENCE_CENTER_LAT;
+  const savedCenterLng = Number.isFinite(settings.geofenceCenterLng)
+    ? settings.geofenceCenterLng
+    : DEFAULT_GEOFENCE_CENTER_LNG;
+
   const [allowManual, setAllowManual] = useState(settings.allowManualAttendance);
   const [requireGeofence, setRequireGeofence] = useState(Boolean(settings.requireGeofence));
   const [requireDynamicQr, setRequireDynamicQr] = useState(Boolean(settings.requireDynamicQr));
-  const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState(
+  const [geofenceRadiusInput, setGeofenceRadiusInput] = useState(
     String(settings.geofenceRadiusMeters)
   );
+  const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState(() =>
+    clampGeofenceRadius(settings.geofenceRadiusMeters)
+  );
+  const [geofenceCenterLat, setGeofenceCenterLat] = useState(savedCenterLat);
+  const [geofenceCenterLng, setGeofenceCenterLng] = useState(savedCenterLng);
+  const [recenterSignal, setRecenterSignal] = useState(0);
   const [radiusError, setRadiusError] = useState('');
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [workStart, setWorkStart] = useState(settings.defaultWorkStart);
   const [workEnd, setWorkEnd] = useState(settings.defaultWorkEnd);
   const [tolerance, setTolerance] = useState(String(settings.defaultToleranceMinutes));
@@ -164,7 +202,19 @@ export function AdminPengaturan({
 
   useEffect(() => {
     setRequireGeofence(Boolean(settings.requireGeofence));
-    setGeofenceRadiusMeters(String(settings.geofenceRadiusMeters));
+    setGeofenceRadiusInput(String(settings.geofenceRadiusMeters));
+    setGeofenceRadiusMeters(clampGeofenceRadius(settings.geofenceRadiusMeters));
+    setGeofenceCenterLat(
+      Number.isFinite(settings.geofenceCenterLat)
+        ? settings.geofenceCenterLat
+        : DEFAULT_GEOFENCE_CENTER_LAT
+    );
+    setGeofenceCenterLng(
+      Number.isFinite(settings.geofenceCenterLng)
+        ? settings.geofenceCenterLng
+        : DEFAULT_GEOFENCE_CENTER_LNG
+    );
+    setRecenterSignal((value) => value + 1);
     setRadiusError('');
   }, [settings]);
 
@@ -174,15 +224,61 @@ export function AdminPengaturan({
     );
   };
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsedRadius = Number(geofenceRadiusMeters);
+  const handleRadiusInputChange = (value: string) => {
+    setGeofenceRadiusInput(value);
+    const parsed = Number(value);
     if (
-      !Number.isInteger(parsedRadius) ||
-      parsedRadius < 20 ||
-      parsedRadius > 5000
+      value.trim() === '' ||
+      !Number.isInteger(parsed) ||
+      parsed < GEOFENCE_RADIUS_MIN_METERS ||
+      parsed > GEOFENCE_RADIUS_MAX_METERS
     ) {
-      setRadiusError('Radius absensi harus bilangan bulat antara 20 dan 5000 meter.');
+      setRadiusError(
+        `Radius absensi harus bilangan bulat antara ${GEOFENCE_RADIUS_MIN_METERS} dan ${GEOFENCE_RADIUS_MAX_METERS} meter.`
+      );
+      return;
+    }
+    setRadiusError('');
+    setGeofenceRadiusMeters(parsed);
+  };
+
+  const handleRadiusSelect = (value: number) => {
+    const next = clampGeofenceRadius(value);
+    setGeofenceRadiusMeters(next);
+    setGeofenceRadiusInput(String(next));
+    setRadiusError('');
+  };
+
+  const handleCenterChange = (lat: number, lng: number) => {
+    setGeofenceCenterLat(Math.round(lat * 1_000_000) / 1_000_000);
+    setGeofenceCenterLng(Math.round(lng * 1_000_000) / 1_000_000);
+  };
+
+  const handleResetCenter = () => {
+    setGeofenceCenterLat(savedCenterLat);
+    setGeofenceCenterLng(savedCenterLng);
+    setRecenterSignal((value) => value + 1);
+  };
+
+  const parsedRadius = Number(geofenceRadiusInput);
+  const radiusDirty = parsedRadius !== settings.geofenceRadiusMeters;
+  const centerDirty =
+    Math.abs(geofenceCenterLat - savedCenterLat) > 0.0000005 ||
+    Math.abs(geofenceCenterLng - savedCenterLng) > 0.0000005;
+  const geofenceDirty = radiusDirty || centerDirty;
+
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const parsed = Number(geofenceRadiusInput);
+    if (
+      geofenceRadiusInput.trim() === '' ||
+      !Number.isInteger(parsed) ||
+      parsed < GEOFENCE_RADIUS_MIN_METERS ||
+      parsed > GEOFENCE_RADIUS_MAX_METERS
+    ) {
+      setRadiusError(
+        `Radius absensi harus bilangan bulat antara ${GEOFENCE_RADIUS_MIN_METERS} dan ${GEOFENCE_RADIUS_MAX_METERS} meter.`
+      );
       return;
     }
     setRadiusError('');
@@ -190,35 +286,64 @@ export function AdminPengaturan({
       .split('\n')
       .map((rule) => rule.trim())
       .filter(Boolean);
-    void updateSettings({
-      ...settings,
-      allowManualAttendance: allowManual,
-      requireGeofence,
-      requireDynamicQr,
-      geofenceRadiusMeters: parsedRadius,
-      defaultWorkStart: workStart,
-      defaultWorkEnd: workEnd,
-      defaultToleranceMinutes: Number(tolerance) || 15,
-      breakStart,
-      breakEnd,
-      workRules,
-    });
-    void updateDailyUniforms(
-      uniformDrafts.map((draft) => ({
-        id: draft.id,
-        dayOfWeek: draft.dayOfWeek,
-        label: draft.label,
-        uniform: draft.uniform,
-        notes: draft.notes,
-      }))
-    );
+    setIsSavingSettings(true);
+    try {
+      await Promise.all([
+        updateSettings({
+          ...settings,
+          allowManualAttendance: allowManual,
+          requireGeofence,
+          requireDynamicQr,
+          geofenceRadiusMeters: parsed,
+          geofenceCenterLat: Math.round(geofenceCenterLat * 1_000_000) / 1_000_000,
+          geofenceCenterLng: Math.round(geofenceCenterLng * 1_000_000) / 1_000_000,
+          defaultWorkStart: workStart,
+          defaultWorkEnd: workEnd,
+          defaultToleranceMinutes: Number(tolerance) || 15,
+          breakStart,
+          breakEnd,
+          workRules,
+        }),
+        updateDailyUniforms(
+          uniformDrafts.map((draft) => ({
+            id: draft.id,
+            dayOfWeek: draft.dayOfWeek,
+            label: draft.label,
+            uniform: draft.uniform,
+            notes: draft.notes,
+          }))
+        ),
+      ]);
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
+  const geofenceMapProps: GeofenceRadiusMapProps = {
+    radiusInput: geofenceRadiusInput,
+    radiusMeters: geofenceRadiusMeters,
+    radiusError,
+    centerLat: geofenceCenterLat,
+    centerLng: geofenceCenterLng,
+    savedCenterLat,
+    savedCenterLng,
+    recenterSignal,
+    isDirty: geofenceDirty,
+    isSaving: isSavingSettings,
+    onRadiusInputChange: handleRadiusInputChange,
+    onRadiusSelect: handleRadiusSelect,
+    onCenterChange: handleCenterChange,
+    onResetCenter: handleResetCenter,
+    onSave: () => {
+      void handleSave();
+    },
   };
 
   return (
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Pengaturan Sistem"
-        subtitle="Konfigurasi kebijakan presensi QR dinamis dan jam kerja default"
+        subtitle="Konfigurasi kebijakan presensi QR dinamis, peta radius, dan jam kerja default"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -309,35 +434,19 @@ export function AdminPengaturan({
             </button>
           </div>
 
-          <div className="pb-4 border-b border-slate-100 space-y-1.5">
-            <label htmlFor="set-radius" className="block text-xs font-semibold text-slate-700">
-              Radius Absensi (meter)
-            </label>
-            <input
-              id="set-radius"
-              type="number"
-              min={20}
-              max={5000}
-              step={1}
-              required
-              inputMode="numeric"
-              value={geofenceRadiusMeters}
-              onChange={(e) => {
-                setGeofenceRadiusMeters(e.target.value);
-                if (radiusError) setRadiusError('');
-              }}
-              aria-describedby="set-radius-help"
-              aria-invalid={Boolean(radiusError)}
-              className="w-full sm:max-w-xs min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm tabular-nums"
-            />
-            <p id="set-radius-help" className="text-[11px] text-slate-500">
-              Batas jarak GPS untuk verifikasi check-in dan check-out seluruh unit kerja kampus (20–5000 meter).
-            </p>
-            {radiusError && (
-              <p role="alert" className="text-xs text-rose-600">
-                {radiusError}
+          <div className="pb-4 border-b border-slate-100 space-y-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Radius &amp; Titik Pusat Geofence Interaktif
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Atur radius dan titik pusat absensi kampus lewat peta vektor 2D/3D. Perubahan
+                radius, slider, angka, dan lingkaran cakupan tersinkron secara real-time.
               </p>
-            )}
+            </div>
+            <Suspense fallback={<GeofenceMapFallback />}>
+              <GeofenceRadiusMap {...geofenceMapProps} />
+            </Suspense>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -465,9 +574,10 @@ export function AdminPengaturan({
 
           <button
             type="submit"
-            className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold transition-colors"
+            disabled={isSavingSettings}
+            className="w-full sm:w-auto min-h-[48px] px-6 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold transition-colors disabled:opacity-60"
           >
-            Simpan Pengaturan
+            {isSavingSettings ? 'Menyimpan Pengaturan...' : 'Simpan Pengaturan'}
           </button>
         </form>
       </main>

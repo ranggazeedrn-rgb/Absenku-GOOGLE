@@ -14,6 +14,10 @@ import { KioskQrModal } from '../../components/ui/KioskQrModal.js';
 import { PaginationBar } from '../../components/ui/PaginationBar.js';
 import { UnitQrManager } from '../../components/ui/UnitQrManager.js';
 import { SMOOTH_EASE } from '../../components/ui/MotionPrimitives.js';
+import {
+  DEFAULT_GEOFENCE_CENTER_LAT,
+  DEFAULT_GEOFENCE_CENTER_LNG,
+} from '../../utils/geofence.js';
 
 const PAGE_SIZE = 6;
 
@@ -122,8 +126,8 @@ export function AdminLokasi({
       name: name.trim(),
       address: address.trim(),
       barcodeCode: barcodeCode.trim().toUpperCase(),
-      lat: existing?.lat ?? -7.3308,
-      lng: existing?.lng ?? 108.2236,
+      lat: existing?.lat ?? settings.geofenceCenterLat ?? DEFAULT_GEOFENCE_CENTER_LAT,
+      lng: existing?.lng ?? settings.geofenceCenterLng ?? DEFAULT_GEOFENCE_CENTER_LNG,
       radiusMeters: existing?.radiusMeters ?? settings.geofenceRadiusMeters,
       workStart,
       workEnd,

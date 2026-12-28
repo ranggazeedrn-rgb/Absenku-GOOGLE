@@ -44,6 +44,7 @@ export default defineConfig(() => {
             if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'firebase';
             if (id.includes('/motion/') || id.includes('/framer-motion/')) return 'motion';
             if (id.includes('/qrcode') || id.includes('/jsqr')) return 'qr-scanner';
+            if (id.includes('/maplibre-gl/') || id.includes('/@maplibre/')) return 'maplibre';
             return undefined;
           },
         },

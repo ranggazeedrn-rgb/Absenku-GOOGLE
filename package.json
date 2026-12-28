@@ -34,6 +34,7 @@
     "jspdf-autotable": "^5.0.9",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.546.0",
+    "maplibre-gl": "^6.23.1",
     "motion": "^12.23.24",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
@@ -45,6 +46,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -52,8 +54,7 @@
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   },
   "overrides": {
     "jose": "^5.9.6"

@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_GEOFENCE_CENTER_LAT,
+  DEFAULT_GEOFENCE_CENTER_LNG,
+  buildGeofenceCircleGeoJSON,
   calculateDistanceMeters,
+  clampGeofenceRadius,
   evaluateGeofence,
   parseDynamicQrPayload,
 } from './geofence.js';
@@ -66,4 +70,30 @@ test('generateDynamicQrToken and verifyDynamicQrToken validate current/previous 
 
   // Tampered signature -> rejected
   assert.equal(verifyDynamicQrToken(`${token.payload}x`, 'UMB-UNIT-TIPD-01', now).valid, false);
+});
+
+test('buildGeofenceCircleGeoJSON creates a closed geodesic ring around the center', () => {
+  const feature = buildGeofenceCircleGeoJSON(
+    DEFAULT_GEOFENCE_CENTER_LAT,
+    DEFAULT_GEOFENCE_CENTER_LNG,
+    250
+  );
+  const ring = feature.geometry.coordinates[0];
+  assert.equal(ring.length, 65);
+  assert.deepEqual(ring[0], ring[ring.length - 1]);
+  for (const point of ring.slice(0, 4)) {
+    const distance = calculateDistanceMeters(
+      DEFAULT_GEOFENCE_CENTER_LAT,
+      DEFAULT_GEOFENCE_CENTER_LNG,
+      point[1],
+      point[0]
+    );
+    assert.ok(distance >= 245 && distance <= 255, `expected ~250m, got ${distance}`);
+  }
+});
+
+test('clampGeofenceRadius keeps values within backend bounds', () => {
+  assert.equal(clampGeofenceRadius(5), 20);
+  assert.equal(clampGeofenceRadius(9000), 5000);
+  assert.equal(clampGeofenceRadius(250.4), 250);
 });

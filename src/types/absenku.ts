@@ -278,6 +278,8 @@ export interface AppSettings {
   requireGeofence?: boolean;
   requireDynamicQr?: boolean;
   geofenceRadiusMeters: number;
+  geofenceCenterLat: number;
+  geofenceCenterLng: number;
   breakStart: string;
   breakEnd: string;
   workRules: string[];

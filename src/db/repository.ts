@@ -60,7 +60,14 @@ import {
   getWibTimeParts,
   validateScannedUnitBarcode,
 } from '../utils/attendanceLogic.js';
-import { evaluateGeofence, parseDynamicQrPayload } from '../utils/geofence.js';
+import {
+  DEFAULT_GEOFENCE_CENTER_LAT,
+  DEFAULT_GEOFENCE_CENTER_LNG,
+  GEOFENCE_RADIUS_MAX_METERS,
+  GEOFENCE_RADIUS_MIN_METERS,
+  evaluateGeofence,
+  parseDynamicQrPayload,
+} from '../utils/geofence.js';
 import { clampScore, computeFinalScore, scoreToGrade } from '../utils/pklEvaluation.js';
 import {
   QR_DURATION_LABELS,
@@ -166,9 +173,6 @@ function requireNumberInRange(
   }
   return parsed;
 }
-
-const GEOFENCE_RADIUS_MIN_METERS = 20;
-const GEOFENCE_RADIUS_MAX_METERS = 5000;
 
 function validateLeaveDateRange(
   startValue: unknown,
@@ -408,7 +412,13 @@ export async function ensureExtendedSchema(): Promise<void> {
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'app_settings'
-              AND column_name IN ('require_geofence', 'require_dynamic_qr', 'geofence_radius_meters')) AS setting_cols,
+              AND column_name IN (
+                'require_geofence',
+                'require_dynamic_qr',
+                'geofence_radius_meters',
+                'geofence_center_lat',
+                'geofence_center_lng'
+              )) AS setting_cols,
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'attendance_records'
@@ -435,7 +445,7 @@ export async function ensureExtendedSchema(): Promise<void> {
       };
       if (
         Number(row.extra_tables ?? 0) >= 4 &&
-        Number(row.setting_cols ?? 0) >= 3 &&
+        Number(row.setting_cols ?? 0) >= 5 &&
         Number(row.att_cols ?? 0) >= 6 &&
         Number(row.schedule_tables ?? 0) >= 2 &&
         Number(row.schedule_cols ?? 0) >= 3 &&
@@ -461,7 +471,9 @@ export async function ensureExtendedSchema(): Promise<void> {
         ALTER TABLE app_settings
           ADD COLUMN IF NOT EXISTS require_geofence boolean NOT NULL DEFAULT false,
           ADD COLUMN IF NOT EXISTS require_dynamic_qr boolean NOT NULL DEFAULT false,
-          ADD COLUMN IF NOT EXISTS geofence_radius_meters integer NOT NULL DEFAULT 100
+          ADD COLUMN IF NOT EXISTS geofence_radius_meters integer NOT NULL DEFAULT 100,
+          ADD COLUMN IF NOT EXISTS geofence_center_lat double precision NOT NULL DEFAULT -7.3308,
+          ADD COLUMN IF NOT EXISTS geofence_center_lng double precision NOT NULL DEFAULT 108.2236
       `);
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS pkl_evaluations (
@@ -1058,6 +1070,10 @@ export async function getBootstrapForUser(authUser: User) {
           requireGeofence: Boolean(settingsRows[0].requireGeofence),
           requireDynamicQr: Boolean(settingsRows[0].requireDynamicQr),
           geofenceRadiusMeters: settingsRows[0].geofenceRadiusMeters,
+          geofenceCenterLat:
+            settingsRows[0].geofenceCenterLat ?? DEFAULT_GEOFENCE_CENTER_LAT,
+          geofenceCenterLng:
+            settingsRows[0].geofenceCenterLng ?? DEFAULT_GEOFENCE_CENTER_LNG,
           breakStart: settingsRows[0].breakStart ?? '12:00',
           breakEnd: settingsRows[0].breakEnd ?? '13:00',
           workRules: Array.isArray(settingsRows[0].workRules) ? settingsRows[0].workRules : [],
@@ -1175,6 +1191,8 @@ async function validateScanAndGeofence(params: {
   requireDynamicQr: boolean;
   requireGeofence: boolean;
   radiusMeters: number;
+  centerLat?: number;
+  centerLng?: number;
   lat?: number;
   lng?: number;
 }): Promise<{
@@ -1296,8 +1314,8 @@ async function validateScanAndGeofence(params: {
     const geofence = evaluateGeofence(
       lat,
       lng,
-      params.unit.lat,
-      params.unit.lng,
+      params.centerLat ?? params.unit.lat,
+      params.centerLng ?? params.unit.lng,
       params.radiusMeters
     );
     distanceMeters = geofence.distanceMeters;
@@ -1390,6 +1408,8 @@ export async function recordCheckIn(
         requireDynamicQr: Boolean(settings.requireDynamicQr),
         requireGeofence: Boolean(settings.requireGeofence),
         radiusMeters: settings.geofenceRadiusMeters,
+        centerLat: settings.geofenceCenterLat,
+        centerLng: settings.geofenceCenterLng,
         lat: params.lat,
         lng: params.lng,
       });
@@ -1416,8 +1436,8 @@ export async function recordCheckIn(
       distanceMeters = evaluateGeofence(
         checkInLat!,
         checkInLng!,
-        unit.lat,
-        unit.lng,
+        settings.geofenceCenterLat ?? unit.lat,
+        settings.geofenceCenterLng ?? unit.lng,
         settings.geofenceRadiusMeters
       ).distanceMeters;
     }
@@ -1553,6 +1573,8 @@ export async function recordCheckOut(
         requireDynamicQr: Boolean(settings.requireDynamicQr),
         requireGeofence: Boolean(settings.requireGeofence),
         radiusMeters: settings.geofenceRadiusMeters,
+        centerLat: settings.geofenceCenterLat,
+        centerLng: settings.geofenceCenterLng,
         lat: params.lat,
         lng: params.lng,
       });
@@ -3018,7 +3040,18 @@ export async function adminDeleteHoliday(actor: User, holId: string): Promise<st
   }
 }
 
-export async function adminUpdateSettings(actor: User, next: AppSettings): Promise<AppSettings> {
+type AdminSettingsInput = Omit<
+  AppSettings,
+  'geofenceCenterLat' | 'geofenceCenterLng'
+> & {
+  geofenceCenterLat?: number;
+  geofenceCenterLng?: number;
+};
+
+export async function adminUpdateSettings(
+  actor: User,
+  next: AdminSettingsInput
+): Promise<AppSettings> {
   try {
     if (actor.role !== 'admin') {
       throw new RepositoryError(403, 'Hanya Admin yang dapat mengubah pengaturan sistem.');
@@ -3031,7 +3064,22 @@ export async function adminUpdateSettings(actor: User, next: AppSettings): Promi
       GEOFENCE_RADIUS_MAX_METERS,
       { integer: true }
     );
-    const payload = {
+    const existingRows = await db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.id, 1))
+      .limit(1);
+    const existingCenterLat = existingRows[0]?.geofenceCenterLat ?? DEFAULT_GEOFENCE_CENTER_LAT;
+    const existingCenterLng = existingRows[0]?.geofenceCenterLng ?? DEFAULT_GEOFENCE_CENTER_LNG;
+    const centerLat =
+      next.geofenceCenterLat === undefined || next.geofenceCenterLat === null
+        ? existingCenterLat
+        : requireNumberInRange(next.geofenceCenterLat, 'Latitude pusat absensi', -90, 90);
+    const centerLng =
+      next.geofenceCenterLng === undefined || next.geofenceCenterLng === null
+        ? existingCenterLng
+        : requireNumberInRange(next.geofenceCenterLng, 'Longitude pusat absensi', -180, 180);
+    const payload: AppSettings = {
       allowManualAttendance: Boolean(next.allowManualAttendance),
       defaultWorkStart: next.defaultWorkStart,
       defaultWorkEnd: next.defaultWorkEnd,
@@ -3040,6 +3088,8 @@ export async function adminUpdateSettings(actor: User, next: AppSettings): Promi
       requireGeofence: Boolean(next.requireGeofence),
       requireDynamicQr: Boolean(next.requireDynamicQr),
       geofenceRadiusMeters: radiusMeters,
+      geofenceCenterLat: centerLat,
+      geofenceCenterLng: centerLng,
       breakStart: sanitizeClock(next.breakStart, '12:00'),
       breakEnd: sanitizeClock(next.breakEnd, '13:00'),
       workRules: sanitizeWorkRules(next.workRules),
@@ -3050,7 +3100,7 @@ export async function adminUpdateSettings(actor: User, next: AppSettings): Promi
       'Sistem AbsenKu UMB',
       `Absen manual: ${payload.allowManualAttendance ? 'Aktif' : 'Nonaktif'}, Geofence: ${
         payload.requireGeofence ? 'Wajib' : 'Opsional'
-      } · Radius ${radiusMeters} m, QR Dinamis: ${
+      } · Radius ${radiusMeters} m · Pusat ${centerLat.toFixed(6)}, ${centerLng.toFixed(6)}, QR Dinamis: ${
         payload.requireDynamicQr ? 'Wajib' : 'Opsional'
       }`
     );
@@ -3062,8 +3112,10 @@ export async function adminUpdateSettings(actor: User, next: AppSettings): Promi
           target: appSettings.id,
           set: payload,
         });
-      // Keep the per-unit radius metadata aligned with the campus-wide setting.
-      await tx.update(workUnits).set({ radiusMeters });
+      // Keep every unit's geofence metadata aligned with the campus-wide map setting.
+      await tx
+        .update(workUnits)
+        .set({ radiusMeters, lat: centerLat, lng: centerLng });
       await tx.insert(auditLogs).values(auditEntry);
     });
     return payload;

@@ -13,6 +13,10 @@ import type {
   SchoolSchedule,
   User,
 } from '../types/absenku.js';
+import {
+  DEFAULT_GEOFENCE_CENTER_LAT,
+  DEFAULT_GEOFENCE_CENTER_LNG,
+} from '../utils/geofence.js';
 
 export function buildWorkingDatesBeforeToday(count: number, todayIso: string): string[] {
   const [y, m, d] = todayIso.split('-').map(Number);
@@ -41,6 +45,8 @@ export const INITIAL_SETTINGS: AppSettings = {
   requireGeofence: false,
   requireDynamicQr: false,
   geofenceRadiusMeters: 100,
+  geofenceCenterLat: DEFAULT_GEOFENCE_CENTER_LAT,
+  geofenceCenterLng: DEFAULT_GEOFENCE_CENTER_LNG,
   breakStart: '12:00',
   breakEnd: '13:00',
   workRules: [

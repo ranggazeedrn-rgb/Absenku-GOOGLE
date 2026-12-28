@@ -267,6 +267,8 @@ export const appSettings = pgTable('app_settings', {
   requireGeofence: boolean('require_geofence').notNull().default(false),
   requireDynamicQr: boolean('require_dynamic_qr').notNull().default(false),
   geofenceRadiusMeters: integer('geofence_radius_meters').notNull().default(100),
+  geofenceCenterLat: doublePrecision('geofence_center_lat').notNull().default(-7.3308),
+  geofenceCenterLng: doublePrecision('geofence_center_lng').notNull().default(108.2236),
   breakStart: text('break_start').notNull().default('12:00'),
   breakEnd: text('break_end').notNull().default('13:00'),
   workRules: jsonb('work_rules').$type<string[]>().notNull().default([]),

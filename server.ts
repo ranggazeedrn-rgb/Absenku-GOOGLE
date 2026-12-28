@@ -1513,6 +1513,18 @@ app.put(
         requireGeofence: Boolean(body.requireGeofence),
         requireDynamicQr: Boolean(body.requireDynamicQr),
         geofenceRadiusMeters: Number(body.geofenceRadiusMeters),
+        geofenceCenterLat:
+          body.geofenceCenterLat === undefined ||
+          body.geofenceCenterLat === null ||
+          (typeof body.geofenceCenterLat === 'string' && body.geofenceCenterLat.trim() === '')
+            ? undefined
+            : Number(body.geofenceCenterLat),
+        geofenceCenterLng:
+          body.geofenceCenterLng === undefined ||
+          body.geofenceCenterLng === null ||
+          (typeof body.geofenceCenterLng === 'string' && body.geofenceCenterLng.trim() === '')
+            ? undefined
+            : Number(body.geofenceCenterLng),
         breakStart: String(body.breakStart ?? '12:00'),
         breakEnd: String(body.breakEnd ?? '13:00'),
         workRules: Array.isArray(body.workRules)

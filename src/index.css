@@ -31,6 +31,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+.geofence-map .maplibregl-ctrl-group {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 8px 22px -8px rgba(6, 78, 59, 0.28);
+  overflow: hidden;
+  backdrop-filter: blur(12px);
+}
+
+.geofence-map .maplibregl-ctrl-group button {
+  width: 38px;
+  height: 38px;
+}
+
+.geofence-map .maplibregl-ctrl-attrib {
+  border-radius: 10px 0 0 0;
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
 .pb-floating-nav {
   padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
 }

@@ -39,6 +39,9 @@ export const INITIAL_SETTINGS: AppSettings = {
   defaultWorkEnd: '16:00',
   defaultToleranceMinutes: 15,
   maxAttachmentMb: 2,
+  requireGeofence: false,
+  requireDynamicQr: false,
+  geofenceRadiusMeters: 100,
   breakStart: '12:00',
   breakEnd: '13:00',
   workRules: [

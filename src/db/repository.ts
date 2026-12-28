@@ -129,8 +129,44 @@ function sanitizeIsoDate(value: unknown, label: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     throw new RepositoryError(400, `Format ${label} harus YYYY-MM-DD.`);
   }
+  const [year, month, day] = raw.split('-').map(Number);
+  const ms = Date.UTC(year, month - 1, day);
+  if (new Date(ms).toISOString().slice(0, 10) !== raw) {
+    throw new RepositoryError(400, `${label} tidak valid.`);
+  }
   return raw;
 }
+
+function requireClock(value: unknown, label: string): string {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(raw)) {
+    throw new RepositoryError(400, `Format ${label} harus HH:MM.`);
+  }
+  return raw;
+}
+
+function requireNumberInRange(
+  value: unknown,
+  label: string,
+  min: number,
+  max: number,
+  options: { integer?: boolean } = {}
+): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) {
+    throw new RepositoryError(400, `${label} harus berupa angka yang valid.`);
+  }
+  if (options.integer && !Number.isInteger(parsed)) {
+    throw new RepositoryError(400, `${label} harus berupa bilangan bulat.`);
+  }
+  if (parsed < min || parsed > max) {
+    throw new RepositoryError(400, `${label} harus di antara ${min} dan ${max}.`);
+  }
+  return parsed;
+}
+
+const GEOFENCE_RADIUS_MIN_METERS = 20;
+const GEOFENCE_RADIUS_MAX_METERS = 5000;
 
 function validateLeaveDateRange(
   startValue: unknown,
@@ -370,7 +406,7 @@ export async function ensureExtendedSchema(): Promise<void> {
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'app_settings'
-              AND column_name IN ('require_geofence', 'require_dynamic_qr')) AS setting_cols,
+              AND column_name IN ('require_geofence', 'require_dynamic_qr', 'geofence_radius_meters')) AS setting_cols,
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'attendance_records'
@@ -397,7 +433,7 @@ export async function ensureExtendedSchema(): Promise<void> {
       };
       if (
         Number(row.extra_tables ?? 0) >= 4 &&
-        Number(row.setting_cols ?? 0) >= 2 &&
+        Number(row.setting_cols ?? 0) >= 3 &&
         Number(row.att_cols ?? 0) >= 6 &&
         Number(row.schedule_tables ?? 0) >= 2 &&
         Number(row.schedule_cols ?? 0) >= 3 &&
@@ -422,7 +458,8 @@ export async function ensureExtendedSchema(): Promise<void> {
       await db.execute(sql`
         ALTER TABLE app_settings
           ADD COLUMN IF NOT EXISTS require_geofence boolean NOT NULL DEFAULT false,
-          ADD COLUMN IF NOT EXISTS require_dynamic_qr boolean NOT NULL DEFAULT false
+          ADD COLUMN IF NOT EXISTS require_dynamic_qr boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS geofence_radius_meters integer NOT NULL DEFAULT 100
       `);
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS pkl_evaluations (
@@ -884,11 +921,12 @@ export async function getBootstrapForUser(authUser: User) {
           maxAttachmentMb: settingsRows[0].maxAttachmentMb,
           requireGeofence: Boolean(settingsRows[0].requireGeofence),
           requireDynamicQr: Boolean(settingsRows[0].requireDynamicQr),
+          geofenceRadiusMeters: settingsRows[0].geofenceRadiusMeters,
           breakStart: settingsRows[0].breakStart ?? '12:00',
           breakEnd: settingsRows[0].breakEnd ?? '13:00',
           workRules: Array.isArray(settingsRows[0].workRules) ? settingsRows[0].workRules : [],
         }
-      : { ...INITIAL_SETTINGS, requireGeofence: false, requireDynamicQr: false };
+      : { ...INITIAL_SETTINGS };
 
     const publicUsers = allUsersRows.map(toPublicUser);
     const userById = new Map(publicUsers.map((u) => [u.id, u]));
@@ -1055,6 +1093,7 @@ async function validateScanAndGeofence(params: {
   allUnits: PklLocation[];
   requireDynamicQr: boolean;
   requireGeofence: boolean;
+  radiusMeters: number;
   lat?: number;
   lng?: number;
 }): Promise<{
@@ -1178,7 +1217,7 @@ async function validateScanAndGeofence(params: {
       lng,
       params.unit.lat,
       params.unit.lng,
-      params.unit.radiusMeters
+      params.radiusMeters
     );
     distanceMeters = geofence.distanceMeters;
     if (params.requireGeofence && !geofence.withinRadius) {
@@ -1212,11 +1251,7 @@ export async function recordCheckIn(
     const wib = getWibTimeParts();
     const allUnits = (await db.select().from(workUnits)) as PklLocation[];
     const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
-    const settings = settingsRows[0] ?? {
-      ...INITIAL_SETTINGS,
-      requireGeofence: false,
-      requireDynamicQr: false,
-    };
+    const settings = settingsRows[0] ?? INITIAL_SETTINGS;
 
     const todayRows = await db
       .select()
@@ -1265,6 +1300,7 @@ export async function recordCheckIn(
         allUnits,
         requireDynamicQr: Boolean(settings.requireDynamicQr),
         requireGeofence: Boolean(settings.requireGeofence),
+        radiusMeters: settings.geofenceRadiusMeters,
         lat: params.lat,
         lng: params.lng,
       });
@@ -1293,7 +1329,7 @@ export async function recordCheckIn(
         checkInLng!,
         unit.lat,
         unit.lng,
-        unit.radiusMeters
+        settings.geofenceRadiusMeters
       ).distanceMeters;
     }
 
@@ -1383,11 +1419,7 @@ export async function recordCheckOut(
     const wib = getWibTimeParts();
     const allUnits = (await db.select().from(workUnits)) as PklLocation[];
     const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
-    const settings = settingsRows[0] ?? {
-      ...INITIAL_SETTINGS,
-      requireGeofence: false,
-      requireDynamicQr: false,
-    };
+    const settings = settingsRows[0] ?? INITIAL_SETTINGS;
 
     const todayRows = await db
       .select()
@@ -1431,6 +1463,7 @@ export async function recordCheckOut(
         allUnits,
         requireDynamicQr: Boolean(settings.requireDynamicQr),
         requireGeofence: Boolean(settings.requireGeofence),
+        radiusMeters: settings.geofenceRadiusMeters,
         lat: params.lat,
         lng: params.lng,
       });
@@ -2011,6 +2044,24 @@ export async function sendAttendanceReminders(
   }
 }
 
+function buildAuditLogEntry(
+  actor: Pick<User, 'name' | 'role'>,
+  action: string,
+  target: string,
+  detail: string
+): AuditLogEntry {
+  const wib = getWibTimeParts();
+  return {
+    id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action,
+    target,
+    detail,
+    timestamp: `${wib.dateIso} ${wib.hmFormatted}`,
+  };
+}
+
 export async function insertAuditLog(
   actor: Pick<User, 'name' | 'role'>,
   action: string,
@@ -2018,16 +2069,7 @@ export async function insertAuditLog(
   detail: string
 ): Promise<AuditLogEntry> {
   try {
-    const wib = getWibTimeParts();
-    const entry: AuditLogEntry = {
-      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      actorName: actor.name,
-      actorRole: actor.role,
-      action,
-      target,
-      detail,
-      timestamp: `${wib.dateIso} ${wib.hmFormatted}`,
-    };
+    const entry = buildAuditLogEntry(actor, action, target, detail);
     await db.insert(auditLogs).values(entry);
     return entry;
   } catch (error) {
@@ -2042,6 +2084,12 @@ export async function adminSaveUser(
   try {
     await ensureRolesSeeded();
     const userId = input.id && input.id.trim().length > 0 ? input.id.trim() : null;
+    if (userId === 'adm-1' && (input.role !== 'admin' || input.active === false)) {
+      throw new RepositoryError(
+        403,
+        'Administrator utama sistem tidak dapat diubah perannya atau dinonaktifkan.'
+      );
+    }
     const normalizedEmail = input.email.trim().toLowerCase();
     const initials = makeInitials(input.name);
 
@@ -2055,8 +2103,19 @@ export async function adminSaveUser(
     }
 
     const candidateRoleId = input.customRoleId?.trim() || getDefaultRoleIdForBase(input.role);
-    const roleRows = await db.select({ id: roles.id }).from(roles).where(eq(roles.id, candidateRoleId)).limit(1);
-    const resolvedCustomRoleId = roleRows[0] ? candidateRoleId : getDefaultRoleIdForBase(input.role);
+    const roleRows = await db
+      .select({ id: roles.id, baseRole: roles.baseRole })
+      .from(roles)
+      .where(eq(roles.id, candidateRoleId))
+      .limit(1);
+    const resolvedRole = roleRows[0];
+    if (userId === 'adm-1' && resolvedRole && resolvedRole.baseRole !== 'admin') {
+      throw new RepositoryError(
+        403,
+        'Administrator utama sistem tidak dapat diturunkan dari peran dasar Admin.'
+      );
+    }
+    const resolvedCustomRoleId = resolvedRole ? candidateRoleId : getDefaultRoleIdForBase(input.role);
 
     const isSiswa = input.role === "siswa";
     const cohortId = isSiswa && input.cohortId?.trim() ? input.cohortId.trim() : null;
@@ -2160,32 +2219,155 @@ export async function adminImportUsersBatch(
   }>
 ): Promise<User[]> {
   try {
-    const values = rows.map((r, i) => ({
-      id: `usr-imp-${Date.now()}-${i}`,
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new RepositoryError(400, 'Tidak ada baris pengguna yang dikirim.');
+    }
+    if (rows.length > 500) {
+      throw new RepositoryError(400, 'Maksimal 500 baris pengguna dalam satu kali impor.');
+    }
+
+    const seenEmails = new Set<string>();
+    const seenNis = new Set<string>();
+    const normalizedRows = rows.map((row, index) => {
+      const rowNumber = index + 1;
+      const raw = (row && typeof row === 'object' ? row : {}) as Record<string, unknown>;
+      const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+      if (name.length < 3) {
+        throw new RepositoryError(400, `Baris ${rowNumber}: nama minimal 3 karakter.`);
+      }
+      const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new RepositoryError(400, `Baris ${rowNumber}: format email tidak valid.`);
+      }
+      if (seenEmails.has(email)) {
+        throw new RepositoryError(400, `Baris ${rowNumber}: email ganda di dalam batch impor.`);
+      }
+      seenEmails.add(email);
+
+      const rawRole = raw.role;
+      if (rawRole !== 'siswa' && rawRole !== 'pembimbing' && rawRole !== 'admin') {
+        throw new RepositoryError(
+          400,
+          `Baris ${rowNumber}: peran harus siswa, pembimbing, atau admin.`
+        );
+      }
+      const role = rawRole as UserRole;
+
+      let nis: string | null = null;
+      if (role === 'siswa') {
+        const rawNis = typeof raw.nis === 'string' ? raw.nis.trim() : '';
+        if (!/^\d{6,12}$/.test(rawNis)) {
+          throw new RepositoryError(
+            400,
+            `Baris ${rowNumber}: NIM mahasiswa wajib 6-12 digit angka.`
+          );
+        }
+        if (seenNis.has(rawNis)) {
+          throw new RepositoryError(400, `Baris ${rowNumber}: NIM ganda di dalam batch impor.`);
+        }
+        seenNis.add(rawNis);
+        nis = rawNis;
+      }
+
+      const phoneRaw = typeof raw.phone === 'string' ? raw.phone.trim() : '';
+      if (phoneRaw.length > 30) {
+        throw new RepositoryError(400, `Baris ${rowNumber}: nomor telepon terlalu panjang.`);
+      }
+      const kelasRaw = typeof raw.kelas === 'string' ? raw.kelas.trim() : '';
+      const schoolOriginRaw = typeof raw.schoolOrigin === 'string' ? raw.schoolOrigin.trim() : '';
+      const studentInfoRaw = typeof raw.studentInfo === 'string' ? raw.studentInfo.trim() : '';
+
+      return {
+        name,
+        email,
+        role,
+        nis,
+        kelas: role === 'siswa' ? kelasRaw || 'XII RPL 1' : null,
+        schoolOrigin: role === 'siswa' ? schoolOriginRaw || 'SMK Mitra UMB' : null,
+        studentInfo: role === 'siswa' ? studentInfoRaw || null : null,
+        phone: phoneRaw || '-',
+      };
+    });
+
+    const existingEmailRows = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(inArray(users.email, Array.from(seenEmails)))
+      .limit(1);
+    if (existingEmailRows[0]) {
+      throw new RepositoryError(
+        409,
+        `Email sudah terdaftar: ${existingEmailRows[0].email}`
+      );
+    }
+    if (seenNis.size > 0) {
+      const existingNisRows = await db
+        .select({ nis: users.nis })
+        .from(users)
+        .where(inArray(users.nis, Array.from(seenNis)))
+        .limit(1);
+      if (existingNisRows[0]) {
+        throw new RepositoryError(409, `NIM sudah terdaftar: ${existingNisRows[0].nis}`);
+      }
+    }
+
+    const activeCohortRows = await db
+      .select({ id: cohorts.id })
+      .from(cohorts)
+      .where(eq(cohorts.status, 'aktif'))
+      .limit(1);
+    const fallbackCohortRows = activeCohortRows[0]
+      ? []
+      : await db.select({ id: cohorts.id }).from(cohorts).limit(1);
+    const defaultCohortId = (activeCohortRows[0] ?? fallbackCohortRows[0])?.id ?? null;
+
+    const pembimbingRows = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.role, 'pembimbing'), eq(users.active, true)))
+      .limit(1);
+    const defaultPembimbingId = pembimbingRows[0]?.id ?? null;
+
+    const unitRows = await db
+      .select({ id: workUnits.id })
+      .from(workUnits)
+      .where(eq(workUnits.active, true))
+      .limit(1);
+    const defaultLocationId = unitRows[0]?.id ?? null;
+
+    const baseStamp = Date.now();
+    const values = normalizedRows.map((r, i) => ({
+      id: `usr-imp-${baseStamp}-${i}`,
       name: r.name,
-      email: r.email.trim().toLowerCase(),
+      email: r.email,
       passwordHash: hashPassword(crypto.randomBytes(32).toString('base64url')),
       role: r.role,
-      nis: r.role === 'siswa' ? (r.nis ?? null) : null,
-      kelas: r.role === 'siswa' ? r.kelas || 'XII RPL 1' : null,
+      nis: r.nis,
+      kelas: r.kelas,
       jurusan: r.role === 'siswa' ? 'Rekayasa Perangkat Lunak' : null,
-      schoolOrigin: r.role === 'siswa' ? r.schoolOrigin || 'SMK Mitra UMB' : null,
-      studentInfo: r.role === 'siswa' ? (r.studentInfo ?? null) : null,
+      schoolOrigin: r.schoolOrigin,
+      studentInfo: r.studentInfo,
       phone: r.phone,
       active: true,
-      cohortId: r.role === 'siswa' ? 'coh-1' : null,
-      pembimbingId: r.role === 'siswa' ? 'pem-1' : null,
-      locationId: r.role === 'siswa' ? 'unit-1' : null,
+      cohortId: r.role === 'siswa' ? defaultCohortId : null,
+      pembimbingId: r.role === 'siswa' ? defaultPembimbingId : null,
+      locationId: r.role === 'siswa' ? defaultLocationId : null,
       avatarInitials: makeInitials(r.name),
     }));
-    const inserted = await db.insert(users).values(values).returning();
-    await insertAuditLog(
-      actor,
-      'Impor CSV Pengguna',
-      `${inserted.length} pengguna`,
-      'Impor massal valid'
-    );
-    return inserted.map(toPublicUser);
+
+    let insertedRows: Array<typeof users.$inferSelect> = [];
+    await db.transaction(async (tx) => {
+      insertedRows = await tx.insert(users).values(values).returning();
+      await tx.insert(auditLogs).values(
+        buildAuditLogEntry(
+          actor,
+          'Impor CSV Pengguna',
+          `${insertedRows.length} pengguna`,
+          'Impor massal valid'
+        )
+      );
+    });
+    return insertedRows.map(toPublicUser);
   } catch (error) {
     throw wrapDbError('adminImportUsersBatch', error);
   }
@@ -2196,6 +2378,9 @@ export async function adminToggleUserActive(actor: User, userId: string): Promis
     const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const target = rows[0];
     if (!target) return;
+    if (target.id === 'adm-1' && target.active) {
+      throw new RepositoryError(403, 'Administrator utama sistem tidak dapat dinonaktifkan.');
+    }
     if (target.active) {
       await db
         .update(users)
@@ -2220,9 +2405,40 @@ export async function adminDeleteUser(actor: User, userId: string): Promise<void
     const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const target = rows[0];
     if (!target) return;
-    await db.delete(placements).where(eq(placements.studentId, userId));
-    await db.delete(users).where(eq(users.id, userId));
-    await insertAuditLog(actor, 'Hapus Pengguna', target.name, `Email: ${target.email}`);
+    if (target.id === 'adm-1') {
+      throw new RepositoryError(403, 'Administrator utama sistem tidak dapat dihapus.');
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ pembimbingId: null }).where(eq(users.pembimbingId, userId));
+      await tx
+        .delete(placements)
+        .where(or(eq(placements.studentId, userId), eq(placements.pembimbingId, userId)));
+      await tx.delete(attendanceRecords).where(eq(attendanceRecords.studentId, userId));
+      await tx
+        .delete(journals)
+        .where(or(eq(journals.studentId, userId), eq(journals.pembimbingId, userId)));
+      await tx
+        .delete(leaveRequests)
+        .where(or(eq(leaveRequests.studentId, userId), eq(leaveRequests.pembimbingId, userId)));
+      await tx.delete(notifications).where(eq(notifications.userId, userId));
+      await tx
+        .delete(pklEvaluations)
+        .where(
+          or(eq(pklEvaluations.studentId, userId), eq(pklEvaluations.pembimbingId, userId))
+        );
+      await tx.delete(fileAttachments).where(eq(fileAttachments.ownerUserId, userId));
+      await tx.delete(passwordResetRequests).where(eq(passwordResetRequests.userId, userId));
+      await tx
+        .update(passwordResetRequests)
+        .set({ resolvedBy: null })
+        .where(eq(passwordResetRequests.resolvedBy, userId));
+      await tx.delete(unitQrTokens).where(eq(unitQrTokens.createdById, userId));
+      await tx.delete(users).where(eq(users.id, userId));
+      await tx
+        .insert(auditLogs)
+        .values(buildAuditLogEntry(actor, 'Hapus Pengguna', target.name, `Email: ${target.email}`));
+    });
   } catch (error) {
     throw wrapDbError('adminDeleteUser', error);
   }
@@ -2233,23 +2449,77 @@ export async function adminSaveLocation(
   input: Omit<PklLocation, 'id'> & { id?: string }
 ): Promise<PklLocation> {
   try {
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (name.length < 3) {
+      throw new RepositoryError(400, 'Nama unit kerja minimal 3 karakter.');
+    }
+    const address = typeof input.address === 'string' ? input.address.trim() : '';
+    if (address.length < 6) {
+      throw new RepositoryError(400, 'Keterangan gedung/ruangan minimal 6 karakter.');
+    }
+    const barcodeCode = typeof input.barcodeCode === 'string' ? input.barcodeCode.trim().toUpperCase() : '';
+    if (barcodeCode.length < 5) {
+      throw new RepositoryError(400, 'Kode barcode minimal 5 karakter.');
+    }
+    const lat = requireNumberInRange(input.lat, 'Latitude unit kerja', -90, 90);
+    const lng = requireNumberInRange(input.lng, 'Longitude unit kerja', -180, 180);
+    const radiusMeters = requireNumberInRange(
+      input.radiusMeters,
+      'Radius geofence (meter)',
+      GEOFENCE_RADIUS_MIN_METERS,
+      GEOFENCE_RADIUS_MAX_METERS,
+      { integer: true }
+    );
+    const workStart = requireClock(input.workStart, 'jam mulai kerja');
+    const workEnd = requireClock(input.workEnd, 'jam selesai kerja');
+    if (workEnd <= workStart) {
+      throw new RepositoryError(400, 'Jam selesai kerja harus setelah jam mulai kerja.');
+    }
+    const toleranceMinutes = requireNumberInRange(
+      input.toleranceMinutes,
+      'Toleransi keterlambatan (menit)',
+      0,
+      240,
+      { integer: true }
+    );
+    const payload = {
+      name,
+      address,
+      barcodeCode,
+      lat,
+      lng,
+      radiusMeters,
+      workStart,
+      workEnd,
+      toleranceMinutes,
+      active: input.active !== false,
+    };
+
     if (input.id) {
       const updated = await db
         .update(workUnits)
-        .set({ ...input })
+        .set(payload)
         .where(eq(workUnits.id, input.id))
         .returning();
+      if (!updated[0]) {
+        throw new RepositoryError(404, 'Unit kerja tidak ditemukan.');
+      }
       await insertAuditLog(
         actor,
         'Perbarui Unit Kerja',
-        input.name,
-        `Kode barcode ${input.barcodeCode}`
+        name,
+        `Barcode ${barcodeCode} · Radius ${radiusMeters} m`
       );
       return updated[0] as PklLocation;
     }
-    const newLoc: PklLocation = { ...input, id: `unit-${Date.now()}` };
+    const newLoc = { id: `unit-${Date.now()}`, ...payload };
     const inserted = await db.insert(workUnits).values(newLoc).returning();
-    await insertAuditLog(actor, 'Tambah Unit Kerja', newLoc.name, `Barcode ${newLoc.barcodeCode}`);
+    await insertAuditLog(
+      actor,
+      'Tambah Unit Kerja',
+      newLoc.name,
+      `Barcode ${newLoc.barcodeCode} · Radius ${newLoc.radiusMeters} m`
+    );
     return inserted[0] as PklLocation;
   } catch (error) {
     throw wrapDbError('adminSaveLocation', error);
@@ -2266,7 +2536,7 @@ export async function adminToggleLocationActive(actor: User, locId: string): Pro
       actor,
       target.active ? 'Nonaktifkan Unit Kerja' : 'Aktifkan Unit Kerja',
       target.name,
-      'Status operasional unit kerja diperbarui'
+      `Status operasional diubah menjadi ${target.active ? 'Nonaktif' : 'Aktif'}`
     );
   } catch (error) {
     throw wrapDbError('adminToggleLocationActive', error);
@@ -2290,39 +2560,128 @@ export async function adminSavePlacement(
   input: Omit<Placement, 'id'> & { id?: string }
 ): Promise<Placement> {
   try {
-    let saved: Placement;
-    if (input.id) {
-      const updated = await db
-        .update(placements)
-        .set({ ...input })
-        .where(eq(placements.id, input.id))
-        .returning();
-      saved = updated[0];
-    } else {
-      const inserted = await db
-        .insert(placements)
-        .values({ ...input, id: `plc-${Date.now()}` })
-        .returning();
-      saved = inserted[0];
+    const studentId = typeof input.studentId === 'string' ? input.studentId.trim() : '';
+    const locationId = typeof input.locationId === 'string' ? input.locationId.trim() : '';
+    const pembimbingId = typeof input.pembimbingId === 'string' ? input.pembimbingId.trim() : '';
+    const cohortId = typeof input.cohortId === 'string' ? input.cohortId.trim() : '';
+    if (!studentId || !locationId || !pembimbingId || !cohortId) {
+      throw new RepositoryError(
+        400,
+        'Mahasiswa, unit kerja, pembimbing, dan angkatan penempatan wajib dipilih.'
+      );
+    }
+    const startDate = sanitizeIsoDate(input.startDate, 'tanggal mulai penempatan');
+    const endDate = sanitizeIsoDate(input.endDate, 'tanggal selesai penempatan');
+    if (endDate < startDate) {
+      throw new RepositoryError(
+        400,
+        'Tanggal selesai penempatan tidak boleh sebelum tanggal mulai.'
+      );
+    }
+    const active = input.active !== false;
+
+    const studentRows = await db
+      .select({ id: users.id, name: users.name, role: users.role, active: users.active })
+      .from(users)
+      .where(eq(users.id, studentId))
+      .limit(1);
+    const student = studentRows[0];
+    if (!student || student.role !== 'siswa') {
+      throw new RepositoryError(400, 'Mahasiswa yang dipilih tidak ditemukan.');
     }
 
-    await db
-      .update(users)
-      .set({
-        locationId: input.locationId,
-        pembimbingId: input.pembimbingId,
-        cohortId: input.cohortId,
-      })
-      .where(eq(users.id, input.studentId));
+    const locationRows = await db
+      .select({ id: workUnits.id, name: workUnits.name, active: workUnits.active })
+      .from(workUnits)
+      .where(eq(workUnits.id, locationId))
+      .limit(1);
+    const location = locationRows[0];
+    if (!location) {
+      throw new RepositoryError(400, 'Unit kerja yang dipilih tidak ditemukan.');
+    }
 
-    const stuRows = await db.select().from(users).where(eq(users.id, input.studentId)).limit(1);
-    const stuName = stuRows[0]?.name ?? input.studentId;
-    await insertAuditLog(
-      actor,
-      input.id ? 'Perbarui Penempatan' : 'Tambah Penempatan',
-      stuName,
-      'Penempatan unit kerja kampus & pembimbing diperbarui'
-    );
+    const pembimbingRows = await db
+      .select({ id: users.id, name: users.name, role: users.role, active: users.active })
+      .from(users)
+      .where(eq(users.id, pembimbingId))
+      .limit(1);
+    const pembimbing = pembimbingRows[0];
+    if (!pembimbing || pembimbing.role !== 'pembimbing') {
+      throw new RepositoryError(400, 'Pembimbing yang dipilih tidak ditemukan.');
+    }
+
+    const cohortRows = await db
+      .select({ id: cohorts.id, name: cohorts.name, status: cohorts.status })
+      .from(cohorts)
+      .where(eq(cohorts.id, cohortId))
+      .limit(1);
+    const cohort = cohortRows[0];
+    if (!cohort) {
+      throw new RepositoryError(400, 'Angkatan yang dipilih tidak ditemukan.');
+    }
+
+    if (active) {
+      if (!student.active) {
+        throw new RepositoryError(400, 'Mahasiswa yang dipilih berstatus nonaktif.');
+      }
+      if (!location.active) {
+        throw new RepositoryError(400, 'Unit kerja yang dipilih berstatus nonaktif.');
+      }
+      if (!pembimbing.active) {
+        throw new RepositoryError(400, 'Pembimbing yang dipilih berstatus nonaktif.');
+      }
+      if (cohort.status !== 'aktif') {
+        throw new RepositoryError(400, 'Angkatan yang dipilih tidak berstatus aktif.');
+      }
+    }
+
+    const payload = {
+      studentId,
+      locationId,
+      pembimbingId,
+      cohortId,
+      startDate,
+      endDate,
+      active,
+    };
+    let saved = {} as Placement;
+    await db.transaction(async (tx) => {
+      if (input.id) {
+        const updated = await tx
+          .update(placements)
+          .set(payload)
+          .where(eq(placements.id, input.id))
+          .returning();
+        if (!updated[0]) {
+          throw new RepositoryError(404, 'Data penempatan tidak ditemukan.');
+        }
+        saved = updated[0] as Placement;
+      } else {
+        const inserted = await tx
+          .insert(placements)
+          .values({ ...payload, id: `plc-${Date.now()}` })
+          .returning();
+        saved = inserted[0] as Placement;
+      }
+
+      await tx
+        .update(users)
+        .set({
+          locationId,
+          pembimbingId,
+          cohortId,
+        })
+        .where(eq(users.id, studentId));
+
+      await tx.insert(auditLogs).values(
+        buildAuditLogEntry(
+          actor,
+          input.id ? 'Perbarui Penempatan' : 'Tambah Penempatan',
+          student.name,
+          `${location.name} · Pembimbing ${pembimbing.name} · Angkatan ${cohort.name}`
+        )
+      );
+    });
     return saved;
   } catch (error) {
     throw wrapDbError('adminSavePlacement', error);
@@ -2356,20 +2715,52 @@ export async function adminSaveCohort(
   input: Omit<Cohort, 'id'> & { id?: string }
 ): Promise<Cohort> {
   try {
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (name.length < 4) {
+      throw new RepositoryError(400, 'Nama angkatan minimal 4 karakter.');
+    }
+    const academicYear = typeof input.academicYear === 'string' ? input.academicYear.trim() : '';
+    if (!academicYear) {
+      throw new RepositoryError(400, 'Tahun ajaran wajib diisi.');
+    }
+    const startDate = sanitizeIsoDate(input.startDate, 'tanggal mulai angkatan');
+    const endDate = sanitizeIsoDate(input.endDate, 'tanggal selesai angkatan');
+    if (endDate < startDate) {
+      throw new RepositoryError(400, 'Tanggal selesai angkatan tidak boleh sebelum tanggal mulai.');
+    }
+    if (input.status !== undefined && input.status !== 'aktif' && input.status !== 'arsip') {
+      throw new RepositoryError(400, 'Status angkatan harus aktif atau arsip.');
+    }
+    const status = input.status === 'arsip' ? 'arsip' : 'aktif';
+    const payload = { name, academicYear, startDate, endDate, status };
+
     if (input.id) {
       const updated = await db
         .update(cohorts)
-        .set({ ...input })
+        .set(payload)
         .where(eq(cohorts.id, input.id))
         .returning();
-      await insertAuditLog(actor, 'Perbarui Angkatan', input.name, input.academicYear);
+      if (!updated[0]) {
+        throw new RepositoryError(404, 'Data angkatan tidak ditemukan.');
+      }
+      await insertAuditLog(
+        actor,
+        'Perbarui Angkatan',
+        name,
+        `${academicYear} · ${startDate} s.d. ${endDate}`
+      );
       return updated[0] as Cohort;
     }
     const inserted = await db
       .insert(cohorts)
-      .values({ ...input, id: `coh-${Date.now()}` })
+      .values({ ...payload, id: `coh-${Date.now()}` })
       .returning();
-    await insertAuditLog(actor, 'Tambah Angkatan', input.name, input.academicYear);
+    await insertAuditLog(
+      actor,
+      'Tambah Angkatan',
+      name,
+      `${academicYear} · ${startDate} s.d. ${endDate}`
+    );
     return inserted[0] as Cohort;
   } catch (error) {
     throw wrapDbError('adminSaveCohort', error);
@@ -2411,20 +2802,34 @@ export async function adminSaveHoliday(
   input: Omit<Holiday, 'id'> & { id?: string }
 ): Promise<Holiday> {
   try {
+    const date = sanitizeIsoDate(input.date, 'tanggal hari libur');
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (name.length < 3) {
+      throw new RepositoryError(400, 'Nama hari libur minimal 3 karakter.');
+    }
+    if (input.type !== 'nasional' && input.type !== 'kampus' && input.type !== 'unit') {
+      throw new RepositoryError(400, 'Jenis hari libur tidak valid.');
+    }
+    const type = input.type;
+    const payload = { date, name, type };
+
     if (input.id) {
       const updated = await db
         .update(holidays)
-        .set({ ...input })
+        .set(payload)
         .where(eq(holidays.id, input.id))
         .returning();
-      await insertAuditLog(actor, 'Perbarui Hari Libur', input.name, input.date);
+      if (!updated[0]) {
+        throw new RepositoryError(404, 'Data hari libur tidak ditemukan.');
+      }
+      await insertAuditLog(actor, 'Perbarui Hari Libur', name, `${date} · ${type}`);
       return updated[0] as Holiday;
     }
     const inserted = await db
       .insert(holidays)
-      .values({ ...input, id: `hol-${Date.now()}` })
+      .values({ ...payload, id: `hol-${Date.now()}` })
       .returning();
-    await insertAuditLog(actor, 'Tambah Hari Libur', input.name, input.date);
+    await insertAuditLog(actor, 'Tambah Hari Libur', name, `${date} · ${type}`);
     return inserted[0] as Holiday;
   } catch (error) {
     throw wrapDbError('adminSaveHoliday', error);
@@ -2445,7 +2850,17 @@ export async function adminDeleteHoliday(actor: User, holId: string): Promise<vo
 
 export async function adminUpdateSettings(actor: User, next: AppSettings): Promise<AppSettings> {
   try {
+    if (actor.role !== 'admin') {
+      throw new RepositoryError(403, 'Hanya Admin yang dapat mengubah pengaturan sistem.');
+    }
     await ensureExtendedSchema();
+    const radiusMeters = requireNumberInRange(
+      next.geofenceRadiusMeters,
+      'Radius Absensi (meter)',
+      GEOFENCE_RADIUS_MIN_METERS,
+      GEOFENCE_RADIUS_MAX_METERS,
+      { integer: true }
+    );
     const payload = {
       allowManualAttendance: Boolean(next.allowManualAttendance),
       defaultWorkStart: next.defaultWorkStart,
@@ -2454,25 +2869,33 @@ export async function adminUpdateSettings(actor: User, next: AppSettings): Promi
       maxAttachmentMb: Number(next.maxAttachmentMb) || 2,
       requireGeofence: Boolean(next.requireGeofence),
       requireDynamicQr: Boolean(next.requireDynamicQr),
+      geofenceRadiusMeters: radiusMeters,
       breakStart: sanitizeClock(next.breakStart, '12:00'),
       breakEnd: sanitizeClock(next.breakEnd, '13:00'),
       workRules: sanitizeWorkRules(next.workRules),
     };
-    await db
-      .insert(appSettings)
-      .values({ id: 1, ...payload })
-      .onConflictDoUpdate({
-        target: appSettings.id,
-        set: payload,
-      });
-    await insertAuditLog(
+    const auditEntry = buildAuditLogEntry(
       actor,
       'Perbarui Pengaturan',
       'Sistem AbsenKu UMB',
       `Absen manual: ${payload.allowManualAttendance ? 'Aktif' : 'Nonaktif'}, Geofence: ${
         payload.requireGeofence ? 'Wajib' : 'Opsional'
-      }, QR Dinamis: ${payload.requireDynamicQr ? 'Wajib' : 'Opsional'}`
+      } · Radius ${radiusMeters} m, QR Dinamis: ${
+        payload.requireDynamicQr ? 'Wajib' : 'Opsional'
+      }`
     );
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(appSettings)
+        .values({ id: 1, ...payload })
+        .onConflictDoUpdate({
+          target: appSettings.id,
+          set: payload,
+        });
+      // Keep the per-unit radius metadata aligned with the campus-wide setting.
+      await tx.update(workUnits).set({ radiusMeters });
+      await tx.insert(auditLogs).values(auditEntry);
+    });
     return payload;
   } catch (error) {
     throw wrapDbError('adminUpdateSettings', error);
@@ -2805,7 +3228,7 @@ export async function adminUpdateUserAccess(
     const userRows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const targetUser = userRows[0];
     if (!targetUser) {
-      throw new Error('Pengguna tidak ditemukan.');
+      throw new RepositoryError(404, 'Pengguna tidak ditemukan.');
     }
 
     let nextRole = targetUser.role as UserRole;
@@ -2819,10 +3242,13 @@ export async function adminUpdateUserAccess(
         .limit(1);
       const assignedRole = roleRows[0];
       if (!assignedRole) {
-        throw new Error('Peran yang dipilih tidak ditemukan.');
+        throw new RepositoryError(400, 'Peran yang dipilih tidak ditemukan.');
       }
       if (targetUser.id === 'adm-1' && assignedRole.baseRole !== 'admin') {
-        throw new Error('Administrator utama sistem tidak dapat diturunkan dari peran dasar Admin.');
+        throw new RepositoryError(
+          403,
+          'Administrator utama sistem tidak dapat diturunkan dari peran dasar Admin.'
+        );
       }
       nextRole = assignedRole.baseRole as UserRole;
       nextCustomRoleId = assignedRole.id;

@@ -19,9 +19,13 @@ import {
   broadcastRealtimeEvent,
 } from './src/lib/realtime.js';
 import { getSynchronizedWibTime } from './src/utils/clockSync.js';
-import { requireAuth, requirePermission, type AuthRequest } from './src/middleware/auth.js';
+import { requireAuth, requirePermission, requireRole, type AuthRequest } from './src/middleware/auth.js';
 import type { PermissionKey } from './src/types/absenku.js';
-import { mapDatabaseError, sanitizeAdminUserPayload } from './src/utils/userPayload.js';
+import {
+  RepositoryError,
+  mapDatabaseError,
+  sanitizeAdminUserPayload,
+} from './src/utils/userPayload.js';
 import { isValidDurationMode } from './src/utils/unitQr.js';
 import {
   adminDeleteCohort,
@@ -79,6 +83,91 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function sanitizeAdminImportRows(rawRows: unknown): Array<{
+  name: string;
+  email: string;
+  role: 'siswa' | 'pembimbing' | 'admin';
+  nis?: string;
+  kelas?: string;
+  phone: string;
+  schoolOrigin?: string;
+  studentInfo?: string;
+}> {
+  if (!Array.isArray(rawRows) || rawRows.length === 0) {
+    throw new RepositoryError(400, 'Tidak ada baris pengguna yang dikirim.');
+  }
+  if (rawRows.length > 500) {
+    throw new RepositoryError(400, 'Maksimal 500 baris pengguna dalam satu kali impor.');
+  }
+  const seenEmails = new Set<string>();
+  const seenNis = new Set<string>();
+
+  return rawRows.map((rawRow, index) => {
+    const rowNumber = index + 1;
+    if (!rawRow || typeof rawRow !== 'object' || Array.isArray(rawRow)) {
+      throw new RepositoryError(400, `Baris ${rowNumber}: format data pengguna tidak valid.`);
+    }
+    const row = rawRow as Record<string, unknown>;
+    const name = typeof row.name === 'string' ? row.name.trim() : '';
+    if (name.length < 3) {
+      throw new RepositoryError(400, `Baris ${rowNumber}: nama minimal 3 karakter.`);
+    }
+    const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new RepositoryError(400, `Baris ${rowNumber}: format email tidak valid.`);
+    }
+    if (seenEmails.has(email)) {
+      throw new RepositoryError(400, `Baris ${rowNumber}: email ganda di dalam batch impor.`);
+    }
+    seenEmails.add(email);
+
+    const role = row.role;
+    if (role !== 'siswa' && role !== 'pembimbing' && role !== 'admin') {
+      throw new RepositoryError(
+        400,
+        `Baris ${rowNumber}: peran harus siswa, pembimbing, atau admin.`
+      );
+    }
+
+    let nis: string | undefined;
+    if (role === 'siswa') {
+      nis = typeof row.nis === 'string' ? row.nis.trim() : '';
+      if (!/^\d{6,12}$/.test(nis)) {
+        throw new RepositoryError(
+          400,
+          `Baris ${rowNumber}: NIM mahasiswa wajib 6-12 digit angka.`
+        );
+      }
+      if (seenNis.has(nis)) {
+        throw new RepositoryError(400, `Baris ${rowNumber}: NIM ganda di dalam batch impor.`);
+      }
+      seenNis.add(nis);
+    }
+
+    const phone = typeof row.phone === 'string' ? row.phone.trim() : '';
+    if (phone.length > 30) {
+      throw new RepositoryError(400, `Baris ${rowNumber}: nomor telepon terlalu panjang.`);
+    }
+
+    return {
+      name,
+      email,
+      role,
+      nis,
+      kelas: role === 'siswa' && typeof row.kelas === 'string' ? row.kelas.trim() : undefined,
+      phone: phone || '-',
+      schoolOrigin:
+        role === 'siswa' && typeof row.schoolOrigin === 'string'
+          ? row.schoolOrigin.trim()
+          : undefined,
+      studentInfo:
+        role === 'siswa' && typeof row.studentInfo === 'string'
+          ? row.studentInfo.trim()
+          : undefined,
+    };
+  });
+}
 
 if (process.env['NODE_ENV'] === 'production' || Boolean(process.env['VERCEL'])) {
   getSigningSecret();
@@ -966,11 +1055,7 @@ app.post(
   requirePermission('admin-pengguna', 'action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
-      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
-      if (rows.length === 0) {
-        res.status(400).json({ error: 'Tidak ada baris pengguna yang dikirim.' });
-        return;
-      }
+      const rows = sanitizeAdminImportRows(req.body?.rows);
       const inserted = await adminImportUsersBatch(req.authUser!, rows);
       res.json({ users: inserted });
     } catch (error) {
@@ -1039,9 +1124,8 @@ app.put(
       res.json({ user: updatedUser });
     } catch (error) {
       console.error('Admin update user access failed:', error);
-      res.status(400).json({
-        error: error instanceof Error ? error.message : 'Gagal memperbarui hak akses pengguna.',
-      });
+      const mapped = mapDatabaseError(error, 'Gagal memperbarui hak akses pengguna.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1122,18 +1206,20 @@ app.post(
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
-      if (typeof body.name !== 'string' || !body.name.trim() || typeof body.barcodeCode !== 'string' || !body.barcodeCode.trim()) {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const barcodeCode = typeof body.barcodeCode === 'string' ? body.barcodeCode.trim() : '';
+      if (!name || !barcodeCode) {
         res.status(400).json({ error: 'Nama unit kerja dan kode barcode wajib diisi.' });
         return;
       }
       const saved = await adminSaveLocation(req.authUser!, {
-        id: typeof body.id === 'string' ? body.id : undefined,
-        name: body.name.trim(),
+        id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
+        name,
         address: typeof body.address === 'string' ? body.address.trim() : '',
-        barcodeCode: body.barcodeCode.trim(),
+        barcodeCode,
         lat: Number(body.lat ?? -7.3308),
         lng: Number(body.lng ?? 108.2236),
-        radiusMeters: Number(body.radiusMeters ?? 100),
+        radiusMeters: Number(body.radiusMeters),
         workStart: typeof body.workStart === 'string' ? body.workStart : '08:00',
         workEnd: typeof body.workEnd === 'string' ? body.workEnd : '16:00',
         toleranceMinutes: Number(body.toleranceMinutes ?? 15),
@@ -1142,7 +1228,8 @@ app.post(
       res.json({ location: saved });
     } catch (error) {
       console.error('Admin save location failed:', error);
-      res.status(500).json({ error: 'Gagal menyimpan unit kerja.' });
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan unit kerja.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1157,7 +1244,8 @@ app.post(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin toggle location failed:', error);
-      res.status(500).json({ error: 'Gagal mengubah status unit kerja.' });
+      const mapped = mapDatabaseError(error, 'Gagal mengubah status unit kerja.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1172,7 +1260,8 @@ app.delete(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin delete location failed:', error);
-      res.status(500).json({ error: 'Gagal menghapus unit kerja.' });
+      const mapped = mapDatabaseError(error, 'Gagal menghapus unit kerja.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1185,19 +1274,20 @@ app.post(
     try {
       const body = req.body ?? {};
       const saved = await adminSavePlacement(req.authUser!, {
-        id: typeof body.id === 'string' ? body.id : undefined,
-        studentId: String(body.studentId),
-        locationId: String(body.locationId),
-        pembimbingId: String(body.pembimbingId),
-        cohortId: String(body.cohortId),
-        startDate: String(body.startDate),
-        endDate: String(body.endDate),
+        id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
+        studentId: String(body.studentId ?? ''),
+        locationId: String(body.locationId ?? ''),
+        pembimbingId: String(body.pembimbingId ?? ''),
+        cohortId: String(body.cohortId ?? ''),
+        startDate: String(body.startDate ?? ''),
+        endDate: String(body.endDate ?? ''),
         active: body.active !== false,
       });
       res.json({ placement: saved });
     } catch (error) {
       console.error('Admin save placement failed:', error);
-      res.status(500).json({ error: 'Gagal menyimpan penempatan.' });
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan penempatan.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1212,7 +1302,8 @@ app.post(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin toggle placement failed:', error);
-      res.status(500).json({ error: 'Gagal mengubah status penempatan.' });
+      const mapped = mapDatabaseError(error, 'Gagal mengubah status penempatan.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1227,7 +1318,8 @@ app.delete(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin delete placement failed:', error);
-      res.status(500).json({ error: 'Gagal menghapus penempatan.' });
+      const mapped = mapDatabaseError(error, 'Gagal menghapus penempatan.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1240,17 +1332,18 @@ app.post(
     try {
       const body = req.body ?? {};
       const saved = await adminSaveCohort(req.authUser!, {
-        id: typeof body.id === 'string' ? body.id : undefined,
+        id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
         name: String(body.name ?? ''),
         academicYear: String(body.academicYear ?? ''),
         startDate: String(body.startDate ?? ''),
         endDate: String(body.endDate ?? ''),
-        status: body.status === 'arsip' ? 'arsip' : 'aktif',
+        status: body.status ?? 'aktif',
       });
       res.json({ cohort: saved });
     } catch (error) {
       console.error('Admin save cohort failed:', error);
-      res.status(500).json({ error: 'Gagal menyimpan angkatan.' });
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan angkatan.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1265,7 +1358,8 @@ app.post(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin toggle cohort failed:', error);
-      res.status(500).json({ error: 'Gagal mengubah status angkatan.' });
+      const mapped = mapDatabaseError(error, 'Gagal mengubah status angkatan.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1280,7 +1374,8 @@ app.delete(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin delete cohort failed:', error);
-      res.status(500).json({ error: 'Gagal menghapus angkatan.' });
+      const mapped = mapDatabaseError(error, 'Gagal menghapus angkatan.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1365,16 +1460,22 @@ app.post(
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
+      const type = body.type ?? 'nasional';
+      if (type !== 'nasional' && type !== 'kampus' && type !== 'unit') {
+        res.status(400).json({ error: 'Jenis hari libur tidak valid.' });
+        return;
+      }
       const saved = await adminSaveHoliday(req.authUser!, {
-        id: typeof body.id === 'string' ? body.id : undefined,
+        id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
         date: String(body.date ?? ''),
         name: String(body.name ?? ''),
-        type: body.type === 'kampus' || body.type === 'unit' ? body.type : 'nasional',
+        type,
       });
       res.json({ holiday: saved });
     } catch (error) {
       console.error('Admin save holiday failed:', error);
-      res.status(500).json({ error: 'Gagal menyimpan hari libur.' });
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan hari libur.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1389,7 +1490,8 @@ app.delete(
       res.json({ ok: true });
     } catch (error) {
       console.error('Admin delete holiday failed:', error);
-      res.status(500).json({ error: 'Gagal menghapus hari libur.' });
+      const mapped = mapDatabaseError(error, 'Gagal menghapus hari libur.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );
@@ -1397,6 +1499,7 @@ app.delete(
 app.put(
   '/api/admin/settings',
   requireAuth,
+  requireRole('admin'),
   requirePermission('admin-pengaturan'),
   async (req: AuthRequest, res) => {
     try {
@@ -1409,6 +1512,7 @@ app.put(
         maxAttachmentMb: Number(body.maxAttachmentMb ?? 2),
         requireGeofence: Boolean(body.requireGeofence),
         requireDynamicQr: Boolean(body.requireDynamicQr),
+        geofenceRadiusMeters: Number(body.geofenceRadiusMeters),
         breakStart: String(body.breakStart ?? '12:00'),
         breakEnd: String(body.breakEnd ?? '13:00'),
         workRules: Array.isArray(body.workRules)
@@ -1418,7 +1522,8 @@ app.put(
       res.json({ settings: saved });
     } catch (error) {
       console.error('Admin update settings failed:', error);
-      res.status(500).json({ error: 'Gagal menyimpan pengaturan.' });
+      const mapped = mapDatabaseError(error, 'Gagal menyimpan pengaturan.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }
 );

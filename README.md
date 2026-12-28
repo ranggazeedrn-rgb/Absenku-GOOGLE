@@ -34,15 +34,15 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 | Validasi geofence radius lokasi | Verifikasi antrean jurnal & izin | Kelola pengguna, impor CSV & penempatan |
 | Jurnal kegiatan harian + lampiran | Generator QR unit (4 mode masa berlaku) | Peran & hak akses dinamis (RBAC) |
 | Riwayat & kalender kehadiran | Penilaian akhir & progres masa PKL | Laporan kehadiran & ekspor PDF/Excel |
-| Pengajuan izin/sakit & reset sandi email | Rekap kehadiran & ekspor PDF/Excel | Unit kerja, angkatan, hari libur, audit & backup |
+| Pengajuan izin/sakit & reset sandi via Admin | Rekap kehadiran & ekspor PDF/Excel | Unit kerja, angkatan, hari libur, audit & backup |
 
-**Presensi & Geofence.** Pembimbing atau Admin dapat menerbitkan QR unit dalam empat mode — **1 jam**, **berlaku hari ini**, **layar dinamis 45 detik**, atau **permanen**. Mahasiswa memindai QR melalui kamera atau input kode, lalu sistem mencatat waktu WIB dan koordinat dengan validasi radius lokasi (_geofence_, default 100 m) yang dapat dikonfigurasi lewat Pengaturan Sistem.
+**Presensi & Geofence.** Pembimbing atau Admin dapat menerbitkan QR unit dalam empat mode — **1 jam**, **berlaku hari ini**, **layar dinamis 45 detik**, atau **permanen**. Mahasiswa memindai QR melalui kamera atau input kode, lalu sistem mencatat waktu WIB dan koordinat dengan validasi radius lokasi (_geofence_, default 100 m). Admin dapat mengubah radius absensi kampus **20–5000 m** dan mengaktifkan kewajiban geofence lewat Pengaturan Sistem.
 
 **Jurnal & Izin.** Mahasiswa mendokumentasikan kegiatan harian beserta durasi dan lampiran, serta mengajukan izin/sakit. Pengajuan langsung masuk ke antrean verifikasi pembimbing dengan status disetujui, revisi, atau ditolak lengkap dengan catatan peninjau.
 
 **Penilaian PKL.** Nilai akhir dihitung otomatis dari kedisiplinan (25%), sikap (25%), performa kerja (30%), dan laporan akhir (20%), lengkap dengan konversi predikat huruf serta ekspor rekap ke PDF maupun Excel.
 
-**Reset Kata Sandi via Resend Email.** Pengguna dapat memulihkan kata sandi secara mandiri lewat menu _Lupa password?_ di halaman masuk. Sistem mengirimkan kode OTP satu kali pakai (berlaku 15 menit) langsung ke alamat email terdaftar melalui **Resend**, dilengkapi perlindungan cooldown pengiriman ulang dan batas percobaan verifikasi.
+**Reset Kata Sandi via Persetujuan Admin.** Pengguna memilih menu _Lupa password?_ di halaman masuk lalu mengajukan reset dengan email kampus atau NIM. Permintaan masuk ke antrean Admin (disertai notifikasi real-time) untuk ditinjau; setelah disetujui, Admin menerbitkan kode sekali pakai yang berlaku 30 menit dan pengguna mengonfirmasikannya di tab Konfirmasi Kode untuk menetapkan kata sandi baru. Alur ini tidak mengirim email dan tidak memerlukan layanan email eksternal.
 
 ## Tampilan
 
@@ -51,7 +51,7 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 <p align="center">
   <img src="docs/assets/readme/tampilan-login.png" alt="Halaman masuk AbsenKu dengan ilustrasi vektor gedung kampus seamless dan akses demo cepat" width="100%" />
 </p>
-<p align="center"><sub>Halaman masuk AbsenKu — ilustrasi gedung kampus seamless, autentikasi Email/NIM, reset kata sandi OTP, dan akun demo cepat.</sub></p>
+<p align="center"><sub>Halaman masuk AbsenKu — ilustrasi gedung kampus seamless, autentikasi Email/NIM, reset kata sandi via persetujuan Admin, dan akun demo cepat.</sub></p>
 
 ### Antarmuka Peran (Desktop)
 
@@ -111,22 +111,22 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 flowchart LR
   UI["React 19 · Vite 8 · Tailwind CSS 4 · Motion"] -->|"/api/*"| API["Express 4 · Vercel Functions"]
   API --> AUTH["Sesi HMAC-SHA256 & scrypt"]
-  API --> MAIL["Resend Email OTP"]
-  API -->|"Drizzle ORM (16 tabel)"| DB[("PostgreSQL · Neon / Cloud SQL")]
+  API --> ADMIN["Antrean Persetujuan & Kode Reset Admin"]
+  API -->|"Drizzle ORM (18 tabel)"| DB[("PostgreSQL · Neon / Cloud SQL")]
 ```
 
 | Lapisan | Teknologi |
 | :--- | :--- |
 | Antarmuka | React 19, TypeScript 7, Vite 8, Tailwind CSS 4, Motion, Recharts, Lucide |
 | Server | Express 4 (`server.ts` / Vercel Functions), sesi stateless HMAC-SHA256, hash `scrypt` |
-| Email | Resend SDK untuk pengiriman kode OTP pemulihan kata sandi |
-| Data | PostgreSQL (Neon / Cloud SQL), Drizzle ORM, 16 tabel terstruktur |
+| Reset Sandi | Pengajuan dari halaman masuk, persetujuan Admin, kode sekali pakai berlaku 30 menit (tanpa pengiriman email) |
+| Data | PostgreSQL (Neon / Cloud SQL), Drizzle ORM, 18 tabel terstruktur (termasuk `school_schedules` & `daily_uniforms`) |
 | QR & Ekspor | `qrcode`, `jsqr`, `jspdf`, `jspdf-autotable`, `xlsx` |
 | Deploy | Vercel + Neon PostgreSQL |
 
 ## Menjalankan
 
-**Prasyarat:** Node.js 20+, database PostgreSQL (Neon atau Cloud SQL), API key Resend untuk fitur email OTP, dan koneksi internet untuk memuat font.
+**Prasyarat:** Node.js 20+, database PostgreSQL (Neon atau Cloud SQL), dan koneksi internet untuk memuat font.
 
 ```bash
 git clone https://github.com/ranggazeedrn-rgb/Absenku-GOOGLE.git
@@ -140,13 +140,14 @@ Isi variabel yang dibutuhkan di `.env`:
 | Variabel | Wajib | Keterangan |
 | :--- | :---: | :--- |
 | `DATABASE_URL` | Ya* | Connection string Neon/PostgreSQL, sertakan `?sslmode=require` |
-| `SESSION_SECRET` | Produksi | String acak minimal 16 karakter untuk menandatangani token sesi |
-| `RESEND_API_KEY` | Fitur Email | API key Resend server-only untuk mengirim kode OTP reset kata sandi |
-| `RESEND_FROM_EMAIL` | Tidak | Alamat pengirim email Resend (default `AbsenKu UMB <onboarding@resend.dev>`) |
+| `SESSION_SECRET` | Produksi | String acak minimal 32 karakter untuk menandatangani token sesi; development memakai nilai >=16 karakter atau secret acak sementara |
+| `NODE_ENV` | Tidak | `production` mengaktifkan validasi produksi dan menonaktifkan seed demo; default development |
+| `CORS_ALLOWED_ORIGINS` | Tidak | Daftar origin tambahan dipisahkan koma yang diizinkan memanggil `/api/*` |
+| `APP_URL` | Tidak | URL publik aplikasi untuk origin CORS dan tautan mandiri |
 | `VITE_SHOW_DEMO_ACCOUNTS` | Tidak | Set `false` untuk menyembunyikan tombol akun demo di produksi |
 | `PORT` | Tidak | Port server lokal, default `3000` |
 
-<sub>*Alternatif jika menggunakan Cloud SQL: gunakan kombinasi `SQL_HOST`, `SQL_USER` (`SQL_ADMIN_USER`), dan `SQL_DB_NAME`.</sub>
+<sub>*Alternatif jika menggunakan Cloud SQL: gunakan kombinasi `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, dan `SQL_DB_NAME`; drizzle-kit juga menerima `SQL_ADMIN_USER`/`SQL_ADMIN_PASSWORD`.</sub>
 
 Siapkan skema tabel, lalu jalankan aplikasi:
 
@@ -193,10 +194,10 @@ Absenku-GOOGLE/
 │   ├── components/              # Layout navigasi, UI, QR scanner, chart, kalender
 │   ├── context/AppContext.tsx   # State global, autentikasi, dan sinkronisasi data
 │   ├── data/                    # Data seed awal dan struktur default kampus
-│   ├── db/                      # Schema Drizzle (16 tabel), repository, dan koneksi DB
-│   ├── lib/                     # Security HMAC/scrypt, layanan email Resend, dan helper Firebase
+│   ├── db/                      # Schema Drizzle (18 tabel), repository, dan koneksi DB
+│   ├── lib/                     # Security HMAC/scrypt, realtime, dan helper Firebase
 │   ├── middleware/              # Middleware autentikasi dan otorisasi API
-│   ├── utils/                   # Logika absensi, geofence, RBAC, QR unit, email OTP, ekspor
+│   ├── utils/                   # Logika absensi, geofence, RBAC, QR unit, kode reset, ekspor
 │   ├── types/                   # Definisi tipe domain TypeScript
 │   └── index.css                # Token warna, efek clear bubble, dan gaya global
 ├── public/                      # Aset statis dan ikon aplikasi

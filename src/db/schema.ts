@@ -1,6 +1,8 @@
 import {
+  type AnyPgColumn,
   boolean,
   doublePrecision,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -17,36 +19,6 @@ export const roles = pgTable('roles', {
   permissions: jsonb('permissions').$type<string[]>().notNull(),
   isSystem: boolean('is_system').notNull().default(false),
   active: boolean('active').notNull().default(true),
-  createdAt: timestamp('created_at').defaultNow(),
-});
-
-export const users = pgTable('users', {
-  id: text('id').primaryKey(),
-  firebaseUid: text('firebase_uid').unique(),
-  name: text('name').notNull(),
-  email: text('email').notNull().unique(),
-  passwordHash: text('password_hash'),
-  tokenVersion: integer('token_version').notNull().default(1),
-  role: text('role').notNull(), // 'siswa' | 'pembimbing' | 'admin'
-  customRoleId: text('custom_role_id'),
-  permissionOverrides: jsonb('permission_overrides').$type<{
-    grant: string[];
-    revoke: string[];
-  }>(),
-  nis: text('nis'),
-  kelas: text('kelas'),
-  jurusan: text('jurusan'),
-  fakultas: text('fakultas'),
-  jabatan: text('jabatan'),
-  programStudi: text('program_studi'),
-  schoolOrigin: text('school_origin'),
-  studentInfo: text('student_info'),
-  phone: text('phone').notNull(),
-  active: boolean('active').notNull().default(true),
-  cohortId: text('cohort_id'),
-  pembimbingId: text('pembimbing_id'),
-  locationId: text('location_id'),
-  avatarInitials: text('avatar_initials').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -92,16 +64,75 @@ export const dailyUniforms = pgTable('daily_uniforms', {
   notes: text('notes'),
 });
 
-export const placements = pgTable('placements', {
-  id: text('id').primaryKey(),
-  studentId: text('student_id').notNull(),
-  locationId: text('location_id').notNull(),
-  pembimbingId: text('pembimbing_id').notNull(),
-  cohortId: text('cohort_id').notNull(),
-  startDate: text('start_date').notNull(),
-  endDate: text('end_date').notNull(),
-  active: boolean('active').notNull().default(true),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    firebaseUid: text('firebase_uid').unique(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique(),
+    passwordHash: text('password_hash'),
+    tokenVersion: integer('token_version').notNull().default(1),
+    role: text('role').notNull(), // 'siswa' | 'pembimbing' | 'admin'
+    customRoleId: text('custom_role_id').references(() => roles.id, { onDelete: 'set null' }),
+    permissionOverrides: jsonb('permission_overrides').$type<{
+      grant: string[];
+      revoke: string[];
+    }>(),
+    nis: text('nis'),
+    kelas: text('kelas'),
+    jurusan: text('jurusan'),
+    fakultas: text('fakultas'),
+    jabatan: text('jabatan'),
+    programStudi: text('program_studi'),
+    schoolOrigin: text('school_origin'),
+    studentInfo: text('student_info'),
+    phone: text('phone').notNull(),
+    active: boolean('active').notNull().default(true),
+    cohortId: text('cohort_id').references(() => cohorts.id, { onDelete: 'set null' }),
+    pembimbingId: text('pembimbing_id').references((): AnyPgColumn => users.id, {
+      onDelete: 'set null',
+    }),
+    locationId: text('location_id').references(() => workUnits.id, { onDelete: 'set null' }),
+    avatarInitials: text('avatar_initials').notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    index('users_role_idx').on(table.role),
+    index('users_cohort_id_idx').on(table.cohortId),
+    index('users_pembimbing_id_idx').on(table.pembimbingId),
+    index('users_location_id_idx').on(table.locationId),
+  ]
+);
+
+export const placements = pgTable(
+  'placements',
+  {
+    id: text('id').primaryKey(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    locationId: text('location_id')
+      .notNull()
+      .references(() => workUnits.id, { onDelete: 'restrict' }),
+    pembimbingId: text('pembimbing_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    cohortId: text('cohort_id')
+      .notNull()
+      .references(() => cohorts.id, { onDelete: 'restrict' }),
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+    active: boolean('active').notNull().default(true),
+  },
+  (table) => [
+    index('placements_student_id_idx').on(table.studentId),
+    index('placements_pembimbing_id_idx').on(table.pembimbingId),
+    index('placements_location_id_idx').on(table.locationId),
+    index('placements_cohort_id_idx').on(table.cohortId),
+    index('placements_active_idx').on(table.active),
+  ]
+);
 
 export const holidays = pgTable('holidays', {
   id: text('id').primaryKey(),
@@ -114,8 +145,12 @@ export const attendanceRecords = pgTable(
   'attendance_records',
   {
     id: text('id').primaryKey(),
-    studentId: text('student_id').notNull(),
-    locationId: text('location_id').notNull(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    locationId: text('location_id')
+      .notNull()
+      .references(() => workUnits.id, { onDelete: 'restrict' }),
     date: text('date').notNull(),
     status: text('status').notNull(), // 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'alpa'
     checkInTime: text('check_in_time'),
@@ -133,51 +168,84 @@ export const attendanceRecords = pgTable(
   },
   (table) => [
     uniqueIndex('attendance_records_student_id_date_unique').on(table.studentId, table.date),
+    index('attendance_records_date_idx').on(table.date),
+    index('attendance_records_location_id_date_idx').on(table.locationId, table.date),
+    index('attendance_records_status_idx').on(table.status),
   ]
 );
 
-export const journals = pgTable('journals', {
-  id: text('id').primaryKey(),
-  studentId: text('student_id').notNull(),
-  pembimbingId: text('pembimbing_id').notNull(),
-  date: text('date').notNull(),
-  activity: text('activity').notNull(),
-  description: text('description').notNull(),
-  durationMinutes: integer('duration_minutes').notNull(),
-  photoDataUrl: text('photo_data_url'),
-  photoName: text('photo_name'),
-  status: text('status').notNull().default('menunggu'), // 'menunggu' | 'disetujui' | 'revisi'
-  supervisorNote: text('supervisor_note'),
-  createdAt: text('created_at').notNull(),
-  reviewedAt: text('reviewed_at'),
-});
+export const journals = pgTable(
+  'journals',
+  {
+    id: text('id').primaryKey(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    pembimbingId: text('pembimbing_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    date: text('date').notNull(),
+    activity: text('activity').notNull(),
+    description: text('description').notNull(),
+    durationMinutes: integer('duration_minutes').notNull(),
+    photoDataUrl: text('photo_data_url'),
+    photoName: text('photo_name'),
+    status: text('status').notNull().default('menunggu'), // 'menunggu' | 'disetujui' | 'revisi'
+    supervisorNote: text('supervisor_note'),
+    createdAt: text('created_at').notNull(),
+    reviewedAt: text('reviewed_at'),
+  },
+  (table) => [
+    index('journals_student_id_date_idx').on(table.studentId, table.date),
+    index('journals_pembimbing_id_date_idx').on(table.pembimbingId, table.date),
+    index('journals_status_idx').on(table.status),
+  ]
+);
 
-export const leaveRequests = pgTable('leave_requests', {
-  id: text('id').primaryKey(),
-  studentId: text('student_id').notNull(),
-  pembimbingId: text('pembimbing_id').notNull(),
-  type: text('type').notNull(), // 'izin' | 'sakit'
-  startDate: text('start_date').notNull(),
-  endDate: text('end_date').notNull(),
-  reason: text('reason').notNull(),
-  attachmentName: text('attachment_name'),
-  attachmentSizeBytes: integer('attachment_size_bytes'),
-  attachmentPreviewUrl: text('attachment_preview_url'),
-  status: text('status').notNull().default('menunggu'), // 'menunggu' | 'disetujui' | 'ditolak' | 'dibatalkan'
-  supervisorNote: text('supervisor_note'),
-  createdAt: text('created_at').notNull(),
-  reviewedAt: text('reviewed_at'),
-});
+export const leaveRequests = pgTable(
+  'leave_requests',
+  {
+    id: text('id').primaryKey(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    pembimbingId: text('pembimbing_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    type: text('type').notNull(), // 'izin' | 'sakit'
+    startDate: text('start_date').notNull(),
+    endDate: text('end_date').notNull(),
+    reason: text('reason').notNull(),
+    attachmentName: text('attachment_name'),
+    attachmentSizeBytes: integer('attachment_size_bytes'),
+    attachmentPreviewUrl: text('attachment_preview_url'),
+    status: text('status').notNull().default('menunggu'), // 'menunggu' | 'disetujui' | 'ditolak' | 'dibatalkan'
+    supervisorNote: text('supervisor_note'),
+    createdAt: text('created_at').notNull(),
+    reviewedAt: text('reviewed_at'),
+  },
+  (table) => [
+    index('leave_requests_status_idx').on(table.status),
+    index('leave_requests_student_id_status_idx').on(table.studentId, table.status),
+    index('leave_requests_pembimbing_id_status_idx').on(table.pembimbingId, table.status),
+  ]
+);
 
-export const notifications = pgTable('notifications', {
-  id: text('id').primaryKey(),
-  userId: text('user_id').notNull(),
-  title: text('title').notNull(),
-  message: text('message').notNull(),
-  category: text('category').notNull(), // 'absensi' | 'jurnal' | 'izin' | 'sistem'
-  createdAt: text('created_at').notNull(),
-  read: boolean('read').notNull().default(false),
-});
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    message: text('message').notNull(),
+    category: text('category').notNull(), // 'absensi' | 'jurnal' | 'izin' | 'sistem'
+    createdAt: text('created_at').notNull(),
+    read: boolean('read').notNull().default(false),
+  },
+  (table) => [index('notifications_user_id_read_idx').on(table.userId, table.read)]
+);
 
 export const auditLogs = pgTable('audit_logs', {
   id: text('id').primaryKey(),
@@ -198,63 +266,100 @@ export const appSettings = pgTable('app_settings', {
   maxAttachmentMb: integer('max_attachment_mb').notNull().default(2),
   requireGeofence: boolean('require_geofence').notNull().default(false),
   requireDynamicQr: boolean('require_dynamic_qr').notNull().default(false),
+  geofenceRadiusMeters: integer('geofence_radius_meters').notNull().default(100),
   breakStart: text('break_start').notNull().default('12:00'),
   breakEnd: text('break_end').notNull().default('13:00'),
   workRules: jsonb('work_rules').$type<string[]>().notNull().default([]),
 });
 
-export const pklEvaluations = pgTable('pkl_evaluations', {
-  id: text('id').primaryKey(),
-  studentId: text('student_id').notNull().unique(),
-  pembimbingId: text('pembimbing_id').notNull(),
-  cohortId: text('cohort_id'),
-  disciplineScore: integer('discipline_score').notNull(),
-  attitudeScore: integer('attitude_score').notNull(),
-  performanceScore: integer('performance_score').notNull(),
-  reportScore: integer('report_score').notNull(),
-  finalScore: doublePrecision('final_score').notNull(),
-  grade: text('grade').notNull(),
-  notes: text('notes'),
-  status: text('status').notNull().default('draft'), // 'draft' | 'final'
-  updatedAt: text('updated_at').notNull(),
-});
+export const pklEvaluations = pgTable(
+  'pkl_evaluations',
+  {
+    id: text('id').primaryKey(),
+    studentId: text('student_id')
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    pembimbingId: text('pembimbing_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    cohortId: text('cohort_id').references(() => cohorts.id, { onDelete: 'set null' }),
+    disciplineScore: integer('discipline_score').notNull(),
+    attitudeScore: integer('attitude_score').notNull(),
+    performanceScore: integer('performance_score').notNull(),
+    reportScore: integer('report_score').notNull(),
+    finalScore: doublePrecision('final_score').notNull(),
+    grade: text('grade').notNull(),
+    notes: text('notes'),
+    status: text('status').notNull().default('draft'), // 'draft' | 'final'
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('pkl_evaluations_pembimbing_id_idx').on(table.pembimbingId),
+    index('pkl_evaluations_cohort_id_idx').on(table.cohortId),
+  ]
+);
 
-export const fileAttachments = pgTable('file_attachments', {
-  id: text('id').primaryKey(),
-  ownerUserId: text('owner_user_id').notNull(),
-  category: text('category').notNull(), // 'journal' | 'leave'
-  fileName: text('file_name').notNull(),
-  mimeType: text('mime_type').notNull(),
-  sizeBytes: integer('size_bytes').notNull(),
-  dataBase64: text('data_base64').notNull(),
-  createdAt: text('created_at').notNull(),
-});
+export const fileAttachments = pgTable(
+  'file_attachments',
+  {
+    id: text('id').primaryKey(),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: text('category').notNull(), // 'journal' | 'leave'
+    fileName: text('file_name').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    dataBase64: text('data_base64').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('file_attachments_owner_user_id_idx').on(table.ownerUserId)]
+);
 
-export const passwordResetRequests = pgTable('password_reset_requests', {
-  id: text('id').primaryKey(),
-  userId: text('user_id').notNull(),
-  email: text('email').notNull(),
-  tokenHash: text('token_hash'),
-  status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'completed' | 'rejected'
-  expiresAt: text('expires_at'),
-  createdAt: text('created_at').notNull(),
-  resolvedBy: text('resolved_by'),
-  resolvedAt: text('resolved_at'),
-});
+export const passwordResetRequests = pgTable(
+  'password_reset_requests',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    tokenHash: text('token_hash'),
+    status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'completed' | 'rejected'
+    expiresAt: text('expires_at'),
+    createdAt: text('created_at').notNull(),
+    resolvedBy: text('resolved_by').references(() => users.id, { onDelete: 'set null' }),
+    resolvedAt: text('resolved_at'),
+  },
+  (table) => [
+    index('password_reset_requests_user_id_status_idx').on(table.userId, table.status),
+    index('password_reset_requests_status_idx').on(table.status),
+  ]
+);
 
-export const unitQrTokens = pgTable('unit_qr_tokens', {
-  id: text('id').primaryKey(),
-  workUnitId: text('work_unit_id')
-    .notNull()
-    .references(() => workUnits.id, { onDelete: 'cascade' }),
-  token: text('token').notNull().unique(),
-  label: text('label').notNull(),
-  durationMode: text('duration_mode').notNull(), // '1_hour' | 'today' | 'dynamic_45s' | 'permanent'
-  expiresAt: text('expires_at'),
-  isActive: boolean('is_active').notNull().default(true),
-  createdById: text('created_by_id').notNull(),
-  createdByName: text('created_by_name').notNull(),
-  createdByRole: text('created_by_role').notNull(), // 'admin' | 'pembimbing'
-  revokedByName: text('revoked_by_name'),
-  createdAt: timestamp('created_at').defaultNow(),
-});
+export const unitQrTokens = pgTable(
+  'unit_qr_tokens',
+  {
+    id: text('id').primaryKey(),
+    workUnitId: text('work_unit_id')
+      .notNull()
+      .references(() => workUnits.id, { onDelete: 'cascade' }),
+    token: text('token').notNull().unique(),
+    label: text('label').notNull(),
+    durationMode: text('duration_mode').notNull(), // '1_hour' | 'today' | 'dynamic_45s' | 'permanent'
+    expiresAt: text('expires_at'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdById: text('created_by_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdByName: text('created_by_name').notNull(),
+    createdByRole: text('created_by_role').notNull(), // 'admin' | 'pembimbing'
+    revokedByName: text('revoked_by_name'),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    index('unit_qr_tokens_work_unit_id_idx').on(table.workUnitId),
+    index('unit_qr_tokens_created_by_id_idx').on(table.createdById),
+  ]
+);

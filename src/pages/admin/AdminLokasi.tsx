@@ -37,7 +37,7 @@ export function AdminLokasi({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { locations, saveLocation, toggleLocationActive, deleteLocation } = useApp();
+  const { locations, settings, saveLocation, toggleLocationActive, deleteLocation } = useApp();
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'aktif' | 'nonaktif'>('all');
   const [page, setPage] = useState(1);
@@ -124,7 +124,7 @@ export function AdminLokasi({
       barcodeCode: barcodeCode.trim().toUpperCase(),
       lat: existing?.lat ?? -7.3308,
       lng: existing?.lng ?? 108.2236,
-      radiusMeters: existing?.radiusMeters ?? 100,
+      radiusMeters: existing?.radiusMeters ?? settings.geofenceRadiusMeters,
       workStart,
       workEnd,
       toleranceMinutes: Number(tolerance) || 15,

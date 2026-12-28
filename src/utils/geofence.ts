@@ -29,7 +29,10 @@ export function evaluateGeofence(
   targetLng: number,
   radiusMeters: number
 ): GeofenceCheckResult {
-  const safeRadius = Math.max(10, Math.round(radiusMeters || 100));
+  if (!Number.isFinite(radiusMeters) || radiusMeters <= 0) {
+    throw new RangeError('Radius geofence harus berupa angka positif.');
+  }
+  const safeRadius = Math.max(10, Math.round(radiusMeters));
   const distanceMeters = calculateDistanceMeters(userLat, userLng, targetLat, targetLng);
   return {
     withinRadius: distanceMeters <= safeRadius,

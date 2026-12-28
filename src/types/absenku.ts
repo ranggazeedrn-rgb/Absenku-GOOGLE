@@ -277,6 +277,7 @@ export interface AppSettings {
   maxAttachmentMb: number;
   requireGeofence?: boolean;
   requireDynamicQr?: boolean;
+  geofenceRadiusMeters: number;
   breakStart: string;
   breakEnd: string;
   workRules: string[];

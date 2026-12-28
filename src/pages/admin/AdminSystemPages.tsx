@@ -142,7 +142,12 @@ export function AdminPengaturan({
 }) {
   const { settings, updateSettings, dailyUniforms, updateDailyUniforms } = useApp();
   const [allowManual, setAllowManual] = useState(settings.allowManualAttendance);
+  const [requireGeofence, setRequireGeofence] = useState(Boolean(settings.requireGeofence));
   const [requireDynamicQr, setRequireDynamicQr] = useState(Boolean(settings.requireDynamicQr));
+  const [geofenceRadiusMeters, setGeofenceRadiusMeters] = useState(
+    String(settings.geofenceRadiusMeters)
+  );
+  const [radiusError, setRadiusError] = useState('');
   const [workStart, setWorkStart] = useState(settings.defaultWorkStart);
   const [workEnd, setWorkEnd] = useState(settings.defaultWorkEnd);
   const [tolerance, setTolerance] = useState(String(settings.defaultToleranceMinutes));
@@ -157,6 +162,12 @@ export function AdminPengaturan({
     setUniformDrafts(dailyUniforms.map((uniform) => ({ ...uniform })));
   }, [dailyUniforms]);
 
+  useEffect(() => {
+    setRequireGeofence(Boolean(settings.requireGeofence));
+    setGeofenceRadiusMeters(String(settings.geofenceRadiusMeters));
+    setRadiusError('');
+  }, [settings]);
+
   const updateUniformDraft = (dayOfWeek: number, value: string) => {
     setUniformDrafts((prev) =>
       prev.map((draft) => (draft.dayOfWeek === dayOfWeek ? { ...draft, uniform: value } : draft))
@@ -165,6 +176,16 @@ export function AdminPengaturan({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedRadius = Number(geofenceRadiusMeters);
+    if (
+      !Number.isInteger(parsedRadius) ||
+      parsedRadius < 20 ||
+      parsedRadius > 5000
+    ) {
+      setRadiusError('Radius absensi harus bilangan bulat antara 20 dan 5000 meter.');
+      return;
+    }
+    setRadiusError('');
     const workRules = workRulesText
       .split('\n')
       .map((rule) => rule.trim())
@@ -172,7 +193,9 @@ export function AdminPengaturan({
     void updateSettings({
       ...settings,
       allowManualAttendance: allowManual,
+      requireGeofence,
       requireDynamicQr,
+      geofenceRadiusMeters: parsedRadius,
       defaultWorkStart: workStart,
       defaultWorkEnd: workEnd,
       defaultToleranceMinutes: Number(tolerance) || 15,
@@ -235,6 +258,33 @@ export function AdminPengaturan({
           <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
+                Wajib Verifikasi Geofence Kampus
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Jika aktif, presensi masuk dan pulang hanya diterima ketika lokasi GPS berada dalam radius absensi kampus.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={requireGeofence}
+              aria-label="Toggle wajib verifikasi geofence"
+              onClick={() => setRequireGeofence((v) => !v)}
+              className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-brand-600 ${
+                requireGeofence ? 'bg-brand-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-xs transition-transform ${
+                  requireGeofence ? 'translate-x-7' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
                 Wajib QR Dinamis Layar Kios (Anti Titip Absen)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -257,6 +307,37 @@ export function AdminPengaturan({
                 }`}
               />
             </button>
+          </div>
+
+          <div className="pb-4 border-b border-slate-100 space-y-1.5">
+            <label htmlFor="set-radius" className="block text-xs font-semibold text-slate-700">
+              Radius Absensi (meter)
+            </label>
+            <input
+              id="set-radius"
+              type="number"
+              min={20}
+              max={5000}
+              step={1}
+              required
+              inputMode="numeric"
+              value={geofenceRadiusMeters}
+              onChange={(e) => {
+                setGeofenceRadiusMeters(e.target.value);
+                if (radiusError) setRadiusError('');
+              }}
+              aria-describedby="set-radius-help"
+              aria-invalid={Boolean(radiusError)}
+              className="w-full sm:max-w-xs min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm tabular-nums"
+            />
+            <p id="set-radius-help" className="text-[11px] text-slate-500">
+              Batas jarak GPS untuk verifikasi check-in dan check-out seluruh unit kerja kampus (20–5000 meter).
+            </p>
+            {radiusError && (
+              <p role="alert" className="text-xs text-rose-600">
+                {radiusError}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

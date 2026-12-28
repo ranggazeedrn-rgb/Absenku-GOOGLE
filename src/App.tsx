@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Loader2, ShieldAlert } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext.js';
 import { ToastContainer } from './components/ui/ToastContainer.js';
@@ -9,42 +9,131 @@ import { DesktopSidebar } from './components/layout/DesktopSidebar.js';
 import { FloatingNav, type NavTabId } from './components/layout/FloatingNav.js';
 import { TopHeader } from './components/layout/TopHeader.js';
 import { countPendingVerifications } from './utils/attendanceLogic.js';
-import { pathToRouteId, routeIdToPath } from './utils/routing.js';
+import { locationToRouteId, pathToRouteId, routeIdToPath, LOGIN_HASH } from './utils/routing.js';
 import type { PermissionKey } from './types/absenku.js';
 
 import { LoginPage } from './pages/LoginPage.js';
 import { NotificationsSheet } from './pages/shared/NotificationsSheet.js';
-import { ProfileView } from './pages/shared/ProfileView.js';
 
-import { SiswaBeranda } from './pages/siswa/SiswaBeranda.js';
-import { AbsenSheet } from './pages/siswa/AbsenSheet.js';
-import { SiswaJurnal } from './pages/siswa/SiswaJurnal.js';
-import { SiswaRiwayat } from './pages/siswa/SiswaRiwayat.js';
-import { SiswaIzin } from './pages/siswa/SiswaIzin.js';
+// Heavy routes are code-split so initial login/beranda loads stay lean.
+const ProfileView = lazy(() =>
+  import('./pages/shared/ProfileView.js').then((m) => ({ default: m.ProfileView }))
+);
+const SiswaBeranda = lazy(() =>
+  import('./pages/siswa/SiswaBeranda.js').then((m) => ({ default: m.SiswaBeranda }))
+);
+const AbsenSheet = lazy(() =>
+  import('./pages/siswa/AbsenSheet.js').then((m) => ({ default: m.AbsenSheet }))
+);
+const SiswaJurnal = lazy(() =>
+  import('./pages/siswa/SiswaJurnal.js').then((m) => ({ default: m.SiswaJurnal }))
+);
+const SiswaRiwayat = lazy(() =>
+  import('./pages/siswa/SiswaRiwayat.js').then((m) => ({ default: m.SiswaRiwayat }))
+);
+const SiswaIzin = lazy(() =>
+  import('./pages/siswa/SiswaIzin.js').then((m) => ({ default: m.SiswaIzin }))
+);
 
-import { PembimbingBeranda } from './pages/pembimbing/PembimbingBeranda.js';
-import { PembimbingSiswa } from './pages/pembimbing/PembimbingSiswa.js';
-import { PembimbingVerifikasi } from './pages/pembimbing/PembimbingVerifikasi.js';
-import { PembimbingQrAbsensi } from './pages/pembimbing/PembimbingQrAbsensi.js';
-import { PembimbingRekap } from './pages/pembimbing/PembimbingRekap.js';
+const PembimbingBeranda = lazy(() =>
+  import('./pages/pembimbing/PembimbingBeranda.js').then((m) => ({
+    default: m.PembimbingBeranda,
+  }))
+);
+const PembimbingSiswa = lazy(() =>
+  import('./pages/pembimbing/PembimbingSiswa.js').then((m) => ({
+    default: m.PembimbingSiswa,
+  }))
+);
+const PembimbingVerifikasi = lazy(() =>
+  import('./pages/pembimbing/PembimbingVerifikasi.js').then((m) => ({
+    default: m.PembimbingVerifikasi,
+  }))
+);
+const PembimbingQrAbsensi = lazy(() =>
+  import('./pages/pembimbing/PembimbingQrAbsensi.js').then((m) => ({
+    default: m.PembimbingQrAbsensi,
+  }))
+);
+const PembimbingRekap = lazy(() =>
+  import('./pages/pembimbing/PembimbingRekap.js').then((m) => ({
+    default: m.PembimbingRekap,
+  }))
+);
 
-import { AdminDasbor } from './pages/admin/AdminDasbor.js';
-import { AdminPengguna } from './pages/admin/AdminPengguna.js';
-import { AdminLokasi } from './pages/admin/AdminLokasi.js';
-import { AdminLaporan } from './pages/admin/AdminLaporan.js';
-import { AdminPeran } from './pages/admin/AdminPeran.js';
-import { AdminJadwalSeragam } from './pages/admin/AdminJadwalSeragam.js';
-import {
-  AdminAngkatan,
-  AdminHariLibur,
-  AdminPenempatan,
-} from './pages/admin/AdminMasterPages.js';
-import {
-  AdminAuditLog,
-  AdminBackup,
-  AdminMoreSheet,
-  AdminPengaturan,
-} from './pages/admin/AdminSystemPages.js';
+const AdminDasbor = lazy(() =>
+  import('./pages/admin/AdminDasbor.js').then((m) => ({ default: m.AdminDasbor }))
+);
+const AdminPengguna = lazy(() =>
+  import('./pages/admin/AdminPengguna.js').then((m) => ({ default: m.AdminPengguna }))
+);
+const AdminLokasi = lazy(() =>
+  import('./pages/admin/AdminLokasi.js').then((m) => ({ default: m.AdminLokasi }))
+);
+const AdminLaporan = lazy(() =>
+  import('./pages/admin/AdminLaporan.js').then((m) => ({ default: m.AdminLaporan }))
+);
+const AdminPeran = lazy(() =>
+  import('./pages/admin/AdminPeran.js').then((m) => ({ default: m.AdminPeran }))
+);
+const AdminJadwalSeragam = lazy(() =>
+  import('./pages/admin/AdminJadwalSeragam.js').then((m) => ({
+    default: m.AdminJadwalSeragam,
+  }))
+);
+const AdminPenempatan = lazy(() =>
+  import('./pages/admin/AdminMasterPages.js').then((m) => ({
+    default: m.AdminPenempatan,
+  }))
+);
+const AdminAngkatan = lazy(() =>
+  import('./pages/admin/AdminMasterPages.js').then((m) => ({
+    default: m.AdminAngkatan,
+  }))
+);
+const AdminHariLibur = lazy(() =>
+  import('./pages/admin/AdminMasterPages.js').then((m) => ({
+    default: m.AdminHariLibur,
+  }))
+);
+const AdminAuditLog = lazy(() =>
+  import('./pages/admin/AdminSystemPages.js').then((m) => ({
+    default: m.AdminAuditLog,
+  }))
+);
+const AdminBackup = lazy(() =>
+  import('./pages/admin/AdminSystemPages.js').then((m) => ({
+    default: m.AdminBackup,
+  }))
+);
+const AdminMoreSheet = lazy(() =>
+  import('./pages/admin/AdminSystemPages.js').then((m) => ({
+    default: m.AdminMoreSheet,
+  }))
+);
+const AdminPengaturan = lazy(() =>
+  import('./pages/admin/AdminSystemPages.js').then((m) => ({
+    default: m.AdminPengaturan,
+  }))
+);
+
+function PageLoading() {
+  return (
+    <div className="min-h-dvh flex items-center justify-center" role="status" aria-live="polite">
+      <Loader2 className="w-6 h-6 animate-spin text-brand-600" aria-hidden="true" />
+      <span className="sr-only">Memuat halaman...</span>
+    </div>
+  );
+}
+
+function BootstrapSplash() {
+  return (
+    <div className="min-h-dvh flex flex-col items-center justify-center bg-slate-50 text-slate-700 gap-3">
+      <Loader2 className="w-8 h-8 animate-spin text-brand-600" aria-hidden="true" />
+      <p className="text-sm font-medium">Memuat sesi Anda...</p>
+    </div>
+  );
+}
 
 function getFirstAllowedRoute(
   role: 'siswa' | 'pembimbing' | 'admin',
@@ -103,75 +192,124 @@ function AppShell() {
     leaves,
     effectivePermissions,
     hasPermission,
+    isBootstrapping,
+    bootstrapError,
+    retryBootstrap,
+    logout,
   } = useApp();
 
   const [activeRoute, setActiveRoute] = useState<string>(() => {
     if (typeof window !== 'undefined') {
-      return pathToRouteId(window.location.pathname) ?? 'siswa-beranda';
+      return locationToRouteId(window.location.hash, window.location.pathname) ?? 'siswa-beranda';
     }
     return 'siswa-beranda';
   });
-  const [absenSheetOpen, setAbsenSheetOpen] = useState(false);
   const [adminMoreOpen, setAdminMoreOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
-  const navigateTo = useCallback((routeId: string, replace = false) => {
-    setActiveRoute(routeId);
-    if (typeof window !== 'undefined') {
-      const targetPath = routeIdToPath(routeId);
-      if (window.location.pathname !== targetPath) {
-        if (replace) {
-          window.history.replaceState({ routeId }, '', targetPath);
-        } else {
-          window.history.pushState({ routeId }, '', targetPath);
-        }
-      }
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-    }
+  const buildHashUrl = useCallback((targetPath: string) => {
+    if (typeof window === 'undefined') return targetPath;
+    const pathname = window.location.pathname;
+    const normalizedPathname = pathname.replace(/\/+$/, '') || '/';
+    const isLegacyPath =
+      normalizedPathname === '/login' || pathToRouteId(pathname) !== null;
+    const basePathname = isLegacyPath ? '/' : pathname;
+    return `${basePathname}${window.location.search}${targetPath}`;
   }, []);
+
+  const navigateTo = useCallback(
+    (routeId: string, replace = false) => {
+      setActiveRoute(routeId);
+      if (typeof window !== 'undefined') {
+        const targetPath = routeIdToPath(routeId);
+        const targetUrl = buildHashUrl(targetPath);
+        if (window.location.hash !== targetPath || window.location.pathname !== new URL(targetUrl, window.location.origin).pathname) {
+          if (replace) {
+            window.history.replaceState({ routeId }, '', targetUrl);
+          } else {
+            window.history.pushState({ routeId }, '', targetUrl);
+          }
+        }
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
+    },
+    [buildHashUrl]
+  );
 
   // Resolve initial URL or redirect to login whenever role/user changes
   useEffect(() => {
+    if (typeof window === 'undefined') return;
     if (!currentUser) {
-      if (typeof window !== 'undefined') {
-        const normalized = window.location.pathname.replace(/\/+$/, '') || '/';
-        if (normalized !== '/login') {
-          window.history.replaceState(null, '', '/login');
+      if (!isBootstrapping && !bootstrapError) {
+        const targetUrl = buildHashUrl(LOGIN_HASH);
+        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        if (window.location.hash !== LOGIN_HASH || currentUrl !== targetUrl) {
+          window.history.replaceState({ routeId: 'login' }, '', targetUrl);
         }
       }
       return;
     }
 
-    const fromPath =
-      typeof window !== 'undefined' ? pathToRouteId(window.location.pathname) : null;
-    if (fromPath && isRouteAllowedForUser(fromPath, currentUser.role, hasPermission)) {
-      navigateTo(fromPath, true);
+    const fromLocation = locationToRouteId(window.location.hash, window.location.pathname);
+    if (
+      fromLocation &&
+      fromLocation !== 'login' &&
+      isRouteAllowedForUser(fromLocation, currentUser.role, hasPermission)
+    ) {
+      navigateTo(fromLocation, true);
     } else {
       navigateTo(getFirstAllowedRoute(currentUser.role, hasPermission), true);
     }
-  }, [currentUser?.id, currentUser?.role, currentUser?.customRoleId]);
+  }, [
+    bootstrapError,
+    buildHashUrl,
+    currentUser?.id,
+    currentUser?.role,
+    currentUser?.customRoleId,
+    hasPermission,
+    isBootstrapping,
+    navigateTo,
+  ]);
 
-  // Listen to browser Back/Forward buttons
+  // Listen to browser Back/Forward buttons and manual hash edits
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handlePopState = () => {
+    const handleLocationChange = () => {
       if (!currentUser) {
-        const normalized = window.location.pathname.replace(/\/+$/, '') || '/';
-        if (normalized !== '/login') {
-          window.history.replaceState(null, '', '/login');
+        if (!isBootstrapping && !bootstrapError) {
+          if (window.location.hash !== LOGIN_HASH) {
+            window.history.replaceState({ routeId: 'login' }, '', buildHashUrl(LOGIN_HASH));
+          }
         }
         return;
       }
-      const parsed = pathToRouteId(window.location.pathname);
-      if (parsed && isRouteAllowedForUser(parsed, currentUser.role, hasPermission)) {
+      const parsed = locationToRouteId(window.location.hash, window.location.pathname);
+      if (
+        parsed &&
+        parsed !== 'login' &&
+        isRouteAllowedForUser(parsed, currentUser.role, hasPermission)
+      ) {
         setActiveRoute(parsed);
       } else {
-        setActiveRoute(getFirstAllowedRoute(currentUser.role, hasPermission));
+        navigateTo(getFirstAllowedRoute(currentUser.role, hasPermission), true);
       }
     };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [currentUser, currentUser?.id, currentUser?.role, hasPermission]);
+    window.addEventListener('popstate', handleLocationChange);
+    window.addEventListener('hashchange', handleLocationChange);
+    return () => {
+      window.removeEventListener('popstate', handleLocationChange);
+      window.removeEventListener('hashchange', handleLocationChange);
+    };
+  }, [
+    bootstrapError,
+    buildHashUrl,
+    currentUser,
+    currentUser?.id,
+    currentUser?.role,
+    hasPermission,
+    isBootstrapping,
+    navigateTo,
+  ]);
 
   const pendingForSupervisor = useMemo(() => {
     if (currentUser?.role !== 'pembimbing' || !hasPermission('pembimbing-verifikasi')) return 0;
@@ -192,6 +330,39 @@ function AppShell() {
   );
 
   if (!currentUser) {
+    if (isBootstrapping) {
+      return <BootstrapSplash />;
+    }
+    if (bootstrapError) {
+      return (
+        <div className="min-h-dvh flex flex-col items-center justify-center bg-slate-50 px-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-xs border border-rose-200 p-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3">
+              <ShieldAlert className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h1 className="text-base font-bold text-slate-900">Gagal Memuat Data Aplikasi</h1>
+            <p className="text-sm text-slate-600 mt-1">{bootstrapError}</p>
+            <div className="mt-4 flex flex-col sm:flex-row gap-2 justify-center">
+              <button
+                type="button"
+                onClick={() => void retryBootstrap()}
+                className="min-h-[48px] px-5 rounded-xl bg-brand-600 text-white text-sm font-semibold hover:bg-brand-700 transition-colors"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="min-h-[48px] px-5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50 transition-colors"
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+          <ToastContainer />
+        </div>
+      );
+    }
     return (
       <>
         <LoginPage />
@@ -203,6 +374,11 @@ function AppShell() {
   const openProfile = () => navigateTo(`${currentUser.role}-profil`);
   const openNotifications = () => setNotifOpen(true);
   const fallbackRoute = getFirstAllowedRoute(currentUser.role, hasPermission);
+  const effectiveRoute = activeRoute === 'siswa-absen' ? 'siswa-beranda' : activeRoute;
+  const absenSheetOpen =
+    currentUser.role === 'siswa' &&
+    activeRoute === 'siswa-absen' &&
+    hasPermission('siswa-absen');
 
   const renderRestrictedView = (menuLabel: string) => (
     <div className="min-h-dvh pb-floating-nav">
@@ -225,14 +401,14 @@ function AppShell() {
   );
 
   const renderMainContent = () => {
-    switch (activeRoute) {
+    switch (effectiveRoute) {
       // Siswa routes
       case 'siswa-beranda':
         return hasPermission('siswa-beranda') ? (
           <SiswaBeranda
             onOpenNotifications={openNotifications}
             onOpenProfile={openProfile}
-            onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
+            onOpenAbsenSheet={() => navigateTo('siswa-absen')}
           />
         ) : (
           renderRestrictedView('Beranda')
@@ -432,36 +608,42 @@ function AppShell() {
       <DesktopSidebar
         role={currentUser.role}
         permissions={effectivePermissions}
-        activeRoute={activeRoute}
+        activeRoute={effectiveRoute}
         pendingVerificationCount={pendingForSupervisor}
         onSelectRoute={(route) => navigateTo(route)}
-        onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
+        onOpenAbsenSheet={() => navigateTo('siswa-absen')}
       />
 
       <div className="lg:pl-[260px] min-w-0">
-        <PageTransition routeKey={activeRoute}>{renderMainContent()}</PageTransition>
+        <PageTransition routeKey={effectiveRoute}>
+          <Suspense fallback={<PageLoading />}>{renderMainContent()}</Suspense>
+        </PageTransition>
       </div>
 
       <FloatingNav
         role={currentUser.role}
         permissions={effectivePermissions}
-        activeTab={activeRoute}
+        activeTab={effectiveRoute as NavTabId}
         pendingVerificationCount={pendingForSupervisor}
         onSelectTab={(tab: NavTabId) => navigateTo(tab)}
-        onOpenAbsenSheet={() => setAbsenSheetOpen(true)}
+        onOpenAbsenSheet={() => navigateTo('siswa-absen')}
         onOpenAdminMoreSheet={() => setAdminMoreOpen(true)}
       />
 
-      {currentUser.role === 'siswa' && hasPermission('siswa-absen') && (
-        <AbsenSheet open={absenSheetOpen} onClose={() => setAbsenSheetOpen(false)} />
+      {absenSheetOpen && (
+        <Suspense fallback={null}>
+          <AbsenSheet open onClose={() => navigateTo('siswa-beranda', true)} />
+        </Suspense>
       )}
 
-      {(currentUser.role === 'admin' || hasAnyAdminMoreAccess) && (
-        <AdminMoreSheet
-          open={adminMoreOpen}
-          onClose={() => setAdminMoreOpen(false)}
-          onSelectSubpage={(page) => navigateTo(page)}
-        />
+      {(currentUser.role === 'admin' || hasAnyAdminMoreAccess) && adminMoreOpen && (
+        <Suspense fallback={null}>
+          <AdminMoreSheet
+            open
+            onClose={() => setAdminMoreOpen(false)}
+            onSelectSubpage={(page) => navigateTo(page)}
+          />
+        </Suspense>
       )}
 
       <NotificationsSheet open={notifOpen} onClose={() => setNotifOpen(false)} />

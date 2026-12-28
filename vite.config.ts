@@ -33,6 +33,22 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/jspdf') || id.includes('/jspdf-autotable')) return 'jspdf';
+            if (id.includes('/xlsx')) return 'xlsx';
+            if (id.includes('/recharts')) return 'recharts';
+            if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'firebase';
+            if (id.includes('/motion/') || id.includes('/framer-motion/')) return 'motion';
+            if (id.includes('/qrcode') || id.includes('/jsqr')) return 'qr-scanner';
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

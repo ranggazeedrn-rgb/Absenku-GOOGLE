@@ -386,7 +386,7 @@ app.post(
         String(req.params.id),
         action
       );
-      res.json(result);
+      res.json({ ok: true, ...result });
     } catch (error) {
       console.error('Admin resolve password reset failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal memproses permintaan reset kata sandi.');
@@ -931,7 +931,7 @@ app.post('/api/leaves/:id/cancel', requireAuth, async (req: AuthRequest, res) =>
       targetUserIds: [cancelled.studentId, cancelled.pembimbingId],
       timestampMs: Date.now(),
     });
-    res.json({ ok: true });
+    res.json({ ok: true, leave: cancelled });
   } catch (error) {
     console.error('Cancel leave failed:', error);
     res.status(400).json({
@@ -1072,8 +1072,8 @@ app.post(
   requirePermission('admin-pengguna', 'action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
-      await adminToggleUserActive(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const user = await adminToggleUserActive(req.authUser!, String(req.params.id));
+      res.json({ ok: true, user });
     } catch (error) {
       console.error('Admin toggle user failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal mengubah status pengguna.');
@@ -1088,8 +1088,8 @@ app.delete(
   requirePermission('admin-pengguna', 'action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
-      await adminDeleteUser(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const deletedId = await adminDeleteUser(req.authUser!, String(req.params.id));
+      res.json({ ok: true, id: deletedId ?? String(req.params.id) });
     } catch (error) {
       console.error('Admin delete user failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal menghapus pengguna.');
@@ -1188,8 +1188,8 @@ app.delete(
   requirePermission('admin-peran', 'action.manage_roles'),
   async (req: AuthRequest, res) => {
     try {
-      await adminDeleteRole(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const deletedId = await adminDeleteRole(req.authUser!, String(req.params.id));
+      res.json({ ok: true, id: deletedId ?? String(req.params.id) });
     } catch (error) {
       console.error('Admin delete role failed:', error);
       res.status(400).json({
@@ -1240,8 +1240,8 @@ app.post(
   requirePermission('admin-lokasi'),
   async (req: AuthRequest, res) => {
     try {
-      await adminToggleLocationActive(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const location = await adminToggleLocationActive(req.authUser!, String(req.params.id));
+      res.json({ ok: true, location });
     } catch (error) {
       console.error('Admin toggle location failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal mengubah status unit kerja.');
@@ -1256,8 +1256,8 @@ app.delete(
   requirePermission('admin-lokasi'),
   async (req: AuthRequest, res) => {
     try {
-      await adminDeleteLocation(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const deletedId = await adminDeleteLocation(req.authUser!, String(req.params.id));
+      res.json({ ok: true, id: deletedId ?? String(req.params.id) });
     } catch (error) {
       console.error('Admin delete location failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal menghapus unit kerja.');
@@ -1298,8 +1298,8 @@ app.post(
   requirePermission('admin-penempatan'),
   async (req: AuthRequest, res) => {
     try {
-      await adminTogglePlacementActive(String(req.params.id));
-      res.json({ ok: true });
+      const placement = await adminTogglePlacementActive(String(req.params.id));
+      res.json({ ok: true, placement });
     } catch (error) {
       console.error('Admin toggle placement failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal mengubah status penempatan.');
@@ -1314,8 +1314,8 @@ app.delete(
   requirePermission('admin-penempatan'),
   async (req: AuthRequest, res) => {
     try {
-      await adminDeletePlacement(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const deletedId = await adminDeletePlacement(req.authUser!, String(req.params.id));
+      res.json({ ok: true, id: deletedId ?? String(req.params.id) });
     } catch (error) {
       console.error('Admin delete placement failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal menghapus penempatan.');
@@ -1354,8 +1354,8 @@ app.post(
   requirePermission('admin-angkatan'),
   async (req: AuthRequest, res) => {
     try {
-      await adminToggleCohortStatus(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const cohort = await adminToggleCohortStatus(req.authUser!, String(req.params.id));
+      res.json({ ok: true, cohort });
     } catch (error) {
       console.error('Admin toggle cohort failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal mengubah status angkatan.');
@@ -1370,8 +1370,8 @@ app.delete(
   requirePermission('admin-angkatan'),
   async (req: AuthRequest, res) => {
     try {
-      await adminDeleteCohort(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const deletedId = await adminDeleteCohort(req.authUser!, String(req.params.id));
+      res.json({ ok: true, id: deletedId ?? String(req.params.id) });
     } catch (error) {
       console.error('Admin delete cohort failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal menghapus angkatan.');
@@ -1416,8 +1416,8 @@ app.delete(
   requirePermission('admin-angkatan'),
   async (req: AuthRequest, res) => {
     try {
-      await adminDeleteSchoolSchedule(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const deletedId = await adminDeleteSchoolSchedule(req.authUser!, String(req.params.id));
+      res.json({ ok: true, id: deletedId ?? String(req.params.id) });
     } catch (error) {
       console.error('Admin delete school schedule failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal menghapus jadwal PKL per sekolah.');
@@ -1486,8 +1486,8 @@ app.delete(
   requirePermission('admin-libur'),
   async (req: AuthRequest, res) => {
     try {
-      await adminDeleteHoliday(req.authUser!, String(req.params.id));
-      res.json({ ok: true });
+      const deletedId = await adminDeleteHoliday(req.authUser!, String(req.params.id));
+      res.json({ ok: true, id: deletedId ?? String(req.params.id) });
     } catch (error) {
       console.error('Admin delete holiday failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal menghapus hari libur.');

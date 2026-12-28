@@ -36,7 +36,7 @@ import {
   type SynchronizedWibTime,
 } from '../utils/clockSync.js';
 import type { RealtimeAppEvent } from '../lib/realtime.js';
-import { INITIAL_ROLES, resolveEffectivePermissions } from '../utils/rbac.js';
+import { INITIAL_ROLES, getDefaultRoleIdForBase, resolveEffectivePermissions } from '../utils/rbac.js';
 import { findNewlyArrivedPendingResets } from '../utils/passwordResetTimer.js';
 import {
   attachResetAudioUnlock,
@@ -44,6 +44,57 @@ import {
   playResetAlertChime,
   setResetSoundEnabled,
 } from '../utils/resetSound.js';
+
+const AUTH_TOKEN_STORAGE_KEY = 'absenku.auth.token';
+
+function readStoredToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const stored = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    return stored && stored.trim() ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistAuthToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) {
+      window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Storage may be unavailable in private/locked-down browsing contexts.
+  }
+}
+
+function upsertRecord<T extends { id: string }>(items: T[], record: T): T[] {
+  let found = false;
+  const next = items.map((item) => {
+    if (item.id === record.id) {
+      found = true;
+      return record;
+    }
+    return item;
+  });
+  return found ? next : [record, ...next];
+}
+
+function enumerateIsoDates(startDate: string, endDate: string): string[] {
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const startMs = Date.UTC(sy, sm - 1, sd);
+  const endMs = Date.UTC(ey, em - 1, ed);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return [];
+  const count = Math.min(367, Math.floor((endMs - startMs) / 86_400_000) + 1);
+  const dates: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    dates.push(new Date(startMs + i * 86_400_000).toISOString().slice(0, 10));
+  }
+  return dates;
+}
 
 export interface KioskQrData {
   unit: PklLocation;
@@ -88,6 +139,8 @@ interface BootstrapPayload {
   settings: AppSettings;
 }
 
+type BootstrapDomain = 'journals' | 'leaves' | 'attendance' | 'users' | 'all';
+
 interface AppContextValue {
   todayIso: string;
   currentUser: User | null;
@@ -111,6 +164,9 @@ interface AppContextValue {
   settings: AppSettings;
   toasts: ToastItem[];
   isSyncing: boolean;
+  isBootstrapping: boolean;
+  bootstrapError: string | null;
+  retryBootstrap: () => Promise<void>;
   latestRealtimeReset: PasswordResetRequestItem | null;
   recentResetIds: string[];
   resetSoundEnabled: boolean;
@@ -290,10 +346,18 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const tokenRef = useRef<string | null>(null);
+  const tokenRef = useRef<string | null>(readStoredToken());
+  const currentUserRef = useRef<User | null>(null);
+  const usersRef = useRef<User[]>([]);
+  const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
+  const bootstrapAbortRef = useRef<AbortController | null>(null);
 
   const [todayIso, setTodayIso] = useState(() => getWibTimeParts().dateIso);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(() =>
+    Boolean(tokenRef.current)
+  );
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [roles, setRoles] = useState<CustomRole[]>(INITIAL_ROLES);
   const [users, setUsers] = useState<User[]>([]);
   const [locations, setLocations] = useState<PklLocation[]>([]);
@@ -336,6 +400,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [clockOffsetMs, setClockOffsetMs] = useState(() => getClockOffset());
   const [isClockSynchronized, setIsClockSynchronized] = useState(() => isClockSynced());
 
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+    usersRef.current = users;
+  }, [currentUser, users]);
+
   const resyncClock = useCallback(async () => {
     try {
       const res = await syncClockWithServer();
@@ -373,7 +442,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [effectivePermissions]
   );
 
-  const getAuthToken = useCallback(() => tokenRef.current, []);
+  const getAuthToken = useCallback(() => {
+    if (!tokenRef.current) {
+      tokenRef.current = readStoredToken();
+    }
+    return tokenRef.current;
+  }, []);
 
   const triggerRealtimeResetAlert = useCallback((incoming: PasswordResetRequestItem[]) => {
     if (incoming.length === 0) return;
@@ -415,6 +489,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         hasHydratedResetsRef.current = true;
       }
 
+      setBootstrapError(null);
+      setIsBootstrapping(false);
       setTodayIso(data.todayIso);
       setCurrentUser(data.currentUser);
       if (Array.isArray(data.roles) && data.roles.length > 0) {
@@ -437,6 +513,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSettings(data.settings);
     },
     [triggerRealtimeResetAlert]
+  );
+
+  const applyBootstrapSlices = useCallback(
+    (data: BootstrapPayload, domains: Set<BootstrapDomain>) => {
+      if (domains.has('all')) {
+        applyBootstrap(data);
+        return;
+      }
+      if (domains.has('users')) {
+        if (data.currentUser) setCurrentUser(data.currentUser);
+        if (Array.isArray(data.users)) setUsers(data.users);
+        if (Array.isArray(data.roles) && data.roles.length > 0) setRoles(data.roles);
+      }
+      if (domains.has('attendance') && Array.isArray(data.attendance)) {
+        setAttendance(data.attendance);
+      }
+      if (domains.has('journals') && Array.isArray(data.journals)) {
+        setJournals(data.journals);
+      }
+      if (domains.has('leaves') && Array.isArray(data.leaves)) {
+        setLeaves(data.leaves);
+      }
+    },
+    [applyBootstrap]
   );
 
   const dismissToast = useCallback((id: string) => {
@@ -468,6 +568,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearSessionState = useCallback(() => {
     tokenRef.current = null;
+    persistAuthToken(null);
+    bootstrapAbortRef.current?.abort();
+    bootstrapAbortRef.current = null;
+    bootstrapInFlightRef.current = null;
+    setIsBootstrapping(false);
+    setBootstrapError(null);
+    setIsSyncing(false);
     hasHydratedResetsRef.current = false;
     knownPendingResetIdsRef.current = new Set();
     setLatestRealtimeReset(null);
@@ -475,6 +582,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCurrentUser(null);
     setRoles(INITIAL_ROLES);
     setUsers([]);
+    setLocations([]);
+    setCohorts([]);
+    setSchoolSchedules([]);
+    setDailyUniforms([]);
+    setPlacements([]);
+    setHolidays([]);
+    setSettings(INITIAL_SETTINGS);
     setAttendance([]);
     setJournals([]);
     setLeaves([]);
@@ -482,12 +596,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPasswordResetRequests([]);
     setNotifications([]);
     setAuditLogs([]);
-    setPlacements([]);
     void logOutFirebase().catch(() => {});
   }, []);
 
   const apiFetch = useCallback(
     async <T,>(url: string, init: RequestInit = {}): Promise<T> => {
+      if (!tokenRef.current) {
+        tokenRef.current = readStoredToken();
+      }
       const headers = new Headers(init.headers);
       if (tokenRef.current) {
         headers.set('Authorization', `Bearer ${tokenRef.current}`);
@@ -508,7 +624,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           (typeof parsed['error'] === 'string' && parsed['error']) ||
           (typeof parsed['message'] === 'string' && parsed['message']) ||
           'Terjadi kesalahan pada server.';
-        if (response.status === 401 && !url.startsWith('/api/auth/login')) {
+        const isAuthAttempt =
+          url.startsWith('/api/auth/login') ||
+          url.startsWith('/api/auth/password-reset/');
+        if (response.status === 401 && !isAuthAttempt) {
           const hadSession = Boolean(tokenRef.current);
           clearSessionState();
           if (hadSession) {
@@ -522,23 +641,89 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [clearSessionState, showToast]
   );
 
-  const refreshBootstrap = useCallback(async () => {
-    if (!tokenRef.current) return;
-    setIsSyncing(true);
-    try {
-      const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
-      applyBootstrap(data);
-    } catch (err) {
-      if (tokenRef.current) {
-        showToast(
-          err instanceof Error ? err.message : 'Gagal menyegarkan data dari server.',
-          'error'
-        );
+  const runBootstrap = useCallback(
+    async (mode: 'startup' | 'refresh' = 'refresh') => {
+      const activeToken = tokenRef.current ?? readStoredToken();
+      if (!activeToken) {
+        if (mode === 'startup') {
+          setIsBootstrapping(false);
+          setBootstrapError(null);
+        }
+        return;
       }
-    } finally {
-      setIsSyncing(false);
+      tokenRef.current = activeToken;
+      if (bootstrapInFlightRef.current) {
+        return bootstrapInFlightRef.current;
+      }
+      if (mode === 'startup') {
+        setIsBootstrapping(true);
+        setBootstrapError(null);
+      } else {
+        setIsSyncing(true);
+      }
+      const controller = new AbortController();
+      bootstrapAbortRef.current = controller;
+      let timedOut = false;
+      const timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 15000);
+      const task = (async () => {
+        try {
+          const data = await apiFetch<BootstrapPayload>('/api/bootstrap', {
+            signal: controller.signal,
+          });
+          if (tokenRef.current !== activeToken) return;
+          applyBootstrap(data);
+          setBootstrapError(null);
+        } catch (err) {
+          if (tokenRef.current !== activeToken) return;
+          const isAbort =
+            (err instanceof DOMException || err instanceof Error) && err.name === 'AbortError';
+          if (isAbort && !timedOut) return;
+          const message = timedOut
+            ? 'Waktu koneksi habis saat memuat data aplikasi. Periksa koneksi lalu coba lagi.'
+            : err instanceof Error
+            ? err.message
+            : 'Gagal memuat data aplikasi dari server.';
+          if (mode === 'startup') {
+            setBootstrapError(message);
+          } else {
+            showToast(message, 'error');
+          }
+        } finally {
+          window.clearTimeout(timeoutId);
+          if (bootstrapAbortRef.current === controller) {
+            bootstrapAbortRef.current = null;
+            bootstrapInFlightRef.current = null;
+          }
+          if (tokenRef.current === activeToken) {
+            setIsBootstrapping(false);
+            setIsSyncing(false);
+          }
+        }
+      })();
+      bootstrapInFlightRef.current = task;
+      return task;
+    },
+    [apiFetch, applyBootstrap, showToast]
+  );
+
+  const refreshBootstrap = useCallback(async () => {
+    await runBootstrap('refresh');
+  }, [runBootstrap]);
+
+  const retryBootstrap = useCallback(async () => {
+    await runBootstrap('startup');
+  }, [runBootstrap]);
+
+  useEffect(() => {
+    if (tokenRef.current) {
+      void runBootstrap('startup');
+    } else {
+      setIsBootstrapping(false);
     }
-  }, [apiFetch, applyBootstrap, showToast]);
+  }, [runBootstrap]);
 
   const recordAuditLog = useCallback(
     async (_action: string, _target: string, _detail: string) => {
@@ -557,8 +742,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             body: JSON.stringify({ identifier, password }),
           }
         );
+        bootstrapAbortRef.current?.abort();
+        bootstrapAbortRef.current = null;
+        bootstrapInFlightRef.current = null;
         tokenRef.current = res.token;
+        persistAuthToken(res.token);
         applyBootstrap(res.bootstrap);
+        setBootstrapError(null);
+        setIsBootstrapping(false);
         void resyncClock();
         return { ok: true };
       } catch (err) {
@@ -691,14 +882,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [apiFetch, showToast]
   );
 
+  const applyApprovedLeaveAttendance = useCallback((leave: LeaveRequest) => {
+    if (leave.status !== 'disetujui') return;
+    const student = usersRef.current.find((u) => u.id === leave.studentId);
+    const locationId =
+      student?.locationId ??
+      (currentUserRef.current?.id === leave.studentId
+        ? currentUserRef.current.locationId
+        : undefined);
+    if (!locationId) return;
+    const dates = enumerateIsoDates(leave.startDate, leave.endDate);
+    if (dates.length === 0) return;
+    setAttendance((prev) => {
+      const existingDates = new Set(
+        prev
+          .filter(
+            (a) =>
+              a.studentId === leave.studentId &&
+              a.date >= leave.startDate &&
+              a.date <= leave.endDate
+          )
+          .map((a) => a.date)
+      );
+      const additions: AttendanceRecord[] = dates
+        .filter((date) => !existingDates.has(date))
+        .map((date) => ({
+          id: `att-leave-${leave.id}-${date}`,
+          studentId: leave.studentId,
+          locationId,
+          date,
+          status: leave.type,
+        }));
+      return additions.length > 0 ? [...prev, ...additions] : prev;
+    });
+  }, []);
+
   const cancelLeave = useCallback(
     async (leaveId: string) => {
       try {
-        await apiFetch(`/api/leaves/${encodeURIComponent(leaveId)}/cancel`, {
-          method: 'POST',
-        });
+        const res = await apiFetch<{ ok: boolean; leave?: LeaveRequest }>(
+          `/api/leaves/${encodeURIComponent(leaveId)}/cancel`,
+          { method: 'POST' }
+        );
         setLeaves((prev) =>
-          prev.map((l) => (l.id === leaveId ? { ...l, status: 'dibatalkan' } : l))
+          res.leave
+            ? upsertRecord(prev, res.leave)
+            : prev.map((l) => (l.id === leaveId ? { ...l, status: 'dibatalkan' } : l))
         );
         showToast('Pengajuan izin dibatalkan.', 'info');
       } catch (err) {
@@ -751,7 +980,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             body: JSON.stringify(options ?? {}),
           }
         );
-        await refreshBootstrap();
         const count = res.count ?? 0;
         if (count > 0) {
           showToast(`Pengingat presensi berhasil dikirim ke ${count} mahasiswa.`, 'success');
@@ -765,17 +993,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, count: 0, error: msg };
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const reviewJournal = useCallback(
     async (journalId: string, decision: 'disetujui' | 'revisi', note?: string) => {
       try {
-        await apiFetch(`/api/journals/${encodeURIComponent(journalId)}/review`, {
-          method: 'POST',
-          body: JSON.stringify({ decision, note }),
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; journal: JournalEntry }>(
+          `/api/journals/${encodeURIComponent(journalId)}/review`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ decision, note }),
+          }
+        );
+        setJournals((prev) =>
+          res.journal ? upsertRecord(prev, res.journal) : prev
+        );
         showToast(
           decision === 'disetujui'
             ? 'Jurnal mahasiswa berhasil disetujui.'
@@ -785,17 +1018,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal memverifikasi jurnal.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const reviewLeave = useCallback(
     async (leaveId: string, decision: 'disetujui' | 'ditolak', note?: string) => {
       try {
-        await apiFetch(`/api/leaves/${encodeURIComponent(leaveId)}/review`, {
-          method: 'POST',
-          body: JSON.stringify({ decision, note }),
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; leave: LeaveRequest }>(
+          `/api/leaves/${encodeURIComponent(leaveId)}/review`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ decision, note }),
+          }
+        );
+        if (res.leave) {
+          setLeaves((prev) => upsertRecord(prev, res.leave));
+          applyApprovedLeaveAttendance(res.leave);
+        }
         showToast(
           decision === 'disetujui'
             ? 'Pengajuan izin disetujui.'
@@ -805,17 +1044,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal memverifikasi izin.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, applyApprovedLeaveAttendance, showToast]
   );
 
   const saveUser: AppContextValue['saveUser'] = useCallback(
     async (input) => {
       try {
-        await apiFetch('/api/admin/users', {
+        const res = await apiFetch<{ user: User }>('/api/admin/users', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        await refreshBootstrap();
+        if (res.user) {
+          setUsers((prev) => upsertRecord(prev, res.user));
+          setCurrentUser((prev) => (prev && prev.id === res.user.id ? res.user : prev));
+        }
         showToast(
           input.id ? 'Data pengguna berhasil diperbarui.' : 'Pengguna baru berhasil ditambahkan.'
         );
@@ -826,7 +1068,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: message };
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const importUsersBatch: AppContextValue['importUsersBatch'] = useCallback(
@@ -836,23 +1078,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           method: 'POST',
           body: JSON.stringify({ rows }),
         });
-        await refreshBootstrap();
+        setUsers((prev) =>
+          res.users.reduce((acc, user) => upsertRecord(acc, user), prev)
+        );
         showToast(`${res.users.length} pengguna berhasil diimpor.`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal mengimpor pengguna.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const toggleUserActive = useCallback(
     async (userId: string) => {
       try {
         const target = users.find((u) => u.id === userId);
-        await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/toggle`, {
-          method: 'POST',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; user: User | null }>(
+          `/api/admin/users/${encodeURIComponent(userId)}/toggle`,
+          { method: 'POST' }
+        );
+        if (res.user) {
+          setUsers((prev) => upsertRecord(prev, res.user!));
+          setCurrentUser((prev) => (prev && prev.id === res.user!.id ? res.user! : prev));
+        }
         if (target) {
           showToast(
             `${target.name} ${target.active ? 'dinonaktifkan' : 'diaktifkan'}.`,
@@ -863,36 +1111,70 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal mengubah status.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast, users]
+    [apiFetch, showToast, users]
   );
 
   const deleteUser = useCallback(
     async (userId: string) => {
       try {
         const target = users.find((u) => u.id === userId);
-        await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
-          method: 'DELETE',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; id?: string }>(
+          `/api/admin/users/${encodeURIComponent(userId)}`,
+          { method: 'DELETE' }
+        );
+        const removedId = res.id ?? userId;
+        setUsers((prev) =>
+          prev
+            .filter((u) => u.id !== removedId)
+            .map((u) =>
+              u.pembimbingId === removedId ? { ...u, pembimbingId: undefined } : u
+            )
+        );
+        setPlacements((prev) =>
+          prev.filter((p) => p.studentId !== removedId && p.pembimbingId !== removedId)
+        );
+        setAttendance((prev) => prev.filter((a) => a.studentId !== removedId));
+        setJournals((prev) =>
+          prev.filter((j) => j.studentId !== removedId && j.pembimbingId !== removedId)
+        );
+        setLeaves((prev) =>
+          prev.filter((l) => l.studentId !== removedId && l.pembimbingId !== removedId)
+        );
+        setEvaluations((prev) =>
+          prev.filter((ev) => ev.studentId !== removedId && ev.pembimbingId !== removedId)
+        );
+        setNotifications((prev) => prev.filter((n) => n.userId !== removedId));
+        setPasswordResetRequests((prev) =>
+          prev.filter((r) => r.userId !== removedId)
+        );
+        if (currentUserRef.current?.id === removedId) {
+          clearSessionState();
+        }
         if (target) showToast(`Pengguna ${target.name} dihapus.`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menghapus pengguna.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast, users]
+    [apiFetch, clearSessionState, showToast, users]
   );
 
   const resolvePasswordReset: AppContextValue['resolvePasswordReset'] = useCallback(
     async (requestId, action) => {
       try {
-        const res = await apiFetch<{ ok: boolean; oneTimeCode?: string }>(
+        const res = await apiFetch<{
+          ok: boolean;
+          request?: PasswordResetRequestItem;
+          oneTimeCode?: string;
+        }>(
           `/api/admin/password-resets/${encodeURIComponent(requestId)}/resolve`,
           {
             method: 'POST',
             body: JSON.stringify({ action }),
           }
         );
-        await refreshBootstrap();
+        if (res.request) {
+          setPasswordResetRequests((prev) => upsertRecord(prev, res.request!));
+        }
         if (action === 'approve') {
           showToast('Permintaan reset disetujui. Kode sekali pakai telah dihasilkan.');
         } else {
@@ -905,17 +1187,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: msg };
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const saveLocation: AppContextValue['saveLocation'] = useCallback(
     async (input) => {
       try {
-        await apiFetch('/api/admin/locations', {
+        const res = await apiFetch<{ location: PklLocation }>('/api/admin/locations', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        await refreshBootstrap();
+        if (res.location) {
+          setLocations((prev) => upsertRecord(prev, res.location));
+        }
         showToast(
           input.id
             ? 'Unit kerja kampus berhasil diperbarui.'
@@ -925,95 +1209,129 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan unit kerja.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const toggleLocationActive = useCallback(
     async (locId: string) => {
       try {
         const target = locations.find((l) => l.id === locId);
-        await apiFetch(`/api/admin/locations/${encodeURIComponent(locId)}/toggle`, {
-          method: 'POST',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; location: PklLocation | null }>(
+          `/api/admin/locations/${encodeURIComponent(locId)}/toggle`,
+          { method: 'POST' }
+        );
+        if (res.location) {
+          setLocations((prev) => upsertRecord(prev, res.location!));
+        }
         if (target) showToast(`Unit kerja ${target.name} diperbarui.`, 'info');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal mengubah status unit kerja.', 'error');
       }
     },
-    [apiFetch, locations, refreshBootstrap, showToast]
+    [apiFetch, locations, showToast]
   );
 
   const deleteLocation = useCallback(
     async (locId: string) => {
       try {
         const target = locations.find((l) => l.id === locId);
-        await apiFetch(`/api/admin/locations/${encodeURIComponent(locId)}`, {
-          method: 'DELETE',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; id?: string }>(
+          `/api/admin/locations/${encodeURIComponent(locId)}`,
+          { method: 'DELETE' }
+        );
+        const removedId = res.id ?? locId;
+        setLocations((prev) => prev.filter((l) => l.id !== removedId));
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.locationId === removedId ? { ...u, locationId: undefined } : u
+          )
+        );
+        setCurrentUser((prev) =>
+          prev && prev.locationId === removedId ? { ...prev, locationId: undefined } : prev
+        );
         if (target) showToast(`Unit kerja ${target.name} dihapus.`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menghapus unit kerja.', 'error');
       }
     },
-    [apiFetch, locations, refreshBootstrap, showToast]
+    [apiFetch, locations, showToast]
   );
 
   const savePlacement: AppContextValue['savePlacement'] = useCallback(
     async (input) => {
       try {
-        await apiFetch('/api/admin/placements', {
+        const res = await apiFetch<{ placement: Placement }>('/api/admin/placements', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        await refreshBootstrap();
+        if (res.placement) {
+          const placement = res.placement;
+          setPlacements((prev) => upsertRecord(prev, placement));
+          const applyToUser = (u: User): User =>
+            u.id === placement.studentId
+              ? {
+                  ...u,
+                  locationId: placement.locationId,
+                  pembimbingId: placement.pembimbingId,
+                  cohortId: placement.cohortId,
+                }
+              : u;
+          setUsers((prev) => prev.map(applyToUser));
+          setCurrentUser((prev) => (prev ? applyToUser(prev) : prev));
+        }
         showToast('Data penempatan unit kerja berhasil disimpan.');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan penempatan.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const togglePlacementActive = useCallback(
     async (plcId: string) => {
       try {
-        await apiFetch(`/api/admin/placements/${encodeURIComponent(plcId)}/toggle`, {
-          method: 'POST',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; placement: Placement | null }>(
+          `/api/admin/placements/${encodeURIComponent(plcId)}/toggle`,
+          { method: 'POST' }
+        );
+        if (res.placement) {
+          setPlacements((prev) => upsertRecord(prev, res.placement!));
+        }
         showToast('Status penempatan diperbarui.', 'info');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal memperbarui penempatan.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const deletePlacement = useCallback(
     async (plcId: string) => {
       try {
-        await apiFetch(`/api/admin/placements/${encodeURIComponent(plcId)}`, {
-          method: 'DELETE',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; id?: string }>(
+          `/api/admin/placements/${encodeURIComponent(plcId)}`,
+          { method: 'DELETE' }
+        );
+        const removedId = res.id ?? plcId;
+        setPlacements((prev) => prev.filter((p) => p.id !== removedId));
         showToast('Penempatan dihapus.');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menghapus penempatan.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const saveCohort: AppContextValue['saveCohort'] = useCallback(
     async (input) => {
       try {
-        await apiFetch('/api/admin/cohorts', {
+        const res = await apiFetch<{ cohort: Cohort }>('/api/admin/cohorts', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        await refreshBootstrap();
+        if (res.cohort) {
+          setCohorts((prev) => upsertRecord(prev, res.cohort));
+        }
         showToast(
           input.id ? 'Angkatan berhasil diperbarui.' : 'Angkatan baru berhasil ditambahkan.'
         );
@@ -1021,48 +1339,66 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan angkatan.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const toggleCohortStatus = useCallback(
     async (cohId: string) => {
       try {
-        await apiFetch(`/api/admin/cohorts/${encodeURIComponent(cohId)}/toggle`, {
-          method: 'POST',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; cohort: Cohort | null }>(
+          `/api/admin/cohorts/${encodeURIComponent(cohId)}/toggle`,
+          { method: 'POST' }
+        );
+        if (res.cohort) {
+          setCohorts((prev) => upsertRecord(prev, res.cohort!));
+        }
         showToast('Status angkatan diperbarui.', 'info');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal mengubah status angkatan.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const deleteCohort = useCallback(
     async (cohId: string) => {
       try {
         const target = cohorts.find((c) => c.id === cohId);
-        await apiFetch(`/api/admin/cohorts/${encodeURIComponent(cohId)}`, {
-          method: 'DELETE',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; id?: string }>(
+          `/api/admin/cohorts/${encodeURIComponent(cohId)}`,
+          { method: 'DELETE' }
+        );
+        const removedId = res.id ?? cohId;
+        setCohorts((prev) => prev.filter((c) => c.id !== removedId));
+        setUsers((prev) =>
+          prev.map((u) => (u.cohortId === removedId ? { ...u, cohortId: undefined } : u))
+        );
+        setCurrentUser((prev) =>
+          prev && prev.cohortId === removedId ? { ...prev, cohortId: undefined } : prev
+        );
+        setEvaluations((prev) =>
+          prev.map((ev) =>
+            ev.cohortId === removedId ? { ...ev, cohortId: undefined } : ev
+          )
+        );
         if (target) showToast(`Angkatan ${target.name} dihapus.`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menghapus angkatan.', 'error');
       }
     },
-    [apiFetch, cohorts, refreshBootstrap, showToast]
+    [apiFetch, cohorts, showToast]
   );
 
   const saveSchoolSchedule: AppContextValue['saveSchoolSchedule'] = useCallback(
     async (input) => {
       try {
-        await apiFetch('/api/admin/school-schedules', {
+        const res = await apiFetch<{ schedule: SchoolSchedule }>('/api/admin/school-schedules', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        await refreshBootstrap();
+        if (res.schedule) {
+          setSchoolSchedules((prev) => upsertRecord(prev, res.schedule));
+        }
         showToast(
           input.id
             ? `Jadwal PKL ${input.schoolName} berhasil diperbarui.`
@@ -1072,49 +1408,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan jadwal PKL.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const deleteSchoolSchedule = useCallback(
     async (scheduleId: string) => {
       try {
         const target = schoolSchedules.find((s) => s.id === scheduleId);
-        await apiFetch(`/api/admin/school-schedules/${encodeURIComponent(scheduleId)}`, {
-          method: 'DELETE',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; id?: string }>(
+          `/api/admin/school-schedules/${encodeURIComponent(scheduleId)}`,
+          { method: 'DELETE' }
+        );
+        const removedId = res.id ?? scheduleId;
+        setSchoolSchedules((prev) => prev.filter((s) => s.id !== removedId));
         if (target) showToast(`Jadwal PKL ${target.schoolName} dihapus.`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menghapus jadwal PKL.', 'error');
       }
     },
-    [apiFetch, schoolSchedules, refreshBootstrap, showToast]
+    [apiFetch, schoolSchedules, showToast]
   );
 
   const updateDailyUniforms: AppContextValue['updateDailyUniforms'] = useCallback(
     async (items) => {
       try {
-        await apiFetch('/api/admin/daily-uniforms', {
-          method: 'PUT',
-          body: JSON.stringify({ items }),
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ dailyUniforms: DailyUniform[] }>(
+          '/api/admin/daily-uniforms',
+          {
+            method: 'PUT',
+            body: JSON.stringify({ items }),
+          }
+        );
+        if (Array.isArray(res.dailyUniforms)) {
+          setDailyUniforms(res.dailyUniforms);
+        }
         showToast('Ketentuan seragam harian berhasil disimpan.');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan seragam harian.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const saveHoliday: AppContextValue['saveHoliday'] = useCallback(
     async (input) => {
       try {
-        await apiFetch('/api/admin/holidays', {
+        const res = await apiFetch<{ holiday: Holiday }>('/api/admin/holidays', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        await refreshBootstrap();
+        if (res.holiday) {
+          setHolidays((prev) => upsertRecord(prev, res.holiday));
+        }
         showToast(
           input.id ? 'Hari libur berhasil diperbarui.' : 'Hari libur berhasil ditambahkan.'
         );
@@ -1122,48 +1467,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan hari libur.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const deleteHoliday = useCallback(
     async (holId: string) => {
       try {
-        await apiFetch(`/api/admin/holidays/${encodeURIComponent(holId)}`, {
-          method: 'DELETE',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; id?: string }>(
+          `/api/admin/holidays/${encodeURIComponent(holId)}`,
+          { method: 'DELETE' }
+        );
+        const removedId = res.id ?? holId;
+        setHolidays((prev) => prev.filter((h) => h.id !== removedId));
         showToast('Hari libur dihapus.');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menghapus hari libur.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const updateSettings = useCallback(
     async (next: AppSettings) => {
       try {
-        await apiFetch('/api/admin/settings', {
+        const res = await apiFetch<{ settings: AppSettings }>('/api/admin/settings', {
           method: 'PUT',
           body: JSON.stringify(next),
         });
-        await refreshBootstrap();
+        if (res.settings) {
+          setSettings(res.settings);
+          setLocations((prev) =>
+            prev.map((loc) => ({
+              ...loc,
+              radiusMeters: res.settings.geofenceRadiusMeters,
+            }))
+          );
+        }
         showToast('Pengaturan sistem berhasil disimpan.');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const saveRole: AppContextValue['saveRole'] = useCallback(
     async (input) => {
       try {
-        await apiFetch('/api/admin/roles', {
+        const res = await apiFetch<{ role: CustomRole }>('/api/admin/roles', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        await refreshBootstrap();
+        if (res.role) {
+          setRoles((prev) => upsertRecord(prev, res.role));
+        }
         showToast(
           input.id
             ? `Peran "${input.name}" berhasil diperbarui.`
@@ -1175,17 +1532,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const toggleRoleActive = useCallback(
     async (roleId: string) => {
       try {
         const target = roles.find((r) => r.id === roleId);
-        await apiFetch(`/api/admin/roles/${encodeURIComponent(roleId)}/toggle`, {
-          method: 'POST',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok?: boolean; role: CustomRole }>(
+          `/api/admin/roles/${encodeURIComponent(roleId)}/toggle`,
+          { method: 'POST' }
+        );
+        if (res.role) {
+          setRoles((prev) => upsertRecord(prev, res.role));
+        }
         if (target) {
           showToast(
             `Peran ${target.name} ${target.active ? 'dinonaktifkan' : 'diaktifkan'}.`,
@@ -1196,33 +1556,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(err instanceof Error ? err.message : 'Gagal mengubah status peran.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, roles, showToast]
+    [apiFetch, roles, showToast]
   );
 
   const deleteRole = useCallback(
     async (roleId: string) => {
       try {
         const target = roles.find((r) => r.id === roleId);
-        await apiFetch(`/api/admin/roles/${encodeURIComponent(roleId)}`, {
-          method: 'DELETE',
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ ok: boolean; id?: string }>(
+          `/api/admin/roles/${encodeURIComponent(roleId)}`,
+          { method: 'DELETE' }
+        );
+        const removedId = res.id ?? roleId;
+        const fallbackRoleId = target
+          ? getDefaultRoleIdForBase(target.baseRole)
+          : undefined;
+        setRoles((prev) => prev.filter((r) => r.id !== removedId));
+        if (fallbackRoleId) {
+          setUsers((prev) =>
+            prev.map((u) =>
+              u.customRoleId === removedId ? { ...u, customRoleId: fallbackRoleId } : u
+            )
+          );
+          setCurrentUser((prev) =>
+            prev && prev.customRoleId === removedId
+              ? { ...prev, customRoleId: fallbackRoleId }
+              : prev
+          );
+        }
         if (target) showToast(`Peran "${target.name}" dihapus.`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menghapus peran.', 'error');
       }
     },
-    [apiFetch, refreshBootstrap, roles, showToast]
+    [apiFetch, roles, showToast]
   );
 
   const updateUserAccess: AppContextValue['updateUserAccess'] = useCallback(
     async (userId, input) => {
       try {
-        await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/access`, {
-          method: 'PUT',
-          body: JSON.stringify(input),
-        });
-        await refreshBootstrap();
+        const res = await apiFetch<{ user: User }>(
+          `/api/admin/users/${encodeURIComponent(userId)}/access`,
+          {
+            method: 'PUT',
+            body: JSON.stringify(input),
+          }
+        );
+        if (res.user) {
+          setUsers((prev) => upsertRecord(prev, res.user));
+          setCurrentUser((prev) => (prev && prev.id === res.user.id ? res.user : prev));
+        }
         showToast('Hak akses pengguna berhasil diperbarui.');
         return true;
       } catch (err) {
@@ -1233,7 +1616,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [apiFetch, refreshBootstrap, showToast]
+    [apiFetch, showToast]
   );
 
   const uploadAttachment: AppContextValue['uploadAttachment'] = useCallback(
@@ -1351,10 +1734,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let isCancelled = false;
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshInFlight = false;
+    let refreshQueued = false;
+    let reconnectAttempt = 0;
+    const pendingDomains = new Set<BootstrapDomain>();
 
-    const connectSSE = async () => {
+    function scheduleSliceRefresh(domains: BootstrapDomain[]) {
+      domains.forEach((domain) => pendingDomains.add(domain));
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        void flushSliceRefresh();
+      }, 350);
+    }
+
+    async function flushSliceRefresh() {
+      if (isCancelled || pendingDomains.size === 0) return;
+      if (refreshInFlight) {
+        refreshQueued = true;
+        return;
+      }
+      const domains = new Set(pendingDomains);
+      pendingDomains.clear();
+      refreshInFlight = true;
+      try {
+        const data = await apiFetch<BootstrapPayload>('/api/bootstrap');
+        if (!isCancelled && tokenRef.current) {
+          applyBootstrapSlices(data, domains);
+        }
+      } catch {
+        // Transient refresh failures are retried by later events or manual refresh.
+      } finally {
+        refreshInFlight = false;
+        if (!isCancelled && refreshQueued) {
+          refreshQueued = false;
+          scheduleSliceRefresh([]);
+        }
+      }
+    }
+
+    function scheduleReconnect(hadConnected: boolean) {
+      if (isCancelled || !tokenRef.current) return;
+      const delay = hadConnected
+        ? 2000
+        : Math.min(30000, 2000 * 2 ** Math.min(reconnectAttempt, 4));
+      if (!hadConnected) reconnectAttempt += 1;
+      reconnectTimer = setTimeout(() => void connectSSE(), delay);
+    }
+
+    async function connectSSE() {
       if (isCancelled || !tokenRef.current) return;
       let ticket = '';
+      let hadConnected = false;
       try {
         const ticketRes = await fetch('/api/realtime/ticket', {
           method: 'POST',
@@ -1367,7 +1799,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ticket = typeof ticketJson.ticket === 'string' ? ticketJson.ticket : '';
       } catch {
         if (!isCancelled) {
-          reconnectTimer = setTimeout(() => void connectSSE(), 4000);
+          scheduleReconnect(false);
         }
         return;
       }
@@ -1375,6 +1807,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const url = `/api/realtime/events?ticket=${encodeURIComponent(ticket)}`;
       es = new EventSource(url);
+
+      es.onopen = () => {
+        reconnectAttempt = 0;
+        hadConnected = true;
+      };
 
       es.addEventListener('journal_updated', (e) => {
         try {
@@ -1392,7 +1829,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               data.decision === 'disetujui' ? 'success' : 'info'
             );
           }
-          void refreshBootstrap();
         } catch (err) {
           console.error('Error handling journal_updated SSE:', err);
         }
@@ -1413,7 +1849,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               'info'
             );
           }
-          void refreshBootstrap();
         } catch (err) {
           console.error('Error handling journal_created SSE:', err);
         }
@@ -1423,9 +1858,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         try {
           const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'leave_updated' }>;
           if (data.leave) {
-            setLeaves((prev) =>
-              prev.map((l) => (l.id === data.leave.id ? { ...l, ...data.leave } : l))
-            );
+            setLeaves((prev) => [
+              data.leave,
+              ...prev.filter((l) => l.id !== data.leave.id),
+            ]);
+            if (data.leave.status === 'disetujui') {
+              scheduleSliceRefresh(['attendance']);
+            }
           }
           if (currentUser.id === data.studentId) {
             showToast(
@@ -1435,7 +1874,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               data.decision === 'disetujui' ? 'success' : 'info'
             );
           }
-          void refreshBootstrap();
         } catch (err) {
           console.error('Error handling leave_updated SSE:', err);
         }
@@ -1456,7 +1894,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               'info'
             );
           }
-          void refreshBootstrap();
         } catch (err) {
           console.error('Error handling leave_created SSE:', err);
         }
@@ -1471,7 +1908,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ...prev.filter((a) => a.id !== data.record.id),
             ]);
           }
-          void refreshBootstrap();
         } catch (err) {
           console.error('Error handling attendance_updated SSE:', err);
         }
@@ -1489,7 +1925,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (currentUser.id === data.studentId) {
             showToast('Nilai akhir PKL Anda telah dipublikasikan oleh pembimbing.', 'success');
           }
-          void refreshBootstrap();
         } catch (err) {
           console.error('Error handling evaluation_updated SSE:', err);
         }
@@ -1534,8 +1969,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       });
 
-      es.addEventListener('data_invalidated', () => {
-        void refreshBootstrap();
+      es.addEventListener('data_invalidated', (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data) as Extract<RealtimeAppEvent, { type: 'data_invalidated' }>;
+          const domain = data.domain;
+          if (domain === 'journals' || domain === 'leaves' || domain === 'attendance' || domain === 'users' || domain === 'all') {
+            scheduleSliceRefresh([domain]);
+          }
+        } catch {
+          scheduleSliceRefresh(['all']);
+        }
       });
 
       es.onerror = () => {
@@ -1544,22 +1987,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           es = null;
         }
         if (!isCancelled) {
-          reconnectTimer = setTimeout(() => void connectSSE(), 4000);
+          scheduleReconnect(hadConnected);
         }
       };
-    };
+    }
 
     void connectSSE();
 
     return () => {
       isCancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (refreshTimer) clearTimeout(refreshTimer);
       if (es) {
         es.close();
         es = null;
       }
     };
-  }, [currentUser, refreshBootstrap, showToast, triggerRealtimeResetAlert]);
+  }, [applyBootstrapSlices, apiFetch, currentUser, showToast, triggerRealtimeResetAlert]);
 
   return (
     <AppContext.Provider
@@ -1586,6 +2030,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         settings,
         toasts,
         isSyncing,
+        isBootstrapping,
+        bootstrapError,
+        retryBootstrap,
         latestRealtimeReset,
         recentResetIds,
         resetSoundEnabled,

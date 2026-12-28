@@ -876,6 +876,130 @@ export async function getBootstrapForUser(authUser: User) {
       authUser.role === 'admin' ||
       effectivePerms.has('admin-pengguna') ||
       effectivePerms.has('action.manage_users');
+    const hasCampusWideDataAccess =
+      authUser.role === 'admin' ||
+      effectivePerms.has('admin-dasbor') ||
+      effectivePerms.has('admin-pengguna') ||
+      effectivePerms.has('admin-laporan') ||
+      effectivePerms.has('admin-penempatan') ||
+      effectivePerms.has('admin-backup') ||
+      effectivePerms.has('admin-peran') ||
+      effectivePerms.has('action.manage_roles') ||
+      effectivePerms.has('action.manage_users');
+    const isSupervisorScope =
+      !hasCampusWideDataAccess &&
+      (authUser.role === 'pembimbing' || effectivePerms.has('pembimbing-beranda'));
+
+    let supervisedStudentIds: string[] = [];
+    if (isSupervisorScope) {
+      const assignedRows = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.role, 'siswa'), eq(users.pembimbingId, authUser.id)));
+      supervisedStudentIds = assignedRows.map((row) => row.id);
+    }
+
+    const usersQuery: PromiseLike<Array<typeof users.$inferSelect>> = hasCampusWideDataAccess
+      ? db.select().from(users)
+      : isSupervisorScope
+      ? db
+          .select()
+          .from(users)
+          .where(
+            or(
+              eq(users.id, authUser.id),
+              eq(users.role, 'pembimbing'),
+              and(eq(users.role, 'siswa'), eq(users.pembimbingId, authUser.id))
+            )
+          )
+      : db
+          .select()
+          .from(users)
+          .where(
+            authUser.pembimbingId
+              ? or(eq(users.id, authUser.id), eq(users.id, authUser.pembimbingId))
+              : eq(users.id, authUser.id)
+          );
+
+    const placementsQuery: PromiseLike<Array<typeof placements.$inferSelect>> = hasCampusWideDataAccess
+      ? db.select().from(placements)
+      : isSupervisorScope
+      ? supervisedStudentIds.length > 0
+        ? db.select().from(placements).where(inArray(placements.studentId, supervisedStudentIds))
+        : Promise.resolve([])
+      : db.select().from(placements).where(eq(placements.studentId, authUser.id));
+
+    const attendanceQuery: PromiseLike<Array<typeof attendanceRecords.$inferSelect>> =
+      hasCampusWideDataAccess
+        ? db.select().from(attendanceRecords)
+        : isSupervisorScope
+        ? supervisedStudentIds.length > 0
+          ? db
+              .select()
+              .from(attendanceRecords)
+              .where(inArray(attendanceRecords.studentId, supervisedStudentIds))
+          : Promise.resolve([])
+        : db
+            .select()
+            .from(attendanceRecords)
+            .where(eq(attendanceRecords.studentId, authUser.id));
+
+    const journalsQuery: PromiseLike<Array<typeof journals.$inferSelect>> = hasCampusWideDataAccess
+      ? db.select().from(journals)
+      : isSupervisorScope
+      ? supervisedStudentIds.length > 0
+        ? db
+            .select()
+            .from(journals)
+            .where(
+              or(
+                eq(journals.pembimbingId, authUser.id),
+                inArray(journals.studentId, supervisedStudentIds)
+              )
+            )
+        : db.select().from(journals).where(eq(journals.pembimbingId, authUser.id))
+      : db.select().from(journals).where(eq(journals.studentId, authUser.id));
+
+    const leavesQuery: PromiseLike<Array<typeof leaveRequests.$inferSelect>> = hasCampusWideDataAccess
+      ? db.select().from(leaveRequests)
+      : isSupervisorScope
+      ? supervisedStudentIds.length > 0
+        ? db
+            .select()
+            .from(leaveRequests)
+            .where(
+              or(
+                eq(leaveRequests.pembimbingId, authUser.id),
+                inArray(leaveRequests.studentId, supervisedStudentIds)
+              )
+            )
+        : db.select().from(leaveRequests).where(eq(leaveRequests.pembimbingId, authUser.id))
+      : db.select().from(leaveRequests).where(eq(leaveRequests.studentId, authUser.id));
+
+    const evaluationsQuery: PromiseLike<Array<typeof pklEvaluations.$inferSelect>> =
+      hasCampusWideDataAccess
+        ? db.select().from(pklEvaluations)
+        : isSupervisorScope
+        ? supervisedStudentIds.length > 0
+          ? db
+              .select()
+              .from(pklEvaluations)
+              .where(
+                or(
+                  eq(pklEvaluations.pembimbingId, authUser.id),
+                  inArray(pklEvaluations.studentId, supervisedStudentIds)
+                )
+              )
+          : db.select().from(pklEvaluations).where(eq(pklEvaluations.pembimbingId, authUser.id))
+        : db
+            .select()
+            .from(pklEvaluations)
+            .where(
+              and(
+                eq(pklEvaluations.studentId, authUser.id),
+                eq(pklEvaluations.status, 'final')
+              )
+            );
 
     const [
       allLocations,
@@ -884,12 +1008,12 @@ export async function getBootstrapForUser(authUser: User) {
       allDailyUniforms,
       allHolidays,
       settingsRows,
-      allUsersRows,
-      allPlacements,
-      allAttendance,
-      allJournals,
-      allLeaves,
-      allEvaluations,
+      scopedUsersRows,
+      scopedPlacements,
+      scopedAttendanceRows,
+      scopedJournalsRows,
+      scopedLeavesRows,
+      scopedEvaluationRows,
       userNotifications,
       allAuditLogs,
       allResetRows,
@@ -900,22 +1024,28 @@ export async function getBootstrapForUser(authUser: User) {
       db.select().from(dailyUniforms),
       db.select().from(holidays),
       db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1),
-      db.select().from(users),
-      db.select().from(placements),
-      db.select().from(attendanceRecords),
-      db.select().from(journals),
-      db.select().from(leaveRequests),
-      db.select().from(pklEvaluations),
-      db.select().from(notifications).where(eq(notifications.userId, authUser.id)),
+      usersQuery,
+      placementsQuery,
+      attendanceQuery,
+      journalsQuery,
+      leavesQuery,
+      evaluationsQuery,
+      db
+        .select()
+        .from(notifications)
+        .where(eq(notifications.userId, authUser.id))
+        .orderBy(desc(notifications.createdAt))
+        .limit(100),
       canAudit
-        ? db.select().from(auditLogs).orderBy(desc(auditLogs.timestamp))
-        : Promise.resolve([]),
+        ? db.select().from(auditLogs).orderBy(desc(auditLogs.timestamp)).limit(200)
+        : Promise.resolve([] as Array<typeof auditLogs.$inferSelect>),
       canManageUsers
         ? db
             .select()
             .from(passwordResetRequests)
             .orderBy(desc(passwordResetRequests.createdAt))
-        : Promise.resolve([]),
+            .limit(100)
+        : Promise.resolve([] as Array<typeof passwordResetRequests.$inferSelect>),
     ]);
 
     const settings: AppSettings = settingsRows[0]
@@ -934,26 +1064,20 @@ export async function getBootstrapForUser(authUser: User) {
         }
       : { ...INITIAL_SETTINGS };
 
-    const publicUsers = allUsersRows.map(toPublicUser);
+    const publicUsers = scopedUsersRows.map(toPublicUser);
     const userById = new Map(publicUsers.map((u) => [u.id, u]));
-    const hasCampusWideDataAccess =
-      authUser.role === 'admin' ||
-      effectivePerms.has('admin-dasbor') ||
-      effectivePerms.has('admin-pengguna') ||
-      effectivePerms.has('admin-laporan') ||
-      effectivePerms.has('admin-penempatan') ||
-      effectivePerms.has('admin-backup') ||
-      effectivePerms.has('admin-peran') ||
-      effectivePerms.has('action.manage_roles');
+    const scopedPlacementsOut: Placement[] = scopedPlacements.map((row) => ({
+      id: row.id,
+      studentId: row.studentId,
+      locationId: row.locationId,
+      pembimbingId: row.pembimbingId,
+      cohortId: row.cohortId,
+      startDate: row.startDate,
+      endDate: row.endDate,
+      active: row.active,
+    }));
 
-    let scopedUsers: User[];
-    let scopedAttendance: AttendanceRecord[];
-    let scopedJournals: JournalEntry[];
-    let scopedLeaves: LeaveRequest[];
-    let scopedPlacements: Placement[];
-    let scopedEvaluations: PklEvaluation[];
-
-    const mappedEvaluations: PklEvaluation[] = allEvaluations.map((ev) => ({
+    const scopedEvaluations: PklEvaluation[] = scopedEvaluationRows.map((ev) => ({
       id: ev.id,
       studentId: ev.studentId,
       pembimbingId: ev.pembimbingId,
@@ -968,55 +1092,6 @@ export async function getBootstrapForUser(authUser: User) {
       status: ev.status === 'final' ? 'final' : 'draft',
       updatedAt: ev.updatedAt,
     }));
-
-    if (hasCampusWideDataAccess) {
-      scopedUsers = publicUsers;
-      scopedAttendance = allAttendance as AttendanceRecord[];
-      scopedJournals = allJournals as JournalEntry[];
-      scopedLeaves = allLeaves as LeaveRequest[];
-      scopedPlacements = allPlacements;
-      scopedEvaluations = mappedEvaluations;
-    } else if (authUser.role === 'pembimbing' || effectivePerms.has('pembimbing-beranda')) {
-      const assignedStudents = new Set(
-        publicUsers
-          .filter((u) => u.role === 'siswa' && u.pembimbingId === authUser.id)
-          .map((u) => u.id)
-      );
-      scopedUsers = publicUsers.filter(
-        (u) =>
-          u.id === authUser.id ||
-          u.role === 'pembimbing' ||
-          assignedStudents.has(u.id)
-      );
-      scopedAttendance = (allAttendance as AttendanceRecord[]).filter((a) =>
-        assignedStudents.has(a.studentId)
-      );
-      scopedJournals = (allJournals as JournalEntry[]).filter(
-        (j) => j.pembimbingId === authUser.id || assignedStudents.has(j.studentId)
-      );
-      scopedLeaves = (allLeaves as LeaveRequest[]).filter(
-        (l) => l.pembimbingId === authUser.id || assignedStudents.has(l.studentId)
-      );
-      scopedPlacements = allPlacements.filter((p) => assignedStudents.has(p.studentId));
-      scopedEvaluations = mappedEvaluations.filter(
-        (ev) => ev.pembimbingId === authUser.id || assignedStudents.has(ev.studentId)
-      );
-    } else {
-      scopedUsers = publicUsers.filter(
-        (u) => u.id === authUser.id || u.id === authUser.pembimbingId
-      );
-      scopedAttendance = (allAttendance as AttendanceRecord[]).filter(
-        (a) => a.studentId === authUser.id
-      );
-      scopedJournals = (allJournals as JournalEntry[]).filter(
-        (j) => j.studentId === authUser.id
-      );
-      scopedLeaves = (allLeaves as LeaveRequest[]).filter((l) => l.studentId === authUser.id);
-      scopedPlacements = allPlacements.filter((p) => p.studentId === authUser.id);
-      scopedEvaluations = mappedEvaluations.filter(
-        (ev) => ev.studentId === authUser.id && ev.status === 'final'
-      );
-    }
 
     const canManageRoles =
       effectivePerms.has('admin-peran') ||
@@ -1045,14 +1120,14 @@ export async function getBootstrapForUser(authUser: User) {
       roles: canManageRoles
         ? allRoles
         : allRoles.filter((r) => r.active || r.id === authUser.customRoleId),
-      users: scopedUsers,
+      users: publicUsers,
       locations: allLocations as PklLocation[],
       cohorts: allCohorts as Cohort[],
       schoolSchedules: allSchoolSchedules.map(toSchoolSchedule),
       dailyUniforms: allDailyUniforms.map(toDailyUniform),
-      placements: scopedPlacements,
+      placements: scopedPlacementsOut,
       holidays: allHolidays as Holiday[],
-      attendance: scopedAttendance.map((a) => ({
+      attendance: scopedAttendanceRows.map((a) => ({
         ...a,
         checkInTime: a.checkInTime ?? undefined,
         checkOutTime: a.checkOutTime ?? undefined,
@@ -1067,21 +1142,21 @@ export async function getBootstrapForUser(authUser: User) {
         distanceMeters: a.distanceMeters ?? undefined,
         verificationMethod: (a.verificationMethod as AttendanceRecord['verificationMethod']) ?? undefined,
       })),
-      journals: scopedJournals.map((j) => ({
+      journals: scopedJournalsRows.map((j) => ({
         ...j,
         photoDataUrl: j.photoDataUrl ?? undefined,
         photoName: j.photoName ?? undefined,
         supervisorNote: j.supervisorNote ?? undefined,
         reviewedAt: j.reviewedAt ?? undefined,
-      })),
-      leaves: scopedLeaves.map((l) => ({
+      })) as JournalEntry[],
+      leaves: scopedLeavesRows.map((l) => ({
         ...l,
         attachmentName: l.attachmentName ?? undefined,
         attachmentSizeBytes: l.attachmentSizeBytes ?? undefined,
         attachmentPreviewUrl: l.attachmentPreviewUrl ?? undefined,
         supervisorNote: l.supervisorNote ?? undefined,
         reviewedAt: l.reviewedAt ?? undefined,
-      })),
+      })) as LeaveRequest[],
       evaluations: scopedEvaluations,
       passwordResetRequests: resetItems,
       notifications: userNotifications as AppNotification[],
@@ -1727,7 +1802,7 @@ export async function createStudentLeave(
 export async function cancelStudentLeave(
   authUser: User,
   leaveId: string
-): Promise<{ studentId: string; pembimbingId: string }> {
+): Promise<LeaveRequest> {
   try {
     const rows = await db
       .select()
@@ -1741,11 +1816,28 @@ export async function cancelStudentLeave(
     if (existing.status !== 'menunggu') {
       throw new Error('Hanya pengajuan berstatus Menunggu yang dapat dibatalkan.');
     }
-    await db
+    const updated = await db
       .update(leaveRequests)
       .set({ status: 'dibatalkan' })
-      .where(eq(leaveRequests.id, leaveId));
-    return { studentId: existing.studentId, pembimbingId: existing.pembimbingId };
+      .where(eq(leaveRequests.id, leaveId))
+      .returning();
+    const row = updated[0] ?? { ...existing, status: 'dibatalkan' };
+    return {
+      id: row.id,
+      studentId: row.studentId,
+      pembimbingId: row.pembimbingId,
+      type: row.type as LeaveRequest['type'],
+      startDate: row.startDate,
+      endDate: row.endDate,
+      reason: row.reason,
+      attachmentName: row.attachmentName ?? undefined,
+      attachmentSizeBytes: row.attachmentSizeBytes ?? undefined,
+      attachmentPreviewUrl: row.attachmentPreviewUrl ?? undefined,
+      status: (row.status as LeaveRequest['status']) ?? 'dibatalkan',
+      supervisorNote: row.supervisorNote ?? undefined,
+      createdAt: row.createdAt,
+      reviewedAt: row.reviewedAt ?? undefined,
+    };
   } catch (error) {
     if (error instanceof Error && error.message.includes('Pengajuan')) throw error;
     throw wrapDbError('cancelStudentLeave', error);
@@ -2413,38 +2505,42 @@ export async function adminImportUsersBatch(
   }
 }
 
-export async function adminToggleUserActive(actor: User, userId: string): Promise<void> {
+export async function adminToggleUserActive(actor: User, userId: string): Promise<User | null> {
   try {
     const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const target = rows[0];
-    if (!target) return;
+    if (!target) return null;
     if (target.id === 'adm-1' && target.active) {
       throw new RepositoryError(403, 'Administrator utama sistem tidak dapat dinonaktifkan.');
     }
-    if (target.active) {
-      await db
-        .update(users)
-        .set({ active: false, tokenVersion: sql`${users.tokenVersion} + 1` })
-        .where(eq(users.id, userId));
-    } else {
-      await db.update(users).set({ active: true }).where(eq(users.id, userId));
-    }
+    const updated = target.active
+      ? await db
+          .update(users)
+          .set({ active: false, tokenVersion: sql`${users.tokenVersion} + 1` })
+          .where(eq(users.id, userId))
+          .returning()
+      : await db
+          .update(users)
+          .set({ active: true })
+          .where(eq(users.id, userId))
+          .returning();
     await insertAuditLog(
       actor,
       target.active ? 'Nonaktifkan Pengguna' : 'Aktifkan Pengguna',
       target.name,
       `Status diubah menjadi ${target.active ? 'Nonaktif' : 'Aktif'}`
     );
+    return updated[0] ? toPublicUser(updated[0]) : null;
   } catch (error) {
     throw wrapDbError('adminToggleUserActive', error);
   }
 }
 
-export async function adminDeleteUser(actor: User, userId: string): Promise<void> {
+export async function adminDeleteUser(actor: User, userId: string): Promise<string | null> {
   try {
     const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const target = rows[0];
-    if (!target) return;
+    if (!target) return null;
     if (target.id === 'adm-1') {
       throw new RepositoryError(403, 'Administrator utama sistem tidak dapat dihapus.');
     }
@@ -2479,6 +2575,7 @@ export async function adminDeleteUser(actor: User, userId: string): Promise<void
         .insert(auditLogs)
         .values(buildAuditLogEntry(actor, 'Hapus Pengguna', target.name, `Email: ${target.email}`));
     });
+    return target.id;
   } catch (error) {
     throw wrapDbError('adminDeleteUser', error);
   }
@@ -2566,30 +2663,36 @@ export async function adminSaveLocation(
   }
 }
 
-export async function adminToggleLocationActive(actor: User, locId: string): Promise<void> {
+export async function adminToggleLocationActive(actor: User, locId: string): Promise<PklLocation | null> {
   try {
     const rows = await db.select().from(workUnits).where(eq(workUnits.id, locId)).limit(1);
     const target = rows[0];
-    if (!target) return;
-    await db.update(workUnits).set({ active: !target.active }).where(eq(workUnits.id, locId));
+    if (!target) return null;
+    const updated = await db
+      .update(workUnits)
+      .set({ active: !target.active })
+      .where(eq(workUnits.id, locId))
+      .returning();
     await insertAuditLog(
       actor,
       target.active ? 'Nonaktifkan Unit Kerja' : 'Aktifkan Unit Kerja',
       target.name,
       `Status operasional diubah menjadi ${target.active ? 'Nonaktif' : 'Aktif'}`
     );
+    return (updated[0] as PklLocation | undefined) ?? null;
   } catch (error) {
     throw wrapDbError('adminToggleLocationActive', error);
   }
 }
 
-export async function adminDeleteLocation(actor: User, locId: string): Promise<void> {
+export async function adminDeleteLocation(actor: User, locId: string): Promise<string | null> {
   try {
     const rows = await db.select().from(workUnits).where(eq(workUnits.id, locId)).limit(1);
     const target = rows[0];
-    if (!target) return;
+    if (!target) return null;
     await db.delete(workUnits).where(eq(workUnits.id, locId));
     await insertAuditLog(actor, 'Hapus Unit Kerja', target.name, target.address);
+    return target.id;
   } catch (error) {
     throw wrapDbError('adminDeleteLocation', error);
   }
@@ -2728,23 +2831,43 @@ export async function adminSavePlacement(
   }
 }
 
-export async function adminTogglePlacementActive(plcId: string): Promise<void> {
+export async function adminTogglePlacementActive(plcId: string): Promise<Placement | null> {
   try {
     const rows = await db.select().from(placements).where(eq(placements.id, plcId)).limit(1);
-    if (!rows[0]) return;
-    await db
+    if (!rows[0]) return null;
+    const updated = await db
       .update(placements)
       .set({ active: !rows[0].active })
-      .where(eq(placements.id, plcId));
+      .where(eq(placements.id, plcId))
+      .returning();
+    const row = updated[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      studentId: row.studentId,
+      locationId: row.locationId,
+      pembimbingId: row.pembimbingId,
+      cohortId: row.cohortId,
+      startDate: row.startDate,
+      endDate: row.endDate,
+      active: row.active,
+    };
   } catch (error) {
     throw wrapDbError('adminTogglePlacementActive', error);
   }
 }
 
-export async function adminDeletePlacement(actor: User, plcId: string): Promise<void> {
+export async function adminDeletePlacement(actor: User, plcId: string): Promise<string | null> {
   try {
+    const rows = await db
+      .select({ id: placements.id })
+      .from(placements)
+      .where(eq(placements.id, plcId))
+      .limit(1);
+    if (!rows[0]) return null;
     await db.delete(placements).where(eq(placements.id, plcId));
     await insertAuditLog(actor, 'Hapus Penempatan', plcId, 'Penempatan unit kerja dihapus');
+    return rows[0].id;
   } catch (error) {
     throw wrapDbError('adminDeletePlacement', error);
   }
@@ -2807,31 +2930,37 @@ export async function adminSaveCohort(
   }
 }
 
-export async function adminToggleCohortStatus(actor: User, cohId: string): Promise<void> {
+export async function adminToggleCohortStatus(actor: User, cohId: string): Promise<Cohort | null> {
   try {
     const rows = await db.select().from(cohorts).where(eq(cohorts.id, cohId)).limit(1);
     const target = rows[0];
-    if (!target) return;
+    if (!target) return null;
     const nextStatus = target.status === 'aktif' ? 'arsip' : 'aktif';
-    await db.update(cohorts).set({ status: nextStatus }).where(eq(cohorts.id, cohId));
+    const updated = await db
+      .update(cohorts)
+      .set({ status: nextStatus })
+      .where(eq(cohorts.id, cohId))
+      .returning();
     await insertAuditLog(
       actor,
       'Ubah Status Angkatan',
       target.name,
       `Menjadi ${nextStatus === 'aktif' ? 'Aktif' : 'Arsip'}`
     );
+    return (updated[0] as Cohort | undefined) ?? null;
   } catch (error) {
     throw wrapDbError('adminToggleCohortStatus', error);
   }
 }
 
-export async function adminDeleteCohort(actor: User, cohId: string): Promise<void> {
+export async function adminDeleteCohort(actor: User, cohId: string): Promise<string | null> {
   try {
     const rows = await db.select().from(cohorts).where(eq(cohorts.id, cohId)).limit(1);
     const target = rows[0];
-    if (!target) return;
+    if (!target) return null;
     await db.delete(cohorts).where(eq(cohorts.id, cohId));
     await insertAuditLog(actor, 'Hapus Angkatan', target.name, target.academicYear);
+    return target.id;
   } catch (error) {
     throw wrapDbError('adminDeleteCohort', error);
   }
@@ -2876,13 +3005,14 @@ export async function adminSaveHoliday(
   }
 }
 
-export async function adminDeleteHoliday(actor: User, holId: string): Promise<void> {
+export async function adminDeleteHoliday(actor: User, holId: string): Promise<string | null> {
   try {
     const rows = await db.select().from(holidays).where(eq(holidays.id, holId)).limit(1);
     const target = rows[0];
-    if (!target) return;
+    if (!target) return null;
     await db.delete(holidays).where(eq(holidays.id, holId));
     await insertAuditLog(actor, 'Hapus Hari Libur', target.name, target.date);
+    return target.id;
   } catch (error) {
     throw wrapDbError('adminDeleteHoliday', error);
   }
@@ -3014,7 +3144,7 @@ export async function adminSaveSchoolSchedule(
   }
 }
 
-export async function adminDeleteSchoolSchedule(actor: User, scheduleId: string): Promise<void> {
+export async function adminDeleteSchoolSchedule(actor: User, scheduleId: string): Promise<string | null> {
   try {
     const rows = await db
       .select()
@@ -3022,9 +3152,10 @@ export async function adminDeleteSchoolSchedule(actor: User, scheduleId: string)
       .where(eq(schoolSchedules.id, scheduleId))
       .limit(1);
     const target = rows[0];
-    if (!target) return;
+    if (!target) return null;
     await db.delete(schoolSchedules).where(eq(schoolSchedules.id, scheduleId));
     await insertAuditLog(actor, 'Hapus Jadwal PKL', target.schoolName, `Gelombang ${target.wave}`);
+    return target.id;
   } catch (error) {
     throw wrapDbError('adminDeleteSchoolSchedule', error);
   }
@@ -3222,7 +3353,7 @@ export async function adminToggleRoleActive(actor: User, roleId: string): Promis
   }
 }
 
-export async function adminDeleteRole(actor: User, roleId: string): Promise<void> {
+export async function adminDeleteRole(actor: User, roleId: string): Promise<string | null> {
   try {
     await ensureRolesSeeded();
     const rows = await db.select().from(roles).where(eq(roles.id, roleId)).limit(1);
@@ -3247,6 +3378,7 @@ export async function adminDeleteRole(actor: User, roleId: string): Promise<void
       target.name,
       `Pengguna terdampak dikembalikan ke peran bawaan (${target.baseRole})`
     );
+    return target.id;
   } catch (error) {
     if (error instanceof Error && !error.message.includes('gangguan koneksi')) {
       throw error;

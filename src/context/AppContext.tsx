@@ -1823,7 +1823,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               prev.map((j) => (j.id === data.journal.id ? { ...j, ...data.journal } : j))
             );
           }
-          if (currentUser.id === data.studentId) {
+          if (currentUser?.id === data.studentId) {
             showToast(
               data.decision === 'disetujui'
                 ? `Jurnal Anda ("${data.journal.activity}") telah disetujui pembimbing!`
@@ -1845,7 +1845,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ...prev.filter((j) => j.id !== data.journal.id),
             ]);
           }
-          if (currentUser.id === data.pembimbingId) {
+          if (currentUser?.id === data.pembimbingId) {
             showToast(
               `Mahasiswa bimbingan mengirim jurnal baru: "${data.journal.activity}".`,
               'info'
@@ -1868,7 +1868,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               scheduleSliceRefresh(['attendance']);
             }
           }
-          if (currentUser.id === data.studentId) {
+          if (currentUser?.id === data.studentId) {
             showToast(
               data.decision === 'disetujui'
                 ? `Pengajuan ${data.leave.type} Anda disetujui pembimbing!`
@@ -1890,7 +1890,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ...prev.filter((l) => l.id !== data.leave.id),
             ]);
           }
-          if (currentUser.id === data.pembimbingId) {
+          if (currentUser?.id === data.pembimbingId) {
             showToast(
               `Pengajuan izin baru diajukan oleh mahasiswa bimbingan.`,
               'info'
@@ -1924,7 +1924,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ...prev.filter((ev) => ev.studentId !== data.evaluation.studentId),
             ]);
           }
-          if (currentUser.id === data.studentId) {
+          if (currentUser?.id === data.studentId) {
             showToast('Nilai akhir PKL Anda telah dipublikasikan oleh pembimbing.', 'success');
           }
         } catch (err) {

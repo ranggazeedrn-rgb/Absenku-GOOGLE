@@ -10,6 +10,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   AlertTriangle,
   Box,
+  Info,
   Loader2,
   LocateFixed,
   MapPin,
@@ -28,9 +29,38 @@ const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const GEOFENCE_SOURCE_ID = 'geofence-circle';
 const GEOFENCE_FILL_LAYER_ID = 'geofence-circle-fill';
 const GEOFENCE_LINE_LAYER_ID = 'geofence-circle-line';
-const MAP_LOAD_TIMEOUT_MS = 15_000;
+// Fallback otomatis ke raster gratis bila OpenFreeMap gagal/timeout (> 8 detik).
+const MAP_LOAD_TIMEOUT_MS = 8_000;
 
 export type GeofenceMapViewMode = '2d' | '3d';
+export type GeofenceMapStyleMode = 'vector' | 'raster';
+
+const RASTER_FALLBACK_STYLE = {
+  version: 8 as const,
+  sources: {
+    'carto-voyager-raster': {
+      type: 'raster' as const,
+      tiles: [
+        'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+      ],
+      tileSize: 256,
+      maxzoom: 20,
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    },
+  },
+  layers: [
+    {
+      id: 'carto-voyager-raster',
+      type: 'raster' as const,
+      source: 'carto-voyager-raster',
+      paint: { 'raster-opacity': 1 },
+    },
+  ],
+};
 
 export interface GeofenceRadiusMapProps {
   radiusInput: string;
@@ -198,7 +228,9 @@ export function GeofenceRadiusMap({
   const onCenterChangeRef = useRef(onCenterChange);
   onCenterChangeRef.current = onCenterChange;
   const [mapStatus, setMapStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [styleMode, setStyleMode] = useState<GeofenceMapStyleMode>('vector');
   const [tileWarning, setTileWarning] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const [geoLoading, setGeoLoading] = useState(false);
   const [geoError, setGeoError] = useState('');
@@ -214,12 +246,178 @@ export function GeofenceRadiusMap({
     let map: MapLibreMap | null = null;
     let marker: MapLibreMarker | null = null;
     let loadTimeoutId: number | undefined;
+    let fallbackTimeoutId: number | undefined;
     let hasLoaded = false;
+    let usingFallback = false;
 
     setMapStatus('loading');
     setTileWarning(false);
+    setErrorMessage('');
+    setStyleMode('vector');
 
-    const initializeMap = () => {
+    const describeError = (error: unknown): string => {
+      if (error instanceof Error && error.message) return error.message;
+      if (typeof error === 'string' && error.trim()) return error.trim();
+      if (error && typeof error === 'object' && 'message' in error) {
+        const message = (error as { message?: unknown }).message;
+        if (typeof message === 'string' && message.trim()) return message.trim();
+      }
+      return 'Kesalahan peta tidak diketahui.';
+    };
+
+    const attachOverlay = (instance: MapLibreMap) => {
+      instance.addSource(GEOFENCE_SOURCE_ID, {
+        type: 'geojson',
+        data: buildGeofenceCircleGeoJSON(
+          latestRef.current.centerLat,
+          latestRef.current.centerLng,
+          latestRef.current.radiusMeters
+        ),
+      });
+      instance.addLayer({
+        id: GEOFENCE_FILL_LAYER_ID,
+        type: 'fill',
+        source: GEOFENCE_SOURCE_ID,
+        paint: {
+          'fill-color': '#047857',
+          'fill-opacity': 0.16,
+        },
+      });
+      instance.addLayer({
+        id: GEOFENCE_LINE_LAYER_ID,
+        type: 'line',
+        source: GEOFENCE_SOURCE_ID,
+        paint: {
+          'line-color': '#047857',
+          'line-width': 2.5,
+          'line-opacity': 1,
+        },
+      });
+
+      const markerElement = createMarkerElement();
+      marker = new MapLibreMarker({
+        element: markerElement,
+        draggable: true,
+        anchor: 'bottom',
+      })
+        .setLngLat([latestRef.current.centerLng, latestRef.current.centerLat])
+        .addTo(instance);
+      markerRef.current = marker;
+
+      marker.on('dragstart', () => {
+        draggingMarkerRef.current = true;
+        markerElement.style.cursor = 'grabbing';
+      });
+      marker.on('drag', () => {
+        if (!marker) return;
+        const position = marker.getLngLat();
+        const nextLat = roundCoordinate(position.lat);
+        const nextLng = roundCoordinate(position.lng);
+        updateCircleSource(instance, nextLat, nextLng, latestRef.current.radiusMeters);
+        onCenterChangeRef.current(nextLat, nextLng);
+      });
+      marker.on('dragend', () => {
+        draggingMarkerRef.current = false;
+        markerElement.style.cursor = 'grab';
+        if (!marker) return;
+        const position = marker.getLngLat();
+        const nextLat = roundCoordinate(position.lat);
+        const nextLng = roundCoordinate(position.lng);
+        updateCircleSource(instance, nextLat, nextLng, latestRef.current.radiusMeters);
+        onCenterChangeRef.current(nextLat, nextLng);
+      });
+
+      setBuildingLayersForViewMode(instance, latestRef.current.viewMode);
+      fitMapToGeofence(
+        instance,
+        latestRef.current.centerLat,
+        latestRef.current.centerLng,
+        latestRef.current.radiusMeters,
+        latestRef.current.viewMode,
+        0
+      );
+      setMapStatus('ready');
+    };
+
+    const destroyCurrentMap = () => {
+      if (loadTimeoutId) {
+        window.clearTimeout(loadTimeoutId);
+        loadTimeoutId = undefined;
+      }
+      if (fallbackTimeoutId) {
+        window.clearTimeout(fallbackTimeoutId);
+        fallbackTimeoutId = undefined;
+      }
+      marker?.remove();
+      marker = null;
+      markerRef.current = null;
+      draggingMarkerRef.current = false;
+      map?.remove();
+      map = null;
+      mapRef.current = null;
+    };
+
+    const initializeRasterFallback = (reason: string) => {
+      if (disposed || usingFallback) return;
+      usingFallback = true;
+      destroyCurrentMap();
+      hasLoaded = false;
+      setStyleMode('raster');
+      setTileWarning(false);
+      setMapStatus('loading');
+      setViewMode('2d');
+      try {
+        map = new MapLibreMap({
+          container,
+          style: RASTER_FALLBACK_STYLE,
+          center: [latestRef.current.centerLng, latestRef.current.centerLat],
+          zoom: 16.2,
+          minZoom: 3,
+          maxZoom: 20,
+          attributionControl: false,
+          cooperativeGestures: true,
+        });
+        mapRef.current = map;
+
+        map.addControl(new NavigationControl({ showCompass: true }), 'top-left');
+        map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
+
+        fallbackTimeoutId = window.setTimeout(() => {
+          if (disposed || hasLoaded) return;
+          setErrorMessage(`Raster fallback gagal dimuat (penyebab: ${reason}).`);
+          setMapStatus('error');
+        }, MAP_LOAD_TIMEOUT_MS);
+
+        map.on('load', () => {
+          if (disposed || !map) return;
+          hasLoaded = true;
+          if (fallbackTimeoutId) {
+            window.clearTimeout(fallbackTimeoutId);
+            fallbackTimeoutId = undefined;
+          }
+          attachOverlay(map);
+        });
+
+        map.on('error', (event) => {
+          if (disposed) return;
+          const message = describeError(event?.error);
+          if (!hasLoaded) {
+            setErrorMessage(message);
+            setMapStatus('error');
+            return;
+          }
+          // Setelah map siap, error tile/glyph/sprite individual bersifat sementara.
+          setTileWarning(true);
+        });
+      } catch (error) {
+        if (!disposed) {
+          setErrorMessage(describeError(error));
+          setMapStatus('error');
+        }
+      }
+    };
+
+    const initializeVectorMap = () => {
       try {
         map = new MapLibreMap({
           container,
@@ -240,105 +438,44 @@ export function GeofenceRadiusMap({
 
         loadTimeoutId = window.setTimeout(() => {
           if (disposed || hasLoaded) return;
-          setMapStatus('error');
+          // OpenFreeMap lambat/tidak terjangkau: otomatis fallback ke raster gratis.
+          initializeRasterFallback('timeout lebih dari 8 detik');
         }, MAP_LOAD_TIMEOUT_MS);
 
         map.on('load', () => {
           if (disposed || !map) return;
           hasLoaded = true;
-          if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
-
-          map.addSource(GEOFENCE_SOURCE_ID, {
-            type: 'geojson',
-            data: buildGeofenceCircleGeoJSON(
-              latestRef.current.centerLat,
-              latestRef.current.centerLng,
-              latestRef.current.radiusMeters
-            ),
-          });
-          map.addLayer({
-            id: GEOFENCE_FILL_LAYER_ID,
-            type: 'fill',
-            source: GEOFENCE_SOURCE_ID,
-            paint: {
-              'fill-color': '#047857',
-              'fill-opacity': 0.16,
-            },
-          });
-          map.addLayer({
-            id: GEOFENCE_LINE_LAYER_ID,
-            type: 'line',
-            source: GEOFENCE_SOURCE_ID,
-            paint: {
-              'line-color': '#047857',
-              'line-width': 2.5,
-              'line-opacity': 1,
-            },
-          });
-
-          const markerElement = createMarkerElement();
-          marker = new MapLibreMarker({
-            element: markerElement,
-            draggable: true,
-            anchor: 'bottom',
-          })
-            .setLngLat([latestRef.current.centerLng, latestRef.current.centerLat])
-            .addTo(map);
-          markerRef.current = marker;
-
-          marker.on('dragstart', () => {
-            draggingMarkerRef.current = true;
-            markerElement.style.cursor = 'grabbing';
-          });
-          marker.on('drag', () => {
-            if (!marker || !map) return;
-            const position = marker.getLngLat();
-            const nextLat = roundCoordinate(position.lat);
-            const nextLng = roundCoordinate(position.lng);
-            updateCircleSource(map, nextLat, nextLng, latestRef.current.radiusMeters);
-            onCenterChangeRef.current(nextLat, nextLng);
-          });
-          marker.on('dragend', () => {
-            draggingMarkerRef.current = false;
-            markerElement.style.cursor = 'grab';
-            if (!marker || !map) return;
-            const position = marker.getLngLat();
-            const nextLat = roundCoordinate(position.lat);
-            const nextLng = roundCoordinate(position.lng);
-            updateCircleSource(map, nextLat, nextLng, latestRef.current.radiusMeters);
-            onCenterChangeRef.current(nextLat, nextLng);
-          });
-
-          setBuildingLayersForViewMode(map, latestRef.current.viewMode);
-          fitMapToGeofence(
-            map,
-            latestRef.current.centerLat,
-            latestRef.current.centerLng,
-            latestRef.current.radiusMeters,
-            latestRef.current.viewMode,
-            0
-          );
-          setMapStatus('ready');
-        });
-
-        map.on('error', () => {
-          if (disposed) return;
-          if (!hasLoaded) {
-            setMapStatus('error');
-          } else {
-            setTileWarning(true);
+          if (loadTimeoutId) {
+            window.clearTimeout(loadTimeoutId);
+            loadTimeoutId = undefined;
           }
+          attachOverlay(map);
         });
-      } catch {
-        if (!disposed) setMapStatus('error');
+
+        map.on('error', (event) => {
+          if (disposed) return;
+          if (!hasLoaded && !usingFallback) {
+            // Style utama benar-benar gagal dimuat: langsung fallback, bukan fatal.
+            initializeRasterFallback(describeError(event?.error));
+            return;
+          }
+          // Setelah map siap, error tile/glyph/sprite individual tidak pernah fatal.
+          setTileWarning(true);
+        });
+      } catch (error) {
+        if (!disposed) {
+          setErrorMessage(describeError(error));
+          setMapStatus('error');
+        }
       }
     };
 
-    initializeMap();
+    initializeVectorMap();
 
     return () => {
       disposed = true;
       if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
+      if (fallbackTimeoutId) window.clearTimeout(fallbackTimeoutId);
       marker?.remove();
       markerRef.current = null;
       map?.remove();
@@ -455,11 +592,21 @@ export function GeofenceRadiusMap({
           <button
             type="button"
             aria-pressed={viewMode === '3d'}
-            onClick={() => setViewMode('3d')}
+            disabled={styleMode === 'raster'}
+            title={
+              styleMode === 'raster'
+                ? '3D tidak tersedia pada mode fallback'
+                : 'Tampilan 3D dengan bangunan extrusion'
+            }
+            onClick={() => {
+              if (styleMode !== 'raster') setViewMode('3d');
+            }}
             className={`min-h-[38px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
-              viewMode === '3d'
-                ? 'bg-[#047857] text-white shadow-xs'
-                : 'text-slate-600 hover:bg-white hover:text-slate-900'
+              styleMode === 'raster'
+                ? 'text-slate-400 cursor-not-allowed'
+                : viewMode === '3d'
+                  ? 'bg-[#047857] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
             }`}
           >
             <Box className="w-3.5 h-3.5" aria-hidden="true" />
@@ -489,9 +636,13 @@ export function GeofenceRadiusMap({
             className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-white/75 px-5 text-center backdrop-blur-sm"
           >
             <Loader2 className="w-6 h-6 animate-spin text-[#047857]" aria-hidden="true" />
-            <p className="text-xs font-bold text-slate-800">Memuat peta vektor...</p>
+            <p className="text-xs font-bold text-slate-800">
+              {styleMode === 'raster' ? 'Memuat peta raster fallback...' : 'Memuat peta vektor...'}
+            </p>
             <p className="text-[11px] text-slate-500">
-              Menyiapkan tile OpenFreeMap Liberty dan bangunan 3D.
+              {styleMode === 'raster'
+                ? 'Menyiapkan tile CartoVoyager (OpenStreetMap/CARTO).'
+                : 'Menyiapkan tile OpenFreeMap Liberty dan bangunan 3D. Fallback raster otomatis aktif bila koneksi lambat (> 8 detik).'}
             </p>
           </div>
         )}
@@ -506,9 +657,15 @@ export function GeofenceRadiusMap({
             </div>
             <p className="text-sm font-bold text-slate-900">Peta gagal dimuat</p>
             <p className="max-w-sm text-xs leading-relaxed text-slate-500">
-              Tile vektor OpenFreeMap tidak dapat dijangkau. Periksa koneksi internet lalu muat
-              ulang peta. Pengaturan radius dan koordinat tetap dapat disimpan.
+              Peta vektor OpenFreeMap dan raster fallback (CartoVoyager/OpenStreetMap) sama-sama
+              tidak dapat dijangkau. Periksa koneksi internet lalu muat ulang peta. Pengaturan
+              radius dan koordinat tetap dapat disimpan.
             </p>
+            {errorMessage && (
+              <p className="max-w-sm font-mono text-[10px] leading-relaxed text-slate-400 break-words">
+                Detail teknis: {errorMessage}
+              </p>
+            )}
             <button
               type="button"
               onClick={handleRetryMap}
@@ -520,6 +677,20 @@ export function GeofenceRadiusMap({
           </div>
         )}
       </div>
+
+      {styleMode === 'raster' && mapStatus === 'ready' && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-800"
+        >
+          <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="flex-1">
+            OpenFreeMap tidak dapat dijangkau sehingga otomatis beralih ke mode raster fallback
+            (CartoVoyager / OpenStreetMap). Peta 2D, lingkaran radius, dan pin geser tetap berfungsi
+            penuh; 3D tidak tersedia pada mode fallback.
+          </span>
+        </div>
+      )}
 
       {tileWarning && mapStatus === 'ready' && (
         <div

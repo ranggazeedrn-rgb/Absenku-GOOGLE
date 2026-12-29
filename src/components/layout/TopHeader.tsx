@@ -137,7 +137,7 @@ export function TopHeader({
   ).length;
 
   return (
-    <header className="sticky top-0 z-20 desktop-glass-header">
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/70">
       {isSyncing && (
         <div
           aria-hidden="true"

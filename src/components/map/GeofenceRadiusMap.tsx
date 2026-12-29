@@ -334,6 +334,7 @@ export function GeofenceRadiusMap({
       });
 
       setBuildingLayersForViewMode(instance, latestRef.current.viewMode);
+      instance.resize();
       fitMapToGeofence(
         instance,
         latestRef.current.centerLat,
@@ -342,6 +343,11 @@ export function GeofenceRadiusMap({
         latestRef.current.viewMode,
         0
       );
+      window.requestAnimationFrame(() => {
+        if (!disposed) {
+          instance.resize();
+        }
+      });
       setMapStatus('ready');
     };
 
@@ -478,8 +484,19 @@ export function GeofenceRadiusMap({
 
     initializeVectorMap();
 
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            if (!disposed) {
+              mapRef.current?.resize();
+            }
+          })
+        : null;
+    resizeObserver?.observe(container);
+
     return () => {
       disposed = true;
+      resizeObserver?.disconnect();
       if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
       if (fallbackTimeoutId) window.clearTimeout(fallbackTimeoutId);
       marker?.remove();
@@ -571,10 +588,10 @@ export function GeofenceRadiusMap({
 
   return (
     <div className="space-y-3">
-      <div className="relative h-[340px] sm:h-[420px] w-full overflow-hidden rounded-2xl border border-brand-200/80 bg-gradient-to-br from-brand-50 via-slate-50 to-emerald-100/70 shadow-xs overscroll-contain">
+      <div className="relative isolate h-[340px] sm:h-[420px] w-full overflow-hidden rounded-2xl border border-brand-200/80 bg-slate-100 shadow-xs overscroll-contain">
         <div
           ref={containerRef}
-          className="geofence-map absolute inset-0"
+          className="geofence-map relative z-0 h-[340px] sm:h-[420px] w-full"
           aria-label="Peta interaktif cakupan radius absensi kampus"
         />
 

@@ -37,6 +37,8 @@ import {
   StaggerContainer,
   StaggerItem,
 } from '../../components/ui/MotionPrimitives.js';
+import { AttendanceHeatmap30Days } from '../../components/ui/AttendanceHeatmap30Days.js';
+import { GeofenceValidationSummary } from '../../components/ui/GeofenceValidationSummary.js';
 
 function formatWibClock(date: Date): string {
   return new Intl.DateTimeFormat('id-ID', {
@@ -88,6 +90,9 @@ export function AdminDasbor({
     attendance,
     journals,
     leaves,
+    holidays,
+    schoolSchedules,
+    settings,
     todayIso,
     isSyncing,
     refreshData,
@@ -139,6 +144,14 @@ export function AdminDasbor({
         (unitFilter === 'all' || a.locationId === unitFilter)
     );
   }, [attendance, trendDates, unitFilter]);
+
+  const unitScopedAttendance = useMemo(
+    () =>
+      unitFilter === 'all'
+        ? attendance
+        : attendance.filter((a) => a.locationId === unitFilter),
+    [attendance, unitFilter]
+  );
 
   const todayArrivalBuckets = useMemo(
     () => buildArrivalDistribution(scopedAttendance, todayIso),
@@ -208,13 +221,9 @@ export function AdminDasbor({
         (a) => a.locationId === loc.id && dateSet.has(a.date)
       );
       const sum = summarizeAttendanceByStatus(recs);
-      const shortName = loc.name.match(/\(([^)]+)\)/)?.[1]
-        ? `${loc.name.split('(')[0].trim().slice(0, 14)} (${loc.name.match(/\(([^)]+)\)/)?.[1]})`
-        : loc.name.length > 20
-        ? loc.name.slice(0, 19) + '…'
-        : loc.name;
       return {
-        name: shortName,
+        name: loc.name,
+        title: loc.name,
         value: sum.attendanceRate,
       };
     });
@@ -223,6 +232,7 @@ export function AdminDasbor({
   const supervisorPendingBars = useMemo(() => {
     return supervisors.map((sup) => ({
       name: sup.name.split(',')[0],
+      title: sup.name,
       value: journals.filter((j) => j.pembimbingId === sup.id && j.status === 'menunggu')
         .length,
       secondaryValue: leaves.filter(
@@ -596,7 +606,7 @@ export function AdminDasbor({
                     Antrean Verifikasi Pembimbing
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Jurnal dan pengajuan izin menunggu validasi dosen
+                    Jurnal dan pengajuan izin menunggu validasi pembimbing
                   </p>
                 </div>
                 <HorizontalComparisonBarChart
@@ -608,6 +618,43 @@ export function AdminDasbor({
                   allowDecimals={false}
                   sortable
                   height={220}
+                />
+              </section>
+            </div>
+
+            {/* Charts Row 3: Heatmap Kalender + Ringkasan Validasi Geofence */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <section className="lg:col-span-7 bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface min-w-0">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Heatmap Kalender Kehadiran ({rangeDays} Hari)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Pola kehadiran harian {rangeDays} hari terakhir; hari libur dan akhir pekan ditandai terpisah
+                  </p>
+                </div>
+                <AttendanceHeatmap30Days
+                  days={rangeDays}
+                  todayIso={todayIso}
+                  records={unitScopedAttendance}
+                  holidays={holidays}
+                  schoolSchedules={schoolSchedules}
+                />
+              </section>
+
+              <section className="lg:col-span-5 bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface min-w-0">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Ringkasan Validasi Geofence
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Kepatuhan jarak scan terhadap radius aktif {settings.geofenceRadiusMeters} m selama {rangeDays} hari
+                  </p>
+                </div>
+                <GeofenceValidationSummary
+                  records={scopedAttendance}
+                  radiusMeters={settings.geofenceRadiusMeters}
+                  requireGeofence={Boolean(settings.requireGeofence)}
                 />
               </section>
             </div>

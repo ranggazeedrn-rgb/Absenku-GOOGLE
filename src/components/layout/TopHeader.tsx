@@ -50,7 +50,10 @@ export function AvatarMenu({
         </span>
         {!compact && (
           <span className="hidden sm:flex items-center gap-1 text-left">
-            <span className="text-xs font-semibold text-slate-800 max-w-[130px] truncate">
+            <span
+              className="text-xs font-semibold text-slate-800 max-w-[180px] truncate"
+              title={currentUser.name}
+            >
               {currentUser.name}
             </span>
             <ChevronDown

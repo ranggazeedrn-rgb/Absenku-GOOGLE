@@ -188,7 +188,7 @@ export function AttendanceStackedBarChart({
           {chartType === 'composed' ? (
             <ComposedChart
               data={enrichedData}
-              margin={{ top: 8, right: 6, left: -18, bottom: 0 }}
+              margin={{ top: 16, right: 6, left: -18, bottom: 0 }}
               onClick={(state) => {
                 const payload = (state as { activePayload?: Array<{ payload: DailyTrendPoint }> })
                   ?.activePayload?.[0]?.payload;
@@ -213,7 +213,8 @@ export function AttendanceStackedBarChart({
               <YAxis
                 yAxisId="right"
                 orientation="right"
-                domain={[0, 100]}
+                domain={[0, 105]}
+                ticks={[0, 20, 40, 60, 80, 100]}
                 tick={{ fontSize: 11, fill: '#0a7a5a' }}
                 tickLine={false}
                 axisLine={false}
@@ -290,7 +291,7 @@ export function AttendanceStackedBarChart({
           ) : chartType === 'stacked' ? (
             <BarChart
               data={enrichedData}
-              margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+              margin={{ top: 16, right: 8, left: -18, bottom: 0 }}
               onClick={(state) => {
                 const payload = (state as { activePayload?: Array<{ payload: DailyTrendPoint }> })
                   ?.activePayload?.[0]?.payload;
@@ -361,7 +362,7 @@ export function AttendanceStackedBarChart({
           ) : (
             <AreaChart
               data={enrichedData}
-              margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+              margin={{ top: 16, right: 8, left: -18, bottom: 0 }}
               onClick={(state) => {
                 const payload = (state as { activePayload?: Array<{ payload: DailyTrendPoint }> })
                   ?.activePayload?.[0]?.payload;
@@ -383,7 +384,8 @@ export function AttendanceStackedBarChart({
                 minTickGap={20}
               />
               <YAxis
-                domain={[0, 100]}
+                domain={[0, 105]}
+                ticks={[0, 20, 40, 60, 80, 100]}
                 tick={{ fontSize: 11, fill: '#64748b' }}
                 tickLine={false}
                 axisLine={false}
@@ -504,10 +506,10 @@ export function StatusDonutChart({
   const centerLabel = focusedSlice ? focusedSlice.name : 'Total Catatan';
 
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-4">
+    <div className="flex flex-col items-center gap-4">
       <div
         style={{ width: '100%', maxWidth: 220, height }}
-        className="relative shrink-0 mx-auto sm:mx-0"
+        className="relative shrink-0 mx-auto"
       >
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
@@ -562,14 +564,14 @@ export function StatusDonutChart({
           <span className="text-2xl font-extrabold text-slate-900 tabular-nums leading-none">
             {centerPct !== null ? `${centerPct}%` : centerVal}
           </span>
-          <span className="text-[11px] font-semibold text-slate-500 mt-1 truncate max-w-[96px]">
+          <span className="text-[11px] font-semibold text-slate-500 mt-1 leading-tight max-w-[120px]">
             {centerLabel}
           </span>
         </div>
       </div>
 
       {/* Interactive Breakdown Legend */}
-      <div className="flex-1 w-full space-y-2">
+      <div className="w-full space-y-2">
         {slices.map((s) => {
           const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
           const isFocused = focusedName === s.name;
@@ -591,9 +593,9 @@ export function StatusDonutChart({
                     style={{ backgroundColor: s.color }}
                     aria-hidden="true"
                   />
-                  <span className="text-slate-700 font-semibold truncate">{s.name}</span>
+                  <span className="text-slate-700 font-semibold">{s.name}</span>
                 </div>
-                <div className="tabular-nums font-bold text-slate-900 shrink-0">
+                <div className="tabular-nums font-bold text-slate-900 shrink-0 whitespace-nowrap">
                   {s.value} <span className="text-xs font-normal text-slate-500">({pct}%)</span>
                 </div>
               </div>
@@ -615,6 +617,7 @@ export interface HorizontalBarDatum {
   name: string;
   value: number;
   secondaryValue?: number;
+  title?: string;
 }
 
 export function HorizontalComparisonBarChart({
@@ -649,85 +652,156 @@ export function HorizontalComparisonBarChart({
     return copy;
   }, [data, sortOrder]);
 
+  const hasSecondary = Boolean(secondaryName);
+  const primaryIsPercent = primaryName.includes('%');
+  const secondaryIsPercent = Boolean(secondaryName?.includes('%'));
+
+  const scaleMax = useMemo(() => {
+    if (domainMax && domainMax > 0) return domainMax;
+    const values = displayData.flatMap((d) =>
+      hasSecondary ? [d.value, d.secondaryValue ?? 0] : [d.value]
+    );
+    const maxValue = Math.max(0, ...values);
+    return maxValue > 0 ? maxValue : 1;
+  }, [displayData, domainMax, hasSecondary]);
+
+  const formatValue = (value: number, isPercent: boolean) => {
+    const safeValue = allowDecimals ? value : Math.round(value);
+    return `${safeValue}${isPercent ? '%' : ''}`;
+  };
+
+  const toWidth = (value: number) => {
+    const pct = Math.max(0, Math.min(100, (value / scaleMax) * 100));
+    return `${pct}%`;
+  };
+
   return (
     <div className="space-y-2 tabular-nums">
-      {sortable && data.length > 1 && (
-        <div className="flex items-center justify-end gap-1">
-          {(
-            [
-              { id: 'default', label: 'Urutan Awal' },
-              { id: 'desc', label: 'Tertinggi' },
-              { id: 'asc', label: 'Terendah' },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setSortOrder(opt.id)}
-              className={`min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold transition-colors interactive-press ${
-                sortOrder === opt.id
-                  ? 'bg-brand-50 text-brand-700 border border-brand-200'
-                  : 'text-slate-500 hover:bg-slate-100'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+      {((sortable && data.length > 1) || hasSecondary) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {sortable && data.length > 1 ? (
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: 'default', label: 'Urutan Awal' },
+                  { id: 'desc', label: 'Tertinggi' },
+                  { id: 'asc', label: 'Terendah' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSortOrder(opt.id)}
+                  className={`min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold transition-colors interactive-press ${
+                    sortOrder === opt.id
+                      ? 'bg-brand-50 text-brand-700 border border-brand-200'
+                      : 'text-slate-500 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span />
+          )}
+
+          {hasSecondary && (
+            <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-semibold text-slate-500">
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: primaryColor }}
+                  aria-hidden="true"
+                />
+                {primaryName}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: secondaryColor }}
+                  aria-hidden="true"
+                />
+                {secondaryName}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
-      <div style={{ width: '100%', height }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart
-            data={displayData}
-            layout="vertical"
-            margin={{ top: 4, right: 18, left: 8, bottom: 4 }}
-          >
-            <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
-            <XAxis
-              type="number"
-              domain={domainMax ? [0, domainMax] : [0, 'auto']}
-              allowDecimals={allowDecimals}
-              tick={{ fontSize: 11, fill: '#64748b' }}
-              axisLine={{ stroke: '#e2e8f0' }}
-              tickLine={false}
-            />
-            <YAxis
-              type="category"
-              dataKey="name"
-              width={126}
-              tick={{ fontSize: 11, fill: '#334155' }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <Tooltip
-              cursor={{ fill: 'rgba(10, 122, 90, 0.06)' }}
-              contentStyle={{
-                borderRadius: '12px',
-                border: '1px solid #e2e8f0',
-                fontSize: '12px',
-              }}
-            />
-            <Bar
-              dataKey="value"
-              name={primaryName}
-              fill={primaryColor}
-              radius={[0, 6, 6, 0]}
-              barSize={16}
-              animationDuration={450}
-            />
-            {secondaryName && (
-              <Bar
-                dataKey="secondaryValue"
-                name={secondaryName}
-                fill={secondaryColor}
-                radius={[0, 6, 6, 0]}
-                barSize={16}
-                animationDuration={450}
-              />
-            )}
-          </BarChart>
-        </ResponsiveContainer>
+      <div className="space-y-1" style={{ minHeight: height }}>
+        {displayData.map((item, index) => {
+          const secondaryValue = item.secondaryValue ?? 0;
+          return (
+            <div
+              key={`${item.name}-${index}`}
+              className="rounded-xl px-2 py-2 hover:bg-slate-50 transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="min-w-0 truncate text-xs font-semibold text-slate-700"
+                  title={item.title ?? item.name}
+                >
+                  {item.name}
+                </span>
+                <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-bold text-slate-900">
+                  <span className="inline-flex items-center gap-1" title={primaryName}>
+                    {hasSecondary && (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: primaryColor }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {formatValue(item.value, primaryIsPercent)}
+                  </span>
+                  {hasSecondary && (
+                    <span
+                      className="inline-flex items-center gap-1 text-slate-600"
+                      title={secondaryName}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: secondaryColor }}
+                        aria-hidden="true"
+                      />
+                      {formatValue(secondaryValue, secondaryIsPercent)}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-1.5 space-y-1">
+                <div
+                  className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden"
+                  title={`${primaryName}: ${formatValue(item.value, primaryIsPercent)}`}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: toWidth(item.value),
+                      backgroundColor: primaryColor,
+                    }}
+                  />
+                </div>
+                {hasSecondary && (
+                  <div
+                    className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden"
+                    title={`${secondaryName}: ${formatValue(secondaryValue, secondaryIsPercent)}`}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: toWidth(secondaryValue),
+                        backgroundColor: secondaryColor,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -843,7 +917,7 @@ export function WeeklyAttendanceRecapChart({
           {chartMode === 'composed' ? (
             <ComposedChart
               data={data}
-              margin={{ top: 12, right: 10, left: -14, bottom: 0 }}
+              margin={{ top: 16, right: 10, left: -14, bottom: 0 }}
               onClick={(state: any) => {
                 const clicked = state?.activePayload?.[0]?.payload as WeeklyRecapPoint | undefined;
                 if (clicked?.weekKey) setSelectedWeekKey(clicked.weekKey);
@@ -866,7 +940,8 @@ export function WeeklyAttendanceRecapChart({
               <YAxis
                 yAxisId="right"
                 orientation="right"
-                domain={[0, 100]}
+                domain={[0, 105]}
+                ticks={[0, 20, 40, 60, 80, 100]}
                 unit="%"
                 tick={{ fontSize: 11, fill: '#0a7a5a' }}
                 tickLine={false}
@@ -940,7 +1015,7 @@ export function WeeklyAttendanceRecapChart({
           ) : chartMode === 'stacked' ? (
             <BarChart
               data={data}
-              margin={{ top: 12, right: 10, left: -14, bottom: 0 }}
+              margin={{ top: 16, right: 10, left: -14, bottom: 0 }}
               onClick={(state: any) => {
                 const clicked = state?.activePayload?.[0]?.payload as WeeklyRecapPoint | undefined;
                 if (clicked?.weekKey) setSelectedWeekKey(clicked.weekKey);
@@ -1009,7 +1084,7 @@ export function WeeklyAttendanceRecapChart({
           ) : (
             <AreaChart
               data={data}
-              margin={{ top: 12, right: 10, left: -14, bottom: 0 }}
+              margin={{ top: 16, right: 10, left: -14, bottom: 0 }}
               onClick={(state: any) => {
                 const clicked = state?.activePayload?.[0]?.payload as WeeklyRecapPoint | undefined;
                 if (clicked?.weekKey) setSelectedWeekKey(clicked.weekKey);
@@ -1029,7 +1104,8 @@ export function WeeklyAttendanceRecapChart({
                 axisLine={{ stroke: '#e2e8f0' }}
               />
               <YAxis
-                domain={[0, 100]}
+                domain={[0, 105]}
+                ticks={[0, 20, 40, 60, 80, 100]}
                 unit="%"
                 tick={{ fontSize: 11, fill: '#64748b' }}
                 tickLine={false}

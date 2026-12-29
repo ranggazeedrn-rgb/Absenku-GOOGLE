@@ -1,7 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t-logo">
-  <title id="t-logo">AbsenKu — Sistem Absensi PKL Universitas Mayasari Bakti</title>
-  <rect x="0" y="0" width="256" height="256" rx="56" fill="#0a7a5a"/>
-  <path fill="#ffffff" d="M111.5 46 H144.5 L163.2 92.8 L139.4 116.6 L128 88 L80 208 H48 Z"/>
-  <path fill="#ffffff" d="M159.1 165.9 L182.9 142.1 L208 208 H176 Z"/>
-  <path fill="#6ee7b7" d="M81.2 105.3 L124.0 148.1 L194.8 77.3 L213.2 95.7 L124.0 184.9 L62.8 123.7 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none" role="img" aria-labelledby="t-absenku-logo">
+  <title id="t-absenku-logo">AbsenKu — Sistem Absensi PKL Universitas Mayasari Bakti</title>
+  <defs>
+    <mask id="m-t-absenku-logo">
+      <rect width="256" height="256" fill="#fff"/>
+      <circle cx="128" cy="58.19" r="15.21" fill="#000"/>
+    </mask>
+  </defs>
+  <g mask="url(#m-t-absenku-logo)">
+    <path fill="#10B981" d="M 163.05 42.96 L 191.07 107.44 L 161.16 137.35 L 145.39 101.05 L 131.12 58.19 Z"/>
+    <path fill="#047857" d="M 211.38 154.21 L 242.19 225.12 Q 246.93 236.03 235.04 236.03 L 209.15 236.03 Q 204.03 236.03 201.99 231.34 L 181.48 184.11 Z"/>
+    <path fill="#10B981" d="M 83.87 141.98 L 128 186.11 L 212.35 101.76 Q 217.31 96.8 222.27 101.76 L 238.87 118.36 Q 243.83 123.32 238.87 128.28 L 134.07 233.08 Q 128 239.15 121.93 233.08 L 67.81 178.96 Z"/>
+    <path fill="#047857" d="M 92.95 42.96 A 38.22 38.22 0 1 1 159.82 79.37 L 133.19 119.37 A 6.24 6.24 0 0 1 122.81 119.37 L 110.61 101.05 L 54.01 231.34 Q 51.97 236.03 46.85 236.03 L 20.96 236.03 Q 9.07 236.03 13.81 225.12 Z"/>
+  </g>
 </svg>

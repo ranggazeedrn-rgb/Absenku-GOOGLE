@@ -1,8 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t-favicon">
-  <title id="t-favicon">AbsenKu</title>
-  <rect x="0" y="0" width="256" height="256" rx="56" fill="#0a7a5a"/>
-  <!-- Simplified for 16px: thicker checkmark, no lower right foot detail -->
-  <path fill="#ffffff" d="M111.5 46 H144.5 L163.2 92.8 L139.4 116.6 L128 88 L80 208 H48 Z"/>
-  <path fill="#ffffff" d="M159.1 165.9 L182.9 142.1 L208 208 H176 Z"/>
-  <path fill="#6ee7b7" d="M84 110 L124 150 L192 82 L208 98 L124 182 L68 126 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none" role="img" aria-labelledby="t-absenku-favicon">
+  <title id="t-absenku-favicon">AbsenKu</title>
+  <defs>
+    <mask id="m-t-absenku-favicon">
+      <rect width="256" height="256" fill="#fff"/>
+      <circle cx="128" cy="56.4" r="15.6" fill="#000"/>
+    </mask>
+  </defs>
+  <g mask="url(#m-t-absenku-favicon)">
+    <path fill="#10B981" d="M 163.95 40.78 L 192.68 106.92 L 162.01 137.59 L 145.83 100.35 L 131.2 56.4 Z"/>
+    <path fill="#047857" d="M 213.52 154.88 L 245.12 227.61 Q 249.98 238.8 237.78 238.8 L 211.23 238.8 Q 205.98 238.8 203.89 233.99 L 182.85 185.55 Z"/>
+    <path fill="#10B981" d="M 82.74 142.34 L 128 187.6 L 214.51 101.09 Q 219.6 96 224.69 101.09 L 241.71 118.11 Q 246.8 123.2 241.71 128.29 L 134.22 235.78 Q 128 242 121.78 235.78 L 66.27 180.27 Z"/>
+    <path fill="#047857" d="M 92.05 40.78 A 39.2 39.2 0 1 1 160.63 78.12 L 133.33 119.15 A 6.4 6.4 0 0 1 122.67 119.15 L 110.17 100.35 L 52.11 233.99 Q 50.02 238.8 44.77 238.8 L 18.22 238.8 Q 6.02 238.8 10.88 227.61 Z"/>
+  </g>
 </svg>

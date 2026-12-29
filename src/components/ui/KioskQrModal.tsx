@@ -15,6 +15,7 @@ import { useApp, type KioskQrData } from '../../context/AppContext.js';
 import type { PklLocation } from '../../types/absenku.js';
 import { getSynchronizedNowMs, getSynchronizedWibTime } from '../../utils/clockSync.js';
 import { StatusBadge } from './StatusBadge.js';
+import { BrandLogo } from './BrandLogo.js';
 import { SMOOTH_EASE } from './MotionPrimitives.js';
 
 export function KioskQrModal({
@@ -114,14 +115,17 @@ export function KioskQrModal({
           >
             {/* Top Kiosk Header */}
             <div className="absenku-gradient text-white px-5 sm:px-7 py-4 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-emerald-100 text-xs font-semibold">
-                  <QrCode className="w-4 h-4 shrink-0" />
-                  <span>Layar Kios QR Dinamis · Anti Titip Absen</span>
+              <div className="flex items-center gap-3 min-w-0">
+                <BrandLogo variant="icon" size="md" tone="dark" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-emerald-100 text-xs font-semibold">
+                    <QrCode className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">AbsenKu · Layar Kios QR Dinamis</span>
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-extrabold tracking-tight truncate mt-0.5">
+                    {location.name}
+                  </h2>
                 </div>
-                <h2 className="text-lg sm:text-xl font-extrabold tracking-tight truncate mt-0.5">
-                  {location.name}
-                </h2>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">

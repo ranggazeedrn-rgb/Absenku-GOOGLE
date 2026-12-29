@@ -482,6 +482,9 @@ export function LoginPage() {
         subtitle="Kode verifikasi satu kali dikirim ke email Anda atau melalui persetujuan Admin UPT TIPD"
       >
         <div className="space-y-4">
+          <div className="pb-1 border-b border-slate-100">
+            <BrandLogo variant="full" size="sm" showTagline />
+          </div>
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100">
             <button
               type="button"

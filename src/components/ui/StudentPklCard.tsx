@@ -21,6 +21,7 @@ import {
   resolveParticipantPeriod,
 } from '../../utils/studentIdCard.js';
 import { exportStudentIdCardPdf } from '../../utils/reportExport.js';
+import { BrandLogo } from './BrandLogo.js';
 
 interface StudentPklCardProps {
   student: User;
@@ -189,25 +190,7 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
         {/* Institutional Header Band */}
         <div className="absenku-gradient px-4 sm:px-5 py-3.5 text-white flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className="w-9 h-9 rounded-xl bg-white/95 text-emerald-700 flex items-center justify-center shrink-0 shadow-xs"
-              aria-hidden="true"
-            >
-              <svg viewBox="0 0 256 256" fill="none" className="w-6 h-6">
-                <path
-                  fill="#047857"
-                  d="M111.5 46 H144.5 L163.2 92.8 L139.4 116.6 L128 88 L80 208 H48 Z"
-                />
-                <path
-                  fill="#047857"
-                  d="M159.1 165.9 L182.9 142.1 L208 208 H176 Z"
-                />
-                <path
-                  fill="#10b981"
-                  d="M81.2 105.3 L124.0 148.1 L194.8 77.3 L213.2 95.7 L124.0 184.9 L62.8 123.7 Z"
-                />
-              </svg>
-            </span>
+            <BrandLogo variant="icon" size="sm" className="border-white/60 shadow-xs" />
             <div className="min-w-0">
               <p className="text-[11px] font-extrabold tracking-wider uppercase text-emerald-50 leading-tight">
                 Kartu Peserta PKL Digital

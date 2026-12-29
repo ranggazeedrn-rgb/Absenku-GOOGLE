@@ -4,8 +4,10 @@ import {
   Map as MapLibreMap,
   Marker as MapLibreMarker,
   NavigationControl,
+  setWorkerUrl,
   type GeoJSONSource,
 } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   AlertTriangle,
@@ -24,6 +26,10 @@ import {
   GEOFENCE_RADIUS_PRESETS,
   buildGeofenceCircleGeoJSON,
 } from '../../utils/geofence.js';
+
+// MapLibre GL v6 memuat worker lewat URL terpisah; bundler Vite harus
+// menerbitkan worker-nya agar tidak jatuh ke URL 404 di build produksi.
+setWorkerUrl(workerUrl);
 
 const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const GEOFENCE_SOURCE_ID = 'geofence-circle';

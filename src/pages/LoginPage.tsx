@@ -54,7 +54,7 @@ export function LoginPage() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -65,6 +65,8 @@ export function LoginPage() {
   const [resetCode, setResetCode] = useState('');
   const [newResetPassword, setNewResetPassword] = useState('');
   const [confirmResetPassword, setConfirmResetPassword] = useState('');
+  const [showNewResetPassword, setShowNewResetPassword] = useState(false);
+  const [showConfirmResetPassword, setShowConfirmResetPassword] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState('');
   const [resetSuccess, setResetSuccess] = useState('');
@@ -119,6 +121,8 @@ export function LoginPage() {
     setResetCode('');
     setNewResetPassword('');
     setConfirmResetPassword('');
+    setShowNewResetPassword(false);
+    setShowConfirmResetPassword(false);
     setResetTab('request');
     setForgotOpen(true);
   };
@@ -233,7 +237,7 @@ export function LoginPage() {
           initial={{ opacity: 0, x: -12 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.45, ease: SMOOTH_EASE }}
-          className="w-full px-10 py-10 xl:px-14 xl:py-12 flex flex-col justify-between relative z-10"
+          className="w-full px-10 py-8 xl:px-14 xl:py-10 flex flex-col justify-between relative z-10"
         >
           {/* Top Brand Lockup */}
           <div className="flex items-center justify-between gap-3">
@@ -241,6 +245,8 @@ export function LoginPage() {
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"
+              loading="eager"
+              decoding="async"
               className="w-10 h-10 rounded-full object-contain bg-white/85 p-1 ring-1 ring-brand-900/10 shrink-0"
             />
           </div>
@@ -250,7 +256,7 @@ export function LoginPage() {
             initial={{ opacity: 0, y: 10, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.55, delay: 0.08, ease: SMOOTH_EASE }}
-            className="my-auto py-2 w-full max-w-[650px] mx-auto"
+            className="my-auto w-full max-w-[650px] mx-auto"
           >
             <CampusBuildingVector
               variant="desktop"
@@ -268,9 +274,9 @@ export function LoginPage() {
             </p>
             <div className="pt-3 border-t border-brand-900/10 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-brand-800/85">
               <span>Presensi Barcode Unit</span>
-              <span aria-hidden="true" className="text-brand-400">·</span>
+              <span aria-hidden="true" className="text-brand-800">·</span>
               <span>Jurnal Harian Terverifikasi</span>
-              <span aria-hidden="true" className="text-brand-400">·</span>
+              <span aria-hidden="true" className="text-brand-800">·</span>
               <span>Persetujuan Pembimbing</span>
             </div>
           </div>
@@ -290,6 +296,8 @@ export function LoginPage() {
             <img
               src={UMB_LOGO_SRC}
               alt="Logo Universitas Mayasari Bakti"
+              loading="eager"
+              decoding="async"
               className="w-8 h-8 rounded-full object-contain bg-white/85 p-0.5 ring-1 ring-brand-900/10 shrink-0"
             />
           </div>
@@ -340,7 +348,7 @@ export function LoginPage() {
                 htmlFor="login-identifier"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Email atau NIM
+                Email Kampus atau NIM
               </label>
               <div className="relative group">
                 <User
@@ -364,7 +372,7 @@ export function LoginPage() {
                 htmlFor="login-password"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Password
+                Kata Sandi
               </label>
               <div className="relative group">
                 <Lock
@@ -383,7 +391,9 @@ export function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword((s) => !s)}
-                  aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                  aria-label={
+                    showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'
+                  }
                   className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-brand-600 transition-colors"
                 >
                   {showPassword ? (
@@ -396,8 +406,13 @@ export function LoginPage() {
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer select-none">
+              <label
+                htmlFor="login-remember-me"
+                className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer select-none"
+              >
                 <input
+                  id="login-remember-me"
+                  name="rememberMe"
                   type="checkbox"
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
@@ -411,7 +426,7 @@ export function LoginPage() {
                 onClick={openForgotModal}
                 className="min-h-[44px] px-2 text-xs sm:text-sm font-semibold text-brand-700 hover:text-brand-800 focus-visible:outline-2 focus-visible:outline-brand-600 rounded-lg transition-colors"
               >
-                Lupa password?
+                Lupa kata sandi?
               </button>
             </div>
 
@@ -468,7 +483,7 @@ export function LoginPage() {
             </div>
           )}
 
-          <p className="text-[11px] text-slate-400 text-center pt-1">
+          <p className="text-xs text-slate-500 text-center pt-1">
             Universitas Mayasari Bakti · Portal Presensi PKL
           </p>
         </motion.div>
@@ -482,9 +497,6 @@ export function LoginPage() {
         subtitle="Kode verifikasi satu kali dikirim ke email Anda atau melalui persetujuan Admin UPT TIPD"
       >
         <div className="space-y-4">
-          <div className="pb-1 border-b border-slate-100">
-            <BrandLogo variant="full" size="sm" showTagline />
-          </div>
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100">
             <button
               type="button"
@@ -492,10 +504,11 @@ export function LoginPage() {
                 setResetTab('request');
                 setResetError('');
               }}
-              className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
+              aria-pressed={resetTab === 'request'}
+              className={`min-h-[40px] rounded-lg text-xs font-bold transition-all ${
                 resetTab === 'request'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               1. Ajukan Reset
@@ -506,10 +519,11 @@ export function LoginPage() {
                 setResetTab('confirm');
                 setResetError('');
               }}
-              className={`min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
+              aria-pressed={resetTab === 'confirm'}
+              className={`min-h-[40px] rounded-lg text-xs font-bold transition-all ${
                 resetTab === 'confirm'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               2. Konfirmasi Kode
@@ -624,7 +638,7 @@ export function LoginPage() {
                   value={resetCode}
                   onChange={(e) => setResetCode(e.target.value.toUpperCase())}
                   placeholder="6 digit dari email atau Admin"
-                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 font-mono text-sm font-bold uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-brand-600"
+                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 font-mono text-sm font-bold uppercase tracking-wider placeholder:font-sans placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>
 
@@ -636,14 +650,33 @@ export function LoginPage() {
                   >
                     Kata Sandi Baru
                   </label>
-                  <input
-                    id="reset-new-pw"
-                    type="password"
-                    value={newResetPassword}
-                    onChange={(e) => setNewResetPassword(e.target.value)}
-                    placeholder="Min. 6 karakter"
-                    className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
-                  />
+                  <div className="relative">
+                    <input
+                      id="reset-new-pw"
+                      type={showNewResetPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={newResetPassword}
+                      onChange={(e) => setNewResetPassword(e.target.value)}
+                      placeholder="Min. 6 karakter"
+                      className="w-full min-h-[46px] pl-3.5 pr-12 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewResetPassword((value) => !value)}
+                      aria-label={
+                        showNewResetPassword
+                          ? 'Sembunyikan kata sandi baru'
+                          : 'Tampilkan kata sandi baru'
+                      }
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-brand-600 transition-colors"
+                    >
+                      {showNewResetPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <div className="space-y-1">
                   <label
@@ -652,14 +685,33 @@ export function LoginPage() {
                   >
                     Ulangi Kata Sandi
                   </label>
-                  <input
-                    id="reset-conf-pw"
-                    type="password"
-                    value={confirmResetPassword}
-                    onChange={(e) => setConfirmResetPassword(e.target.value)}
-                    placeholder="Ulangi kata sandi"
-                    className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
-                  />
+                  <div className="relative">
+                    <input
+                      id="reset-conf-pw"
+                      type={showConfirmResetPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={confirmResetPassword}
+                      onChange={(e) => setConfirmResetPassword(e.target.value)}
+                      placeholder="Ulangi kata sandi"
+                      className="w-full min-h-[46px] pl-3.5 pr-12 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmResetPassword((value) => !value)}
+                      aria-label={
+                        showConfirmResetPassword
+                          ? 'Sembunyikan konfirmasi kata sandi'
+                          : 'Tampilkan konfirmasi kata sandi'
+                      }
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-brand-600 transition-colors"
+                    >
+                      {showConfirmResetPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
 

@@ -313,6 +313,61 @@ export function verifyResetCode(code: string, storedHash: string | null | undefi
   return verifyPassword(normalizeResetCode(code), storedHash);
 }
 
+export interface PasswordResetVerificationPayload {
+  requestId: string;
+  userId: string;
+  exp: number;
+}
+
+export function createPasswordResetVerificationToken(
+  payload: { requestId: string; userId: string },
+  ttlMs = 10 * 60 * 1000
+): string {
+  const encoded = Buffer.from(
+    JSON.stringify({ ...payload, exp: Date.now() + ttlMs }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(`password-reset-verify:${encoded}`)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyPasswordResetVerificationToken(
+  token: string
+): PasswordResetVerificationPayload | null {
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getSigningSecret())
+      .update(`password-reset-verify:${encoded}`)
+      .digest('base64url');
+    const a = Buffer.from(providedSig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return null;
+    }
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<PasswordResetVerificationPayload>;
+    if (
+      !parsed ||
+      typeof parsed.requestId !== 'string' ||
+      typeof parsed.userId !== 'string' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    if (Date.now() > parsed.exp) return null;
+    return { requestId: parsed.requestId, userId: parsed.userId, exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
 // ============================================================
 // Managed Unit QR Token (HMAC-signed, stored in unit_qr_tokens)
 // ============================================================

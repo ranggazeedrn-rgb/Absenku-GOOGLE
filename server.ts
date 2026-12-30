@@ -79,6 +79,7 @@ import {
   saveStudentJournal,
   sendAttendanceReminders,
   validateInlineAttachmentDataUrl,
+  verifyPasswordResetOtp,
 } from './src/db/repository.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -247,6 +248,16 @@ const passwordResetRequestLimiter = rateLimit({
   },
 });
 
+const passwordResetVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Terlalu banyak percobaan verifikasi kode. Silakan coba lagi dalam 15 menit.',
+  },
+});
+
 const passwordResetConfirmLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -360,12 +371,26 @@ app.post('/api/auth/password-reset/request', passwordResetRequestLimiter, async 
   }
 });
 
+app.post('/api/auth/password-reset/verify', passwordResetVerifyLimiter, async (req, res) => {
+  try {
+    const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const result = await verifyPasswordResetOtp(identifier, code);
+    res.json(result);
+  } catch (error) {
+    console.error('Password reset OTP verification failed:', error);
+    const mapped = mapDatabaseError(error, 'Gagal memverifikasi kode reset kata sandi.');
+    res.status(mapped.statusCode).json({ error: mapped.message });
+  }
+});
+
 app.post('/api/auth/password-reset/confirm', passwordResetConfirmLimiter, async (req, res) => {
   try {
     const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier : '';
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
-    const result = await confirmPasswordReset(identifier, code, newPassword);
+    const resetToken = typeof req.body?.resetToken === 'string' ? req.body.resetToken : '';
+    const result = await confirmPasswordReset(identifier, code, newPassword, resetToken);
     res.json(result);
   } catch (error) {
     console.error('Password reset confirm failed:', error);

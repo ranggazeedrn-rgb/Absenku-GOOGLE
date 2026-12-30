@@ -7,6 +7,7 @@ export interface OtpInputProps {
   length?: number;
   value?: string;
   onChange?: (value: string) => void;
+  onComplete?: (value: string) => void;
   numeric?: boolean;
   resendIn?: number;
   status?: OtpInputStatus;
@@ -32,6 +33,7 @@ export function OtpInput({
   length = 6,
   value,
   onChange,
+  onComplete,
   numeric = true,
   resendIn = 60,
   status = 'idle',
@@ -50,6 +52,7 @@ export function OtpInput({
   const [secondsLeft, setSecondsLeft] = useState(Math.max(0, resendIn));
   const [resending, setResending] = useState(false);
   const prevStatusRef = useRef<OtpInputStatus>(status);
+  const lastCompletedRef = useRef('');
 
   const isControlled = value !== undefined;
   const code = (isControlled ? value : internalValue).slice(0, length);
@@ -79,8 +82,16 @@ export function OtpInput({
       const sanitized = sanitizeOtp(next, numeric, length);
       if (!isControlled) setInternalValue(sanitized);
       onChange?.(sanitized);
+      if (sanitized.length === length) {
+        if (lastCompletedRef.current !== sanitized) {
+          lastCompletedRef.current = sanitized;
+          onComplete?.(sanitized);
+        }
+      } else {
+        lastCompletedRef.current = '';
+      }
     },
-    [isControlled, length, numeric, onChange]
+    [isControlled, length, numeric, onChange, onComplete]
   );
 
   const commitValueRef = useRef(commitValue);
@@ -172,7 +183,7 @@ export function OtpInput({
             style={fieldStyle}
           >
             <div className="ui-otp__boxes">
-              {activeIndex >= 0 && status !== 'success' && (
+              {activeIndex >= 0 && (
                 <span
                   className="ui-otp__focus-ring"
                   style={ringStyle}

@@ -62,9 +62,10 @@ export function LoginPage() {
 
   // Self-service password reset modal state (OTP email / Admin approval flow)
   const [forgotOpen, setForgotOpen] = useState(false);
-  const [resetStep, setResetStep] = useState<1 | 2 | 3>(1);
+  const [resetStep, setResetStep] = useState<1 | 2 | 3 | 4>(1);
   const [resetIdentifier, setResetIdentifier] = useState('');
   const [resetCode, setResetCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [resetOtpStatus, setResetOtpStatus] = useState<OtpInputStatus>('idle');
   const [newResetPassword, setNewResetPassword] = useState('');
   const [confirmResetPassword, setConfirmResetPassword] = useState('');
@@ -118,6 +119,7 @@ export function LoginPage() {
     setResetError('');
     setResetSuccess('');
     setResetCode('');
+    setResetToken('');
     setResetOtpStatus('idle');
     setNewResetPassword('');
     setConfirmResetPassword('');
@@ -151,8 +153,9 @@ export function LoginPage() {
       } else {
         setResetSuccess(
           json.message ??
-            'Jika akun terdaftar dan aktif, kode reset kata sandi telah dikirim ke email Anda atau diteruskan ke Admin UPT TIPD.'
+            'Jika akun terdaftar dan aktif, kode verifikasi telah dikirim ke email Anda atau diteruskan ke Admin UPT TIPD.'
         );
+        setResetToken('');
         if (switchToConfirm) {
           setResetStep(2);
           setResetCode('');
@@ -173,21 +176,69 @@ export function LoginPage() {
 
   const handleResendOtp = async () => {
     setResetCode('');
+    setResetToken('');
     setResetOtpStatus('idle');
     await triggerSendResetEmail(false);
+  };
+
+  const handleVerifyOtp = async (codeValue: string) => {
+    const trimmedCode = codeValue.trim();
+    if (!trimmedCode || trimmedCode.length < 6) return;
+    if (resetBusy || resetOtpStatus === 'verifying' || resetOtpStatus === 'success') return;
+
+    setResetError('');
+    setResetOtpStatus('verifying');
+    setResetBusy(true);
+    try {
+      const res = await fetch('/api/auth/password-reset/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: resetIdentifier.trim(),
+          code: trimmedCode,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        resetToken?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setResetError(json.error ?? 'Kode verifikasi tidak valid. Silakan coba lagi.');
+        setResetOtpStatus('error');
+        setResetToken('');
+        setResetBusy(false);
+      } else {
+        setResetToken(json.resetToken ?? '');
+        setResetOtpStatus('success');
+        window.setTimeout(() => {
+          setResetStep(3);
+          setResetOtpStatus('idle');
+          setResetError('');
+          setResetBusy(false);
+        }, 600);
+      }
+    } catch {
+      setResetError('Tidak dapat terhubung ke server. Coba lagi sesaat lagi.');
+      setResetOtpStatus('error');
+      setResetToken('');
+      setResetBusy(false);
+    }
   };
 
   const handleConfirmReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setResetError('');
-    setResetSuccess('');
     if (!resetIdentifier.trim()) {
       setResetError('Masukkan email kampus atau NIM akun Anda.');
       setResetStep(1);
       return;
     }
     if (resetCode.trim().length < 6) {
-      setResetError('Masukkan 6 digit kode verifikasi yang dikirim ke email Anda.');
+      setResetError('Kode verifikasi tidak tersedia. Silakan verifikasi ulang.');
+      setResetStep(2);
+      setResetOtpStatus('idle');
       return;
     }
     if (newResetPassword.length < 6) {
@@ -199,7 +250,6 @@ export function LoginPage() {
       return;
     }
 
-    setResetOtpStatus('verifying');
     setResetBusy(true);
     try {
       const res = await fetch('/api/auth/password-reset/confirm', {
@@ -209,34 +259,57 @@ export function LoginPage() {
           identifier: resetIdentifier.trim(),
           code: resetCode.trim(),
           newPassword: newResetPassword,
+          resetToken: resetToken.trim(),
         }),
       });
       const json = (await res.json()) as { ok?: boolean; message?: string; error?: string };
       if (!res.ok) {
-        setResetError(json.error ?? 'Kode tidak valid. Silakan coba lagi.');
-        setResetOtpStatus('error');
+        setResetError(json.error ?? 'Gagal memperbarui kata sandi. Silakan coba lagi.');
       } else {
-        setResetOtpStatus('success');
         setIdentifier(resetIdentifier.trim());
         setPassword('');
         showToast('Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.');
-        window.setTimeout(() => {
-          setResetStep(3);
-          setResetOtpStatus('idle');
-        }, 650);
+        setNewResetPassword('');
+        setConfirmResetPassword('');
+        setResetCode('');
+        setResetToken('');
+        setResetOtpStatus('idle');
+        setResetSuccess('');
+        setResetStep(4);
       }
     } catch {
-      setResetError('Tidak dapat terhubung ke server.');
-      setResetOtpStatus('idle');
+      setResetError('Tidak dapat terhubung ke server. Coba lagi sesaat lagi.');
     } finally {
       setResetBusy(false);
     }
   };
 
+  const handleResetStepJump = (step: 1 | 2 | 3) => {
+    if (resetStep === 4 || step >= resetStep) return;
+    setResetError('');
+    setResetSuccess('');
+    if (step < 3) {
+      setResetCode('');
+      setResetToken('');
+      setResetOtpStatus('idle');
+    }
+    if (step === 1) {
+      setNewResetPassword('');
+      setConfirmResetPassword('');
+      setShowNewResetPassword(false);
+      setShowConfirmResetPassword(false);
+    }
+    setResetStep(step);
+  };
+
   const handleEnterNow = () => {
     setForgotOpen(false);
     setResetStep(1);
+    setResetCode('');
+    setResetToken('');
     setResetOtpStatus('idle');
+    setNewResetPassword('');
+    setConfirmResetPassword('');
     setResetError('');
     setResetSuccess('');
   };
@@ -507,9 +580,20 @@ export function LoginPage() {
             </div>
           )}
 
-          <p className="text-xs text-slate-500 text-center pt-1">
-            Universitas Mayasari Bakti · Portal Presensi PKL
-          </p>
+          <div className="text-center pt-1 space-y-1">
+            <p className="text-xs text-slate-500">
+              Universitas Mayasari Bakti · Portal Presensi PKL
+            </p>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Butuh bantuan? Hubungi{' '}
+              <a
+                href="mailto:support@absenkupkl.my.id"
+                className="font-semibold text-brand-700 hover:text-brand-800 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-brand-600 rounded"
+              >
+                support@absenkupkl.my.id
+              </a>
+            </p>
+          </div>
         </motion.div>
       </main>
 
@@ -521,43 +605,39 @@ export function LoginPage() {
         subtitle="Kode verifikasi satu kali dikirim ke email Anda atau melalui persetujuan Admin UPT TIPD"
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100">
-            {(
-              [
-                { step: 1 as const, label: 'Ajukan Reset' },
-                { step: 2 as const, label: 'Konfirmasi Kode' },
-                { step: 3 as const, label: 'Selesai' },
-              ]
-            ).map((item) => {
-              const isActive = resetStep === item.step;
-              const isDisabled =
-                resetStep === 3
-                  ? true
-                  : item.step === 3 || (item.step === 2 && !resetIdentifier.trim());
-              return (
-                <button
-                  key={item.step}
-                  type="button"
-                  disabled={isDisabled}
-                  onClick={() => {
-                    setResetStep(item.step);
-                    setResetError('');
-                    if (item.step === 2) setResetOtpStatus('idle');
-                  }}
-                  aria-pressed={isActive}
-                  className={`min-h-[44px] px-1 py-1 rounded-lg text-[11px] sm:text-xs font-bold leading-tight transition-all disabled:cursor-default ${
-                    isActive
-                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
-                      : item.step === 3 && resetStep !== 3
-                        ? 'text-slate-400'
-                        : 'text-slate-500 hover:text-slate-900 disabled:hover:text-slate-400'
-                  }`}
-                >
-                  {item.step}. {item.label}
-                </button>
-              );
-            })}
-          </div>
+          {resetStep <= 3 && (
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100">
+              {(
+                [
+                  { step: 1 as const, label: 'Ajukan Reset' },
+                  { step: 2 as const, label: 'Verifikasi Kode' },
+                  { step: 3 as const, label: 'Kata Sandi Baru' },
+                ]
+              ).map((item) => {
+                const isActive = resetStep === item.step;
+                const isCompleted = item.step < resetStep;
+                const canJump = item.step < resetStep;
+                return (
+                  <button
+                    key={item.step}
+                    type="button"
+                    disabled={!canJump}
+                    onClick={() => handleResetStepJump(item.step)}
+                    aria-pressed={isActive}
+                    className={`min-h-[44px] px-1 py-1 rounded-lg text-[11px] sm:text-xs font-bold leading-tight transition-all disabled:cursor-default ${
+                      isActive
+                        ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
+                        : isCompleted
+                          ? 'text-brand-700 hover:text-brand-900'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    {item.step}. {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {resetError && !(resetStep === 2 && resetOtpStatus === 'error') && (
             <div
@@ -568,33 +648,11 @@ export function LoginPage() {
             </div>
           )}
 
-          {resetSuccess && resetStep !== 3 && (
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3 text-xs font-medium text-emerald-900 flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <div className="space-y-1.5">
-                <p>{resetSuccess}</p>
-                {resetStep === 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetStep(2);
-                      setResetError('');
-                      setResetOtpStatus('idle');
-                    }}
-                    className="text-brand-700 font-bold underline"
-                  >
-                    Sudah menerima kode? Lanjut ke Konfirmasi Kode
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           {resetStep === 1 && (
             <form onSubmit={handleRequestReset} className="space-y-3.5" noValidate>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Masukkan email kampus atau NIM yang terdaftar. Kode reset dikirim ke email Anda bila
-                layanan email aktif, atau diteruskan ke panel Admin UPT TIPD untuk ditinjau.
+                Masukkan email kampus atau NIM yang terdaftar. Kode verifikasi dikirim ke email Anda
+                bila layanan email aktif, atau diteruskan ke panel Admin UPT TIPD untuk ditinjau.
               </p>
 
               <div className="space-y-1">
@@ -630,7 +688,15 @@ export function LoginPage() {
           )}
 
           {resetStep === 2 && (
-            <form onSubmit={handleConfirmReset} className="space-y-3.5" noValidate>
+            <div className="space-y-3.5">
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="leading-relaxed">
+                  {resetSuccess ||
+                    'Kode verifikasi 6 digit telah dikirim ke email terdaftar atau diteruskan ke Administrator Kampus. Masukkan kode untuk melanjutkan.'}
+                </p>
+              </div>
+
               <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5">
                 <Mail className="w-4 h-4 text-brand-600 shrink-0" aria-hidden="true" />
                 <p className="min-w-0 text-xs text-slate-600 leading-relaxed break-all">
@@ -645,6 +711,8 @@ export function LoginPage() {
                     onClick={() => {
                       setResetStep(1);
                       setResetError('');
+                      setResetCode('');
+                      setResetToken('');
                       setResetOtpStatus('idle');
                     }}
                     className="min-h-[32px] px-1 font-bold text-brand-700 hover:text-brand-800 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-brand-600 rounded"
@@ -668,12 +736,17 @@ export function LoginPage() {
                     }
                   }
                 }}
+                onComplete={(value) => void handleVerifyOtp(value)}
                 status={resetOtpStatus}
                 onResend={handleResendOtp}
                 errorMessage={resetError || undefined}
                 autoFocus
               />
+            </div>
+          )}
 
+          {resetStep === 3 && (
+            <form onSubmit={handleConfirmReset} className="space-y-3.5" noValidate>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <label
@@ -792,24 +865,20 @@ export function LoginPage() {
 
               <button
                 type="submit"
-                disabled={resetBusy || resetOtpStatus === 'verifying'}
+                disabled={resetBusy}
                 className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:bg-brand-400 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
               >
-                {resetBusy || resetOtpStatus === 'verifying' ? (
+                {resetBusy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <CheckCircle2 className="w-4 h-4" />
                 )}
-                <span>
-                  {resetBusy || resetOtpStatus === 'verifying'
-                    ? 'Memverifikasi...'
-                    : 'Simpan Kata Sandi Baru'}
-                </span>
+                <span>{resetBusy ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}</span>
               </button>
             </form>
           )}
 
-          {resetStep === 3 && (
+          {resetStep === 4 && (
             <motion.div
               initial={{ opacity: 0, y: 8, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -840,6 +909,16 @@ export function LoginPage() {
               </button>
             </motion.div>
           )}
+
+          <p className="text-center text-[11px] leading-relaxed text-slate-500 pt-1">
+            Tidak menerima kode? Hubungi{' '}
+            <a
+              href="mailto:support@absenkupkl.my.id"
+              className="font-semibold text-brand-700 hover:text-brand-800 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-brand-600 rounded"
+            >
+              support@absenkupkl.my.id
+            </a>
+          </p>
         </div>
       </BottomSheet>
     </div>

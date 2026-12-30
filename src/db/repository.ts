@@ -43,6 +43,7 @@ import {
   createInitialUsers,
 } from '../data/mockData.js';
 import {
+  createPasswordResetVerificationToken,
   generateDynamicQrToken,
   generateNumericResetCode,
   generateOneTimeResetCode,
@@ -51,6 +52,7 @@ import {
   hashResetCode,
   verifyDynamicQrToken,
   verifyPassword,
+  verifyPasswordResetVerificationToken,
   verifyResetCode,
 } from '../lib/security.js';
 import { isEmailDeliveryConfigured, sendPasswordResetOtpEmail } from '../lib/email.js';
@@ -3975,8 +3977,11 @@ export async function getFileAttachmentForUser(
 // ============================================================
 const PASSWORD_RESET_OTP_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_RESET_OTP_COOLDOWN_MS = 60 * 1000;
+const PASSWORD_RESET_VERIFY_TOKEN_TTL_MS = 10 * 60 * 1000;
+const PASSWORD_RESET_OTP_MAX_ATTEMPTS = 5;
+const passwordResetVerifyFailures = new Map<string, number>();
 const PASSWORD_RESET_NEUTRAL_MESSAGE =
-  'Jika akun terdaftar dan aktif, kode reset kata sandi telah dikirim ke email terdaftar atau diteruskan ke Administrator Kampus. Masukkan kode sekali pakai pada tab Konfirmasi Kode.';
+  'Jika akun terdaftar dan aktif, kode reset kata sandi telah dikirim ke email terdaftar atau diteruskan ke Administrator Kampus. Masukkan kode sekali pakai pada langkah verifikasi kode.';
 
 export async function requestPasswordReset(
   identifier: string
@@ -4028,6 +4033,9 @@ export async function requestPasswordReset(
 
     // Supersede any older pending/approved requests for this user
     if (activeRequests.length > 0) {
+      for (const row of activeRequests) {
+        passwordResetVerifyFailures.delete(row.id);
+      }
       await db
         .update(passwordResetRequests)
         .set({ status: 'rejected', resolvedAt: createdAt })
@@ -4240,15 +4248,126 @@ export async function adminResolvePasswordReset(
   }
 }
 
+export async function verifyPasswordResetOtp(
+  identifier: string,
+  code: string
+): Promise<{ ok: true; resetToken: string; expiresInSeconds: number; message: string }> {
+  try {
+    await ensureExtendedSchema();
+    const trimmed = identifier.trim();
+    const lower = trimmed.toLowerCase();
+    const trimmedCode = code.trim();
+    if (!trimmed || !trimmedCode) {
+      throw new RepositoryError(400, 'Email/NIM dan kode verifikasi wajib diisi.');
+    }
+
+    const matched = await db
+      .select()
+      .from(users)
+      .where(or(sql`lower(${users.email}) = ${lower}`, eq(users.nis, trimmed)))
+      .limit(1);
+    const targetUser = matched[0];
+    if (!targetUser) {
+      throw new RepositoryError(400, 'Kode verifikasi tidak valid atau sudah kedaluwarsa.');
+    }
+    if (!targetUser.active) {
+      throw new RepositoryError(403, 'Akun Anda sedang dinonaktifkan oleh administrator.');
+    }
+
+    const reqRows = await db
+      .select()
+      .from(passwordResetRequests)
+      .where(
+        sql`${passwordResetRequests.userId} = ${targetUser.id} AND ${passwordResetRequests.status} = 'approved'`
+      )
+      .orderBy(desc(passwordResetRequests.createdAt))
+      .limit(1);
+    const activeReq = reqRows[0];
+    if (!activeReq || !activeReq.tokenHash || !activeReq.expiresAt) {
+      throw new RepositoryError(400, 'Belum ada kode verifikasi aktif untuk akun ini.');
+    }
+
+    const nowMs = Date.now();
+    if (nowMs > new Date(activeReq.expiresAt).getTime()) {
+      const wib = getWibTimeParts();
+      await db
+        .update(passwordResetRequests)
+        .set({
+          status: 'rejected',
+          tokenHash: null,
+          resolvedAt: `${wib.dateIso} ${wib.hmFormatted}`,
+        })
+        .where(eq(passwordResetRequests.id, activeReq.id));
+      passwordResetVerifyFailures.delete(activeReq.id);
+      throw new RepositoryError(
+        400,
+        'Kode verifikasi telah kedaluwarsa. Silakan ajukan permintaan baru.'
+      );
+    }
+
+    const attempts = passwordResetVerifyFailures.get(activeReq.id) ?? 0;
+    if (attempts >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
+      throw new RepositoryError(
+        400,
+        'Terlalu banyak percobaan kode verifikasi. Silakan ajukan permintaan reset baru.'
+      );
+    }
+
+    if (!verifyResetCode(trimmedCode, activeReq.tokenHash)) {
+      const nextAttempts = attempts + 1;
+      if (nextAttempts >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
+        const wib = getWibTimeParts();
+        passwordResetVerifyFailures.delete(activeReq.id);
+        await db
+          .update(passwordResetRequests)
+          .set({
+            status: 'rejected',
+            tokenHash: null,
+            resolvedAt: `${wib.dateIso} ${wib.hmFormatted}`,
+          })
+          .where(eq(passwordResetRequests.id, activeReq.id));
+        throw new RepositoryError(
+          400,
+          'Terlalu banyak percobaan kode verifikasi. Silakan ajukan permintaan reset baru.'
+        );
+      }
+      passwordResetVerifyFailures.set(activeReq.id, nextAttempts);
+      throw new RepositoryError(400, 'Kode verifikasi tidak valid. Silakan coba lagi.');
+    }
+
+    passwordResetVerifyFailures.delete(activeReq.id);
+    const expiresInMs = new Date(activeReq.expiresAt).getTime() - nowMs;
+    const tokenTtlMs = Math.min(
+      PASSWORD_RESET_VERIFY_TOKEN_TTL_MS,
+      Math.max(30_000, expiresInMs)
+    );
+    const resetToken = createPasswordResetVerificationToken(
+      { requestId: activeReq.id, userId: targetUser.id },
+      tokenTtlMs
+    );
+
+    return {
+      ok: true,
+      resetToken,
+      expiresInSeconds: Math.ceil(tokenTtlMs / 1000),
+      message: 'Kode verifikasi berhasil. Lanjutkan untuk membuat kata sandi baru.',
+    };
+  } catch (error) {
+    throw wrapDbError('verifyPasswordResetOtp', error);
+  }
+}
+
 export async function confirmPasswordReset(
   identifier: string,
   code: string,
-  newPassword: string
+  newPassword: string,
+  resetToken = ''
 ): Promise<{ ok: true; message: string }> {
   try {
     await ensureExtendedSchema();
     const trimmed = identifier.trim();
     const lower = trimmed.toLowerCase();
+    const trimmedToken = resetToken.trim();
     if (!trimmed || !code.trim()) {
       throw new RepositoryError(400, 'Email/NIM dan kode reset wajib diisi.');
     }
@@ -4269,27 +4388,72 @@ export async function confirmPasswordReset(
       throw new RepositoryError(403, 'Akun Anda sedang dinonaktifkan oleh administrator.');
     }
 
-    const reqRows = await db
-      .select()
-      .from(passwordResetRequests)
-      .where(
-        sql`${passwordResetRequests.userId} = ${targetUser.id} AND ${passwordResetRequests.status} = 'approved'`
-      )
-      .orderBy(desc(passwordResetRequests.createdAt))
-      .limit(1);
+    const verifiedToken = trimmedToken
+      ? verifyPasswordResetVerificationToken(trimmedToken)
+      : null;
+    if (trimmedToken && !verifiedToken) {
+      throw new RepositoryError(
+        400,
+        'Sesi verifikasi kode telah berakhir. Silakan verifikasi kode kembali.'
+      );
+    }
+    if (verifiedToken && verifiedToken.userId !== targetUser.id) {
+      throw new RepositoryError(
+        400,
+        'Token verifikasi tidak sesuai dengan akun ini. Silakan verifikasi ulang.'
+      );
+    }
 
-    const activeReq = reqRows[0];
-    if (!activeReq || !activeReq.tokenHash || !activeReq.expiresAt) {
+    let activeReq: typeof passwordResetRequests.$inferSelect | undefined;
+    if (verifiedToken) {
+      const tokenRows = await db
+        .select()
+        .from(passwordResetRequests)
+        .where(eq(passwordResetRequests.id, verifiedToken.requestId))
+        .limit(1);
+      const candidate = tokenRows[0];
+      if (
+        !candidate ||
+        candidate.userId !== targetUser.id ||
+        candidate.status !== 'approved' ||
+        !candidate.tokenHash ||
+        !candidate.expiresAt
+      ) {
+        throw new RepositoryError(
+          400,
+          'Sesi verifikasi kode tidak berlaku lagi. Silakan verifikasi kode kembali.'
+        );
+      }
+      activeReq = candidate;
+    } else {
+      const reqRows = await db
+        .select()
+        .from(passwordResetRequests)
+        .where(
+          sql`${passwordResetRequests.userId} = ${targetUser.id} AND ${passwordResetRequests.status} = 'approved'`
+        )
+        .orderBy(desc(passwordResetRequests.createdAt))
+        .limit(1);
+      activeReq = reqRows[0];
+      if (!activeReq || !activeReq.tokenHash || !activeReq.expiresAt) {
+        throw new RepositoryError(400, 'Belum ada kode reset aktif untuk akun ini.');
+      }
+    }
+
+    const activeRequest = activeReq;
+    if (!activeRequest || !activeRequest.tokenHash || !activeRequest.expiresAt) {
       throw new RepositoryError(400, 'Belum ada kode reset aktif untuk akun ini.');
     }
-    if (Date.now() > new Date(activeReq.expiresAt).getTime()) {
+
+    if (Date.now() > new Date(activeRequest.expiresAt).getTime()) {
       await db
         .update(passwordResetRequests)
         .set({ status: 'rejected', tokenHash: null })
-        .where(eq(passwordResetRequests.id, activeReq.id));
+        .where(eq(passwordResetRequests.id, activeRequest.id));
+      passwordResetVerifyFailures.delete(activeRequest.id);
       throw new RepositoryError(400, 'Kode reset telah kedaluwarsa. Silakan ajukan permintaan baru.');
     }
-    if (!verifyResetCode(code, activeReq.tokenHash)) {
+    if (!verifyResetCode(code, activeRequest.tokenHash)) {
       throw new RepositoryError(400, 'Kode reset tidak sesuai. Periksa kembali kode yang Anda terima.');
     }
 
@@ -4301,7 +4465,7 @@ export async function confirmPasswordReset(
         .update(passwordResetRequests)
         .set({ status: 'completed', tokenHash: null, resolvedAt: completedAt })
         .where(
-          sql`${passwordResetRequests.id} = ${activeReq.id} AND ${passwordResetRequests.status} = 'approved'`
+          sql`${passwordResetRequests.id} = ${activeRequest.id} AND ${passwordResetRequests.status} = 'approved'`
         )
         .returning({ id: passwordResetRequests.id });
       if (consumed.length === 0) {
@@ -4319,6 +4483,8 @@ export async function confirmPasswordReset(
         .where(eq(users.id, targetUser.id));
     });
 
+    passwordResetVerifyFailures.delete(activeRequest.id);
+
     await insertAuditLog(
       toPublicUser(targetUser),
       'Reset Kata Sandi Mandiri',
@@ -4328,7 +4494,7 @@ export async function confirmPasswordReset(
 
     broadcastAdminRealtimeEvent({
       type: 'password_reset_updated',
-      requestId: activeReq.id,
+      requestId: activeRequest.id,
       status: 'completed',
       timestampMs: Date.now(),
     });

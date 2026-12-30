@@ -1,6 +1,7 @@
 const RESEND_ENDPOINT = 'https://api.resend.com/emails';
 const RESEND_TIMEOUT_MS = 10_000;
 const ABSENKU_LOGO_URL = 'https://www.absenkupkl.my.id/logo.png';
+const DEFAULT_SUPPORT_EMAIL = 'support@absenkupkl.my.id';
 const WIB_MONTHS = [
   'Januari',
   'Februari',
@@ -31,6 +32,7 @@ export interface SendEmailInput {
   subject: string;
   html: string;
   text?: string;
+  replyTo?: string;
 }
 
 export interface SendEmailResult {
@@ -58,6 +60,10 @@ export function isEmailDeliveryConfigured(): boolean {
 export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
   const apiKey = process.env['RESEND_API_KEY']?.trim();
   const from = process.env['RESEND_FROM_EMAIL']?.trim();
+  const replyTo =
+    input.replyTo?.trim() ||
+    process.env['RESEND_REPLY_TO_EMAIL']?.trim() ||
+    DEFAULT_SUPPORT_EMAIL;
 
   if (!apiKey || !from) {
     return { ok: false, skipped: true, error: 'Konfigurasi email (Resend) belum lengkap.' };
@@ -79,6 +85,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
         subject: input.subject,
         html: input.html,
         text: input.text,
+        ...(replyTo ? { reply_to: replyTo } : {}),
       }),
       signal: controller.signal,
     });
@@ -114,8 +121,11 @@ export async function sendPasswordResetOtpEmail(params: {
 }): Promise<SendEmailResult> {
   const expiresInMinutes = params.expiresInMinutes ?? 15;
   const recipientName = params.name.trim() || 'Pengguna';
+  const supportEmail =
+    process.env['RESEND_REPLY_TO_EMAIL']?.trim() || DEFAULT_SUPPORT_EMAIL;
   const safeName = escapeHtml(recipientName);
   const safeCode = escapeHtml(params.code);
+  const safeSupportEmail = escapeHtml(supportEmail);
   const wibTimestamp = formatWibTimestamp();
   const safeTimestamp = escapeHtml(wibTimestamp);
   const subject = 'Kode Reset Kata Sandi AbsenKu UMB';
@@ -130,8 +140,8 @@ export async function sendPasswordResetOtpEmail(params: {
     'Jika Anda tidak meminta reset kata sandi, abaikan email ini.',
     '',
     'Universitas Mayasari Bakti',
-    'Sistem Presensi PKL Mahasiswa · AbsenKu UMB',
-    'Email resmi dikirim otomatis. Jangan balas email ini.',
+    'Sistem Presensi PKL Siswa · AbsenKu UMB',
+    `Butuh bantuan? Hubungi ${supportEmail}.`,
   ].join('\n');
 
   const html = `<!doctype html>
@@ -153,7 +163,7 @@ export async function sendPasswordResetOtpEmail(params: {
       <h1 style="margin:0 0 16px;font-size:20px;line-height:1.35;">Kode Reset Kata Sandi</h1>
       <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">Halo ${safeName}, masukkan kode berikut untuk mengatur ulang kata sandi akun Anda:</p>
       <div style="margin:0 0 16px;padding:18px 12px;border-radius:14px;background:#ecfdf5;border:1px solid #a7f3d0;text-align:center;">
-        <div style="font-family:'Courier New',Courier,monospace;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:10px;color:#047857;user-select:all;-webkit-user-select:all;-ms-user-select:all;cursor:text;word-break:break-all;">${safeCode}</div>
+        <div style="font-family:'Courier New',Courier,monospace;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:10px;padding-left:10px;color:#047857;user-select:all;-webkit-user-select:all;-ms-user-select:all;cursor:text;">${safeCode}</div>
         <p style="margin:10px 0 0;font-size:11px;line-height:1.5;color:#047857;">Ketuk atau klik kode untuk menyalin seluruh 6 digit</p>
       </div>
       <p style="margin:0 0 12px;font-size:13px;line-height:1.6;color:#475569;">Kode berlaku <strong>${expiresInMinutes} menit</strong> dan hanya dapat digunakan sekali.</p>
@@ -162,8 +172,8 @@ export async function sendPasswordResetOtpEmail(params: {
       <div style="margin-top:20px;padding-top:16px;border-top:1px solid #e2e8f0;text-align:center;">
         <p style="margin:0 0 4px;font-size:11px;line-height:1.6;color:#94a3b8;">Dikirim pada ${safeTimestamp}</p>
         <p style="margin:0 0 2px;font-size:12px;font-weight:700;line-height:1.5;color:#334155;">Universitas Mayasari Bakti</p>
-        <p style="margin:0 0 4px;font-size:11px;line-height:1.6;color:#64748b;">Sistem Presensi PKL Mahasiswa · AbsenKu UMB</p>
-        <p style="margin:0;font-size:11px;line-height:1.6;color:#94a3b8;">Email resmi dikirim otomatis. Jangan balas email ini.</p>
+        <p style="margin:0 0 4px;font-size:11px;line-height:1.6;color:#64748b;">Sistem Presensi PKL Siswa · AbsenKu UMB</p>
+        <p style="margin:0;font-size:11px;line-height:1.6;color:#94a3b8;">Butuh bantuan? Hubungi <a href="mailto:${safeSupportEmail}" style="color:#047857;text-decoration:none;">${safeSupportEmail}</a>.</p>
       </div>
     </div>
   </body>
@@ -174,5 +184,6 @@ export async function sendPasswordResetOtpEmail(params: {
     subject,
     html,
     text,
+    replyTo: supportEmail,
   });
 }

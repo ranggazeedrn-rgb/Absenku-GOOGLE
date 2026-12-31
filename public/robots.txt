@@ -1,0 +1,5 @@
+# AbsenKu — Portal Presensi PKL Universitas Mayasari Bakti
+# SPA berbasis hash routing; endpoint API tidak untuk di-crawl.
+User-agent: *
+Allow: /
+Disallow: /api/

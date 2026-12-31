@@ -19,13 +19,13 @@
 
 ## Tentang
 
-AbsenKu menyatukan seluruh siklus Praktik Kerja Lapangan (PKL) di lingkungan **Universitas Mayasari Bakti** dalam satu antarmuka yang ringan, responsif, dan real-time. Mahasiswa melakukan presensi melalui QR unit kerja dengan validasi geofence, mencatat jurnal harian, dan mengajukan izin. Pembimbing memantau kehadiran real-time, memverifikasi jurnal serta izin, membuat QR unit kerja, dan memberi penilaian akhir. Administrator mengelola pengguna, penempatan, peran (RBAC), unit kerja, dan laporan kampus.
+AbsenKu menyatukan seluruh siklus Praktik Kerja Lapangan (PKL) di lingkungan **Universitas Mayasari Bakti** dalam satu antarmuka yang ringan, responsif, dan real-time. Siswa PKL melakukan presensi melalui QR unit kerja dengan validasi geofence, mencatat jurnal harian, dan mengajukan izin. Pembimbing memantau kehadiran real-time, memverifikasi jurnal serta izin, membuat QR unit kerja, dan memberi penilaian akhir. Administrator mengelola pengguna, penempatan, peran (RBAC), unit kerja, dan laporan kampus.
 
 Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ untuk dipakai di lapangan, serta tata letak terstruktur yang nyaman di layar desktop.
 
 ## Fitur
 
-| Mahasiswa | Pembimbing | Administrator |
+| Siswa PKL | Pembimbing | Administrator |
 | :--- | :--- | :--- |
 | Presensi masuk & pulang via QR unit | Analitik kehadiran real-time & mingguan | Dasbor & pengingat presensi kampus |
 | Validasi geofence radius lokasi | Verifikasi antrean jurnal & izin | Kelola pengguna, impor CSV & penempatan |
@@ -33,9 +33,9 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 | Riwayat & kalender kehadiran | Penilaian akhir & progres masa PKL | Laporan kehadiran & ekspor PDF/Excel |
 | Pengajuan izin/sakit & reset sandi via Admin | Rekap kehadiran & ekspor PDF/Excel | Unit kerja, angkatan, hari libur, audit & backup |
 
-**Presensi & Geofence.** Pembimbing atau Admin dapat menerbitkan QR unit dalam empat mode — **1 jam**, **berlaku hari ini**, **layar dinamis 45 detik**, atau **permanen**. Mahasiswa memindai QR melalui kamera atau input kode, lalu sistem mencatat waktu WIB dan koordinat dengan validasi radius lokasi (_geofence_, default 100 m). Admin dapat mengubah radius absensi kampus **20–5000 m** dan mengaktifkan kewajiban geofence lewat Pengaturan Sistem.
+**Presensi & Geofence.** Pembimbing atau Admin dapat menerbitkan QR unit dalam empat mode — **1 jam**, **berlaku hari ini**, **layar dinamis 45 detik**, atau **permanen**. Siswa PKL memindai QR melalui kamera atau input kode, lalu sistem mencatat waktu WIB dan koordinat dengan validasi radius lokasi (_geofence_, default 100 m). Admin dapat mengubah radius absensi kampus **20–5000 m** dan mengaktifkan kewajiban geofence lewat Pengaturan Sistem.
 
-**Jurnal & Izin.** Mahasiswa mendokumentasikan kegiatan harian beserta durasi dan lampiran, serta mengajukan izin/sakit. Pengajuan langsung masuk ke antrean verifikasi pembimbing dengan status disetujui, revisi, atau ditolak lengkap dengan catatan peninjau.
+**Jurnal & Izin.** Siswa PKL mendokumentasikan kegiatan harian beserta durasi dan lampiran, serta mengajukan izin/sakit. Pengajuan langsung masuk ke antrean verifikasi pembimbing dengan status disetujui, revisi, atau ditolak lengkap dengan catatan peninjau.
 
 **Penilaian PKL.** Nilai akhir dihitung otomatis dari kedisiplinan (25%), sikap (25%), performa kerja (30%), dan laporan akhir (20%), lengkap dengan konversi predikat huruf serta ekspor rekap ke PDF maupun Excel.
 
@@ -55,11 +55,11 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/readme/tampilan-siswa-beranda.png" alt="Beranda Mahasiswa AbsenKu" width="100%" /><br />
-      <sub><strong>Beranda Mahasiswa</strong> — Jam real-time WIB, status presensi harian, dan progres masa PKL.</sub>
+      <img src="docs/assets/readme/tampilan-siswa-beranda.png" alt="Beranda Siswa PKL AbsenKu" width="100%" /><br />
+      <sub><strong>Beranda Siswa PKL</strong> — Jam real-time WIB, status presensi harian, dan progres masa PKL.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/readme/tampilan-siswa-presensi.png" alt="Modal Presensi QR & Barcode Unit Mahasiswa" width="100%" /><br />
+      <img src="docs/assets/readme/tampilan-siswa-presensi.png" alt="Modal Presensi QR & Barcode Unit Siswa PKL" width="100%" /><br />
       <sub><strong>Presensi QR & Barcode Unit</strong> — Pemindaian barcode unit kerja dengan status masuk/pulang.</sub>
     </td>
   </tr>
@@ -80,7 +80,7 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/readme/tampilan-pembimbing-verifikasi.png" alt="Halaman Verifikasi Jurnal & Izin Pembimbing" width="100%" /><br />
-      <sub><strong>Verifikasi Jurnal & Izin</strong> — Peninjauan jurnal kegiatan dan pengajuan izin mahasiswa bimbingan.</sub>
+      <sub><strong>Verifikasi Jurnal & Izin</strong> — Peninjauan jurnal kegiatan dan pengajuan izin siswa PKL bimbingan.</sub>
     </td>
   </tr>
   <tr>
@@ -162,7 +162,7 @@ Buka [http://localhost:3000](http://localhost:3000). Data awal (peran, unit kerj
 
 | Peran | Email | Kata sandi |
 | :--- | :--- | :--- |
-| Mahasiswa | `siswa1@absenku.test` | `password` |
+| Siswa PKL | `siswa1@absenku.test` | `password` |
 | Pembimbing | `pembimbing@absenku.test` | `password` |
 | Administrator | `admin@absenku.test` | `password` |
 
@@ -179,27 +179,30 @@ Akun demo cepat tampil di halaman masuk secara default saat development. Atur `V
 | `npm start` | Menjalankan server aplikasi dari `server.ts` |
 | `npm run preview` | Pratinjau hasil build Vite |
 | `npm run lint` | Pemeriksaan tipe TypeScript (`tsc --noEmit`) |
+| `npm test` | Menjalankan unit test (`tsx --test src/utils/*.test.ts`) |
 | `npm run clean` | Membersihkan folder `dist/` dan `server.js` |
 
 ## Struktur
 
 ```text
 Absenku-GOOGLE/
+├── .github/workflows/ci.yml     # Workflow GitHub Actions (lint, test, build)
 ├── api/index.ts                 # Entry point Vercel Functions
-├── docs/assets/readme/          # Banner, logo, dan tangkapan layar dokumentasi
+├── docs/                        # Banner & tangkapan layar dokumentasi (docs/assets/readme/)
+├── public/                      # Aset statis, ikon PWA, webmanifest, dan robots.txt
+├── scripts/                     # Skrip utilitas CLI (create-admin.ts, neon.ts)
 ├── server.ts                    # API Express dan middleware Vite
 ├── src/
-│   ├── pages/                   # Halaman Login, Mahasiswa, Pembimbing, dan Admin
-│   ├── components/              # Layout navigasi, UI, QR scanner, chart, kalender
+│   ├── pages/                   # Halaman Login, Siswa PKL, Pembimbing, dan Admin
+│   ├── components/              # Layout navigasi, UI, peta geofence, QR scanner, chart, kalender
 │   ├── context/AppContext.tsx   # State global, autentikasi, dan sinkronisasi data
 │   ├── data/                    # Data seed awal dan struktur default kampus
 │   ├── db/                      # Schema Drizzle (18 tabel), repository, dan koneksi DB
-│   ├── lib/                     # Security HMAC/scrypt, realtime, dan helper Firebase
+│   ├── lib/                     # Security HMAC/scrypt, email, realtime, dan helper Firebase
 │   ├── middleware/              # Middleware autentikasi dan otorisasi API
 │   ├── utils/                   # Logika absensi, geofence, RBAC, QR unit, kode reset, ekspor
 │   ├── types/                   # Definisi tipe domain TypeScript
 │   └── index.css                # Token warna, efek clear bubble, dan gaya global
-├── public/                      # Aset statis dan ikon aplikasi
 ├── vercel.json                  # Rewrite dan konfigurasi serverless Vercel
 └── vite.config.ts               # Konfigurasi bundler Vite
 ```
@@ -235,7 +238,7 @@ Opsi CLI yang setara: `--email`, `--password`, dan `--name`. Jika email sudah te
 
 ```bash
 npm run lint                             # Pemeriksaan tipe TypeScript
-npx tsx --test src/utils/*.test.ts       # Menjalankan 41 unit test logika inti
+npm test                                 # Menjalankan unit test logika inti
 npm run build                            # Build produksi
 ```
 
@@ -244,5 +247,5 @@ Unit test di `src/utils/*.test.ts` mencakup validasi absensi, perhitungan geofen
 ---
 
 <div align="center">
-  <sub>Dibuat untuk mahasiswa PKL Universitas Mayasari Bakti.</sub>
+  <sub>Dibuat untuk siswa PKL Universitas Mayasari Bakti.</sub>
 </div>

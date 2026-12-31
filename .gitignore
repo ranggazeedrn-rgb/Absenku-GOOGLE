@@ -10,3 +10,8 @@ coverage/
 .env.local
 ACCOUNT-LOGIN.md
 docs/AUDIT.md
+.playwright-cli/
+INSTALL_STATUS.md
+server.js
+.vercel/
+docs/DEPLOYMENT_CONTEXT.md

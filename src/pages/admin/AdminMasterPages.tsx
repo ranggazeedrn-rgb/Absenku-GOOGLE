@@ -12,6 +12,12 @@ import {
 import { useApp } from '../../context/AppContext.js';
 import type { Cohort, Holiday, Placement, SchoolSchedule } from '../../types/absenku.js';
 import { formatIndonesianDate } from '../../utils/attendanceLogic.js';
+import {
+  addDaysIso,
+  countRangeDays,
+  groupConsecutiveHolidays,
+  MAX_HOLIDAY_RANGE_DAYS,
+} from '../../utils/holidayRange.js';
 import { TopHeader } from '../../components/layout/TopHeader.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { ResponsiveTable } from '../../components/ui/ResponsiveTable.js';
@@ -1027,6 +1033,28 @@ export function AdminAngkatan({
 }
 
 /* ========================= HARI LIBUR ========================= */
+
+const HOLIDAY_TYPE_LABEL: Record<Holiday['type'], string> = {
+  nasional: 'Nasional',
+  kampus: 'Kampus',
+  unit: 'Unit Kerja',
+};
+
+const HOLIDAY_TYPE_BADGE: Record<Holiday['type'], string> = {
+  nasional: 'bg-rose-50 text-rose-700 border-rose-200',
+  kampus: 'bg-brand-50 text-brand-700 border-brand-200',
+  unit: 'bg-amber-50 text-amber-700 border-amber-200',
+};
+
+type HolidayDateMode = 'single' | 'range';
+
+const HOLIDAY_SHORTCUTS: { label: string; offset: number; rangeLength: number }[] = [
+  { label: 'Hari Ini', offset: 0, rangeLength: 0 },
+  { label: 'Besok', offset: 1, rangeLength: 0 },
+  { label: '+3 Hari', offset: 0, rangeLength: 3 },
+  { label: '+1 Minggu', offset: 0, rangeLength: 7 },
+];
+
 export function AdminHariLibur({
   onOpenNotifications,
   onOpenProfile,
@@ -1034,16 +1062,22 @@ export function AdminHariLibur({
   onOpenNotifications: () => void;
   onOpenProfile: () => void;
 }) {
-  const { holidays, saveHoliday, deleteHoliday } = useApp();
+  const { holidays, saveHoliday, deleteHoliday, todayIso } = useApp();
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | Holiday['type']>('all');
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | undefined>(undefined);
+  const [dateMode, setDateMode] = useState<HolidayDateMode>('single');
   const [date, setDate] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [name, setName] = useState('');
   const [type, setType] = useState<Holiday['type']>('nasional');
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [deleteTarget, setDeleteTarget] = useState<Holiday | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    description: string;
+    ids: string[];
+  } | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1056,9 +1090,27 @@ export function AdminHariLibur({
       .sort((a, b) => a.date.localeCompare(b.date));
   }, [holidays, query, typeFilter]);
 
+  const groups = useMemo(() => groupConsecutiveHolidays(filtered), [filtered]);
+
+  const rangeDays =
+    dateMode === 'range' ? countRangeDays(startDate, endDate) : null;
+  const previewText = (() => {
+    if (dateMode === 'single') {
+      return date
+        ? `Total: 1 hari libur (${formatIndonesianDate(date, true)})`
+        : null;
+    }
+    if (!startDate || !endDate) return null;
+    if (rangeDays === null) return null;
+    return `Total: ${rangeDays} hari libur (${formatIndonesianDate(startDate, true)} – ${formatIndonesianDate(endDate, true)})`;
+  })();
+
   const openAdd = () => {
     setEditId(undefined);
-    setDate('');
+    setDateMode('single');
+    setDate(todayIso);
+    setStartDate(todayIso);
+    setEndDate(todayIso);
     setName('');
     setType('nasional');
     setErrors({});
@@ -1067,24 +1119,59 @@ export function AdminHariLibur({
 
   const openEdit = (h: Holiday) => {
     setEditId(h.id);
+    setDateMode('single');
     setDate(h.date);
+    setStartDate(h.date);
+    setEndDate(h.date);
     setName(h.name);
     setType(h.type);
     setErrors({});
     setFormOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const applyShortcut = (offset: number, rangeLength: number) => {
+    setErrors({});
+    if (dateMode === 'single') {
+      setDate(addDaysIso(todayIso, offset));
+    } else {
+      const start = addDaysIso(todayIso, offset);
+      setStartDate(start);
+      setEndDate(addDaysIso(start, rangeLength));
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextErr: Record<string, string> = {};
-    if (!date) nextErr.date = 'Tanggal wajib dipilih.';
+    if (dateMode === 'single') {
+      if (!date) nextErr.date = 'Tanggal wajib dipilih.';
+    } else {
+      if (!startDate) nextErr.startDate = 'Tanggal Mulai wajib dipilih.';
+      if (!endDate) nextErr.endDate = 'Tanggal Selesai wajib dipilih.';
+      if (startDate && endDate) {
+        const days = countRangeDays(startDate, endDate);
+        if (days === null) {
+          nextErr.endDate = 'Tanggal Selesai harus setelah atau sama dengan Tanggal Mulai.';
+        } else if (days > MAX_HOLIDAY_RANGE_DAYS) {
+          nextErr.endDate = `Rentang hari libur maksimal ${MAX_HOLIDAY_RANGE_DAYS} hari.`;
+        }
+      }
+    }
     if (name.trim().length < 3) nextErr.name = 'Nama hari libur minimal 3 karakter.';
     if (Object.keys(nextErr).length > 0) {
       setErrors(nextErr);
       return;
     }
-    saveHoliday({ id: editId, date, name: name.trim(), type });
-    setFormOpen(false);
+    const ok =
+      dateMode === 'range' && !editId
+        ? await saveHoliday({
+            date: startDate,
+            endDate,
+            name: name.trim(),
+            type,
+          })
+        : await saveHoliday({ id: editId, date, name: name.trim(), type });
+    if (ok) setFormOpen(false);
   };
 
   return (
@@ -1143,38 +1230,115 @@ export function AdminHariLibur({
           />
         ) : (
           <div className="space-y-2.5">
-            {filtered.map((h) => (
-              <div
-                key={h.id}
-                className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-slate-900">{h.name}</p>
-                  <p className="text-xs text-slate-500 mt-0.5 capitalize">
-                    {formatIndonesianDate(h.date)} · Libur{' '}
-                    {h.type === 'unit' ? 'Unit Kerja' : h.type}
-                  </p>
+            {groups.map((group) => {
+              const only = group.rows.length === 1 ? group.rows[0] : null;
+              return (
+                <div
+                  key={group.key}
+                  className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 break-words">{group.name}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {only
+                          ? formatIndonesianDate(only.date)
+                          : `${formatIndonesianDate(group.startDate)} – ${formatIndonesianDate(group.endDate)} · ${group.rows.length} hari`}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 text-[10px] font-bold px-2 py-1 rounded-full border ${HOLIDAY_TYPE_BADGE[group.type]}`}
+                    >
+                      {HOLIDAY_TYPE_LABEL[group.type]}
+                    </span>
+                  </div>
+
+                  {only ? (
+                    <div className="flex items-center gap-1.5 justify-end">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(only)}
+                        aria-label={`Edit ${only.name}`}
+                        className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteTarget({
+                            description: `Hari libur "${only.name}" pada ${formatIndonesianDate(only.date)} akan dihapus.`,
+                            ids: [only.id],
+                          })
+                        }
+                        aria-label={`Hapus ${only.name}`}
+                        className="min-w-[44px] min-h-[44px] rounded-xl border border-rose-200 bg-rose-50 flex items-center justify-center text-rose-700"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              description: `"${group.name}" (${formatIndonesianDate(group.startDate)} – ${formatIndonesianDate(group.endDate)}) akan dihapus semuanya (${group.rows.length} hari libur).`,
+                              ids: group.rows.map((r) => r.id),
+                            })
+                          }
+                          className="min-h-[44px] px-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>Hapus Rentang ({group.rows.length})</span>
+                        </button>
+                      </div>
+                      <details className="rounded-xl border border-slate-200/80 bg-slate-50/60">
+                        <summary className="cursor-pointer select-none px-3 py-2.5 text-xs font-semibold text-slate-600">
+                          Lihat / edit per tanggal ({group.rows.length})
+                        </summary>
+                        <ul className="px-3 pb-2 space-y-1">
+                          {group.rows.map((r) => (
+                            <li
+                              key={r.id}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200/70 px-2.5 py-1.5"
+                            >
+                              <span className="text-xs text-slate-700">
+                                {formatIndonesianDate(r.date)}
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEdit(r)}
+                                  aria-label={`Edit ${r.name} ${r.date}`}
+                                  className="min-w-[36px] min-h-[36px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDeleteTarget({
+                                      description: `Hari libur "${r.name}" pada ${formatIndonesianDate(r.date)} akan dihapus.`,
+                                      ids: [r.id],
+                                    })
+                                  }
+                                  aria-label={`Hapus ${r.name} ${r.date}`}
+                                  className="min-w-[36px] min-h-[36px] rounded-lg border border-rose-200 bg-rose-50 flex items-center justify-center text-rose-700"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    </>
+                  )}
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(h)}
-                    aria-label={`Edit ${h.name}`}
-                    className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(h)}
-                    aria-label={`Hapus ${h.name}`}
-                    className="min-w-[44px] min-h-[44px] rounded-xl border border-rose-200 bg-rose-50 flex items-center justify-center text-rose-700"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </main>
@@ -1184,19 +1348,122 @@ export function AdminHariLibur({
         onClose={() => setFormOpen(false)}
         title={editId ? 'Edit Hari Libur' : 'Tambah Hari Libur'}
       >
-        <form onSubmit={handleSave} className="space-y-3.5">
+        <form onSubmit={handleSave} className="space-y-3.5 pb-safe">
+          {!editId && (
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Mode Tanggal
+              </span>
+              <div
+                role="group"
+                aria-label="Mode tanggal hari libur"
+                className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
+              >
+                {(
+                  [
+                    { id: 'single', label: '1 Hari' },
+                    { id: 'range', label: 'Rentang Tanggal' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={dateMode === opt.id}
+                    onClick={() => {
+                      setDateMode(opt.id);
+                      setErrors({});
+                      if (opt.id === 'range') {
+                        setStartDate(date || todayIso);
+                        setEndDate(endDate && date && endDate >= date ? endDate : date || todayIso);
+                      } else {
+                        setDate(startDate || todayIso);
+                      }
+                    }}
+                    className={`min-h-[44px] rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                      dateMode === opt.id
+                        ? 'bg-white text-brand-700 shadow-xs border border-brand-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div>
-            <label htmlFor="hol-date" className="block text-xs font-semibold text-slate-700 mb-1">
-              Tanggal
-            </label>
-            <input
-              id="hol-date"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
-            />
-            {errors.date && <p className="text-xs text-rose-600 mt-1">{errors.date}</p>}
+            <div className="flex flex-wrap gap-1.5 mb-2" aria-label="Pintasan tanggal">
+              {HOLIDAY_SHORTCUTS.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() => applyShortcut(s.offset, s.rangeLength)}
+                  className="min-h-[36px] px-3 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            {dateMode === 'single' || editId ? (
+              <>
+                <label htmlFor="hol-date" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tanggal
+                </label>
+                <input
+                  id="hol-date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+                />
+                {errors.date && <p className="text-xs text-rose-600 mt-1">{errors.date}</p>}
+              </>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="hol-start-date" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Tanggal Mulai
+                  </label>
+                  <input
+                    id="hol-start-date"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+                  />
+                  {errors.startDate && (
+                    <p className="text-xs text-rose-600 mt-1">{errors.startDate}</p>
+                  )}
+                </div>
+                <div>
+                  <label htmlFor="hol-end-date" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Tanggal Selesai
+                  </label>
+                  <input
+                    id="hol-end-date"
+                    type="date"
+                    value={endDate}
+                    min={startDate || undefined}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+                  />
+                  {errors.endDate && (
+                    <p className="text-xs text-rose-600 mt-1">{errors.endDate}</p>
+                  )}
+                </div>
+              </div>
+            )}
+            {previewText && (
+              <p aria-live="polite" className="text-xs font-medium text-brand-700 mt-1.5">
+                {previewText}
+              </p>
+            )}
+            {dateMode === 'range' && !editId && rangeDays !== null && rangeDays > MAX_HOLIDAY_RANGE_DAYS && (
+              <p className="text-xs text-rose-600 mt-1">
+                Rentang melebihi maksimal {MAX_HOLIDAY_RANGE_DAYS} hari.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="hol-name" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1206,6 +1473,7 @@ export function AdminHariLibur({
               id="hol-name"
               type="text"
               value={name}
+              placeholder="Cth: Cuti Bersama Tahun Baru"
               onChange={(e) => setName(e.target.value)}
               className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
             />
@@ -1230,7 +1498,11 @@ export function AdminHariLibur({
             type="submit"
             className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold"
           >
-            Simpan Hari Libur
+            {editId
+              ? 'Perbarui Hari Libur'
+              : dateMode === 'range'
+              ? `Simpan ${rangeDays ?? ''} Hari Libur`.replace('  ', ' ')
+              : 'Simpan Hari Libur'}
           </button>
         </form>
       </BottomSheet>
@@ -1239,11 +1511,15 @@ export function AdminHariLibur({
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
-          if (deleteTarget) deleteHoliday(deleteTarget.id);
+          if (deleteTarget) void deleteHoliday(deleteTarget.ids);
         }}
         title="Hapus Hari Libur?"
-        description={`Hari libur "${deleteTarget?.name ?? ''}" akan dihapus.`}
-        confirmLabel="Ya, Hapus"
+        description={deleteTarget?.description ?? ''}
+        confirmLabel={
+          deleteTarget && deleteTarget.ids.length > 1
+            ? `Ya, Hapus ${deleteTarget.ids.length} Hari`
+            : 'Ya, Hapus'
+        }
       />
     </div>
   );

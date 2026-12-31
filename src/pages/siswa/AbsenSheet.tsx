@@ -14,6 +14,7 @@ import {
 import { useApp } from '../../context/AppContext.js';
 import type { BarcodeSimulationMode } from '../../types/absenku.js';
 import { BottomSheet } from '../../components/ui/BottomSheet.js';
+import { ThoughtLine } from '../../components/ui/ThoughtLine.js';
 import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { UnitBarcodeGraphic } from '../../components/ui/UnitBarcodeGraphic.js';
 import {
@@ -25,20 +26,30 @@ import { getSynchronizedWibTime } from '../../utils/clockSync.js';
 import { parseDynamicQrPayload } from '../../utils/geofence.js';
 import { parseManagedUnitQrPayload } from '../../utils/unitQr.js';
 
-function getBrowserCoordinates(): Promise<{ lat?: number; lng?: number }> {
+type CachedCoordinates = { lat: number; lng: number; timestamp: number };
+
+const GPS_FRESH_MS = 15_000;
+const GPS_OPTIONS: PositionOptions = {
+  enableHighAccuracy: true,
+  timeout: 5000,
+  maximumAge: GPS_FRESH_MS,
+};
+
+/** One-shot fix used only when the warm cache is missing/stale. Never rejects. */
+function getFreshCoordinates(): Promise<CachedCoordinates | null> {
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return Promise.resolve({});
+    return Promise.resolve(null);
   }
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
-      (position) => {
+      (position) =>
         resolve({
           lat: position.coords.latitude,
           lng: position.coords.longitude,
-        });
-      },
-      () => resolve({}),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+          timestamp: Date.now(),
+        }),
+      () => resolve(null),
+      GPS_OPTIONS
     );
   });
 }
@@ -60,6 +71,12 @@ export function AbsenSheet({
   const [manualError, setManualError] = useState('');
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [submitStage, setSubmitStage] = useState<number | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<'warming' | 'ready' | 'error'>('warming');
+  // Synchronous double-submit guard: set before any await, unlike state.
+  const submittingRef = useRef(false);
+  const coordsRef = useRef<CachedCoordinates | null>(null);
+  const gpsWatchRef = useRef<number | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -88,10 +105,61 @@ export function AbsenSheet({
       setManualCode('');
       setManualError('');
       setSubmitError('');
+      setSubmitStage(null);
       setCameraNote('');
     }
     return () => stopCamera();
   }, [open, stopCamera]);
+
+  // GPS warm-up: start watching as soon as the scanner opens so a fix is
+  // usually cached by the time the student taps Absen (no cold-start wait).
+  useEffect(() => {
+    if (!open) {
+      if (gpsWatchRef.current !== null) {
+        navigator.geolocation?.clearWatch(gpsWatchRef.current);
+        gpsWatchRef.current = null;
+      }
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('error');
+      return;
+    }
+    setGpsStatus(coordsRef.current ? 'ready' : 'warming');
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        coordsRef.current = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          timestamp: Date.now(),
+        };
+        setGpsStatus('ready');
+      },
+      () => {
+        if (!coordsRef.current) setGpsStatus('error');
+      },
+      GPS_OPTIONS
+    );
+    gpsWatchRef.current = watchId;
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      if (gpsWatchRef.current === watchId) gpsWatchRef.current = null;
+    };
+  }, [open]);
+
+  /** Cached fix if <15s old, otherwise one fresh fix. Resolves null on failure. */
+  const resolveCoordinates = useCallback(async (): Promise<CachedCoordinates | null> => {
+    const cached = coordsRef.current;
+    if (cached && Date.now() - cached.timestamp < GPS_FRESH_MS) return cached;
+    const fresh = await getFreshCoordinates();
+    if (fresh) {
+      coordsRef.current = fresh;
+      setGpsStatus('ready');
+    } else if (!cached) {
+      setGpsStatus('error');
+    }
+    return fresh ?? cached;
+  }, []);
 
   // Real live camera QR frame scanner via jsQR
   useEffect(() => {
@@ -269,13 +337,24 @@ export function AbsenSheet({
   };
 
   const handlePrimaryAbsen = async () => {
-    if (!scanValidation?.valid || !scannedCode) return;
+    if (!scanValidation?.valid || !scannedCode || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitBusy(true);
+    setSubmitStage(0);
     setSubmitError('');
     try {
+      setSubmitStage(1);
+      const coords = await resolveCoordinates();
+      if (!coords && settings.requireGeofence) {
+        setSubmitError(
+          'Lokasi GPS belum tersedia. Izinkan akses lokasi pada browser, tunggu ikon lokasi muncul, lalu coba absen lagi.'
+        );
+        return;
+      }
+      setSubmitStage(2);
       const payload = {
         scannedBarcode: scannedCode,
-        ...(await getBrowserCoordinates()),
+        ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
       };
       const res = !hasCheckedIn
         ? await checkIn(payload)
@@ -289,23 +368,36 @@ export function AbsenSheet({
         setSubmitError(res.message);
       }
     } finally {
+      submittingRef.current = false;
       setSubmitBusy(false);
+      setSubmitStage(null);
     }
   };
 
   const handleManualSubmit = async () => {
+    if (submittingRef.current) return;
     setManualError('');
     setSubmitError('');
     if (manualReason.trim().length < 10) {
       setManualError('Alasan absen manual minimal 10 karakter.');
       return;
     }
+    submittingRef.current = true;
     setSubmitBusy(true);
+    setSubmitStage(1);
     try {
+      const coords = await resolveCoordinates();
+      if (!coords && settings.requireGeofence) {
+        setManualError(
+          'Lokasi GPS belum tersedia. Izinkan akses lokasi pada browser, tunggu ikon lokasi muncul, lalu coba lagi.'
+        );
+        return;
+      }
+      setSubmitStage(2);
       const payload = {
         isManual: true,
         manualReason: manualReason.trim(),
-        ...(await getBrowserCoordinates()),
+        ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
       };
       const res = !hasCheckedIn
         ? await checkIn(payload)
@@ -319,7 +411,9 @@ export function AbsenSheet({
         setManualError(res.message);
       }
     } finally {
+      submittingRef.current = false;
       setSubmitBusy(false);
+      setSubmitStage(null);
     }
   };
 
@@ -503,6 +597,14 @@ export function AbsenSheet({
               </div>
             </div>
 
+            <p className="text-[11px] text-slate-300" aria-live="polite">
+              {gpsStatus === 'ready'
+                ? 'Lokasi GPS siap — absen akan langsung terkirim.'
+                : gpsStatus === 'warming'
+                ? 'Mencari lokasi GPS…'
+                : 'Lokasi GPS belum tersedia. Izinkan akses lokasi agar geofence dapat diverifikasi.'}
+            </p>
+
             {cameraNote && (
               <p className="text-[11px] text-amber-200 leading-relaxed">{cameraNote}</p>
             )}
@@ -615,10 +717,13 @@ export function AbsenSheet({
                 </p>
               )}
 
+              {submitBusy && submitStage !== null && <ThoughtLine activeIndex={submitStage} />}
+
               <button
                 type="button"
                 disabled={submitBusy}
                 onClick={handlePrimaryAbsen}
+                aria-disabled={submitBusy}
                 className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm shadow-brand-600/20 transition-colors"
               >
                 <CheckCircle2 className="w-4 h-4" />
@@ -673,10 +778,14 @@ export function AbsenSheet({
                   {manualError && (
                     <p className="text-xs font-medium text-rose-600">{manualError}</p>
                   )}
+                  {submitBusy && submitStage !== null && (
+                    <ThoughtLine activeIndex={submitStage} />
+                  )}
                   <button
                     type="button"
                     disabled={submitBusy}
                     onClick={handleManualSubmit}
+                    aria-disabled={submitBusy}
                     className="w-full min-h-[48px] rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
                   >
                     {submitBusy

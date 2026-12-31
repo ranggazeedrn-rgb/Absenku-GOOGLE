@@ -378,6 +378,71 @@ async function ensureSchedulesAndUniformsSeeded(): Promise<void> {
   }
 }
 
+// In-memory cache (TTL 60s) for rarely-changed attendance config: campus
+// settings/geofence, work units, and holidays. Warm serverless instances
+// (Vercel Hobby) skip re-querying Neon on every check-in/bootstrap.
+// Invalidated below whenever an admin mutates any of these tables.
+const ATTENDANCE_CONFIG_TTL_MS = 60_000;
+
+type AttendanceConfig = {
+  settings: AppSettings;
+  holidays: Holiday[];
+  workUnits: PklLocation[];
+};
+
+let attendanceConfigCache: (AttendanceConfig & { expiresAt: number }) | null = null;
+let attendanceConfigPromise: Promise<AttendanceConfig> | null = null;
+
+export function invalidateAttendanceConfigCache(): void {
+  attendanceConfigCache = null;
+  attendanceConfigPromise = null;
+}
+
+function mapSettingsRow(row: typeof appSettings.$inferSelect): AppSettings {
+  return {
+    allowManualAttendance: row.allowManualAttendance,
+    defaultWorkStart: row.defaultWorkStart,
+    defaultWorkEnd: row.defaultWorkEnd,
+    defaultToleranceMinutes: row.defaultToleranceMinutes,
+    maxAttachmentMb: row.maxAttachmentMb,
+    requireGeofence: Boolean(row.requireGeofence),
+    requireDynamicQr: Boolean(row.requireDynamicQr),
+    geofenceRadiusMeters: row.geofenceRadiusMeters,
+    geofenceCenterLat: row.geofenceCenterLat ?? DEFAULT_GEOFENCE_CENTER_LAT,
+    geofenceCenterLng: row.geofenceCenterLng ?? DEFAULT_GEOFENCE_CENTER_LNG,
+    breakStart: row.breakStart ?? '12:00',
+    breakEnd: row.breakEnd ?? '13:00',
+    workRules: Array.isArray(row.workRules) ? row.workRules : [],
+  };
+}
+
+async function getCachedAttendanceConfig(): Promise<AttendanceConfig> {
+  if (attendanceConfigCache && attendanceConfigCache.expiresAt > Date.now()) {
+    return attendanceConfigCache;
+  }
+  if (attendanceConfigPromise) return attendanceConfigPromise;
+  const promise = (async (): Promise<AttendanceConfig> => {
+    const [unitRows, holidayRows, settingsRows] = await Promise.all([
+      db.select().from(workUnits),
+      db.select().from(holidays),
+      db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1),
+    ]);
+    const config: AttendanceConfig = {
+      settings: settingsRows[0] ? mapSettingsRow(settingsRows[0]) : { ...INITIAL_SETTINGS },
+      holidays: holidayRows as Holiday[],
+      workUnits: unitRows as PklLocation[],
+    };
+    attendanceConfigCache = { ...config, expiresAt: Date.now() + ATTENDANCE_CONFIG_TTL_MS };
+    return config;
+  })();
+  attendanceConfigPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (attendanceConfigPromise === promise) attendanceConfigPromise = null;
+  }
+}
+
 export async function getAllRoles(): Promise<CustomRole[]> {
   try {
     await ensureRolesSeeded();
@@ -1016,12 +1081,10 @@ export async function getBootstrapForUser(authUser: User) {
             );
 
     const [
-      allLocations,
+      attendanceConfig,
       allCohorts,
       allSchoolSchedules,
       allDailyUniforms,
-      allHolidays,
-      settingsRows,
       scopedUsersRows,
       scopedPlacements,
       scopedAttendanceRows,
@@ -1032,12 +1095,10 @@ export async function getBootstrapForUser(authUser: User) {
       allAuditLogs,
       allResetRows,
     ] = await Promise.all([
-      db.select().from(workUnits),
+      getCachedAttendanceConfig(),
       db.select().from(cohorts),
       db.select().from(schoolSchedules),
       db.select().from(dailyUniforms),
-      db.select().from(holidays),
-      db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1),
       usersQuery,
       placementsQuery,
       attendanceQuery,
@@ -1062,25 +1123,7 @@ export async function getBootstrapForUser(authUser: User) {
         : Promise.resolve([] as Array<typeof passwordResetRequests.$inferSelect>),
     ]);
 
-    const settings: AppSettings = settingsRows[0]
-      ? {
-          allowManualAttendance: settingsRows[0].allowManualAttendance,
-          defaultWorkStart: settingsRows[0].defaultWorkStart,
-          defaultWorkEnd: settingsRows[0].defaultWorkEnd,
-          defaultToleranceMinutes: settingsRows[0].defaultToleranceMinutes,
-          maxAttachmentMb: settingsRows[0].maxAttachmentMb,
-          requireGeofence: Boolean(settingsRows[0].requireGeofence),
-          requireDynamicQr: Boolean(settingsRows[0].requireDynamicQr),
-          geofenceRadiusMeters: settingsRows[0].geofenceRadiusMeters,
-          geofenceCenterLat:
-            settingsRows[0].geofenceCenterLat ?? DEFAULT_GEOFENCE_CENTER_LAT,
-          geofenceCenterLng:
-            settingsRows[0].geofenceCenterLng ?? DEFAULT_GEOFENCE_CENTER_LNG,
-          breakStart: settingsRows[0].breakStart ?? '12:00',
-          breakEnd: settingsRows[0].breakEnd ?? '13:00',
-          workRules: Array.isArray(settingsRows[0].workRules) ? settingsRows[0].workRules : [],
-        }
-      : { ...INITIAL_SETTINGS };
+    const settings: AppSettings = attendanceConfig.settings;
 
     const publicUsers = scopedUsersRows.map(toPublicUser);
     const userById = new Map(publicUsers.map((u) => [u.id, u]));
@@ -1139,12 +1182,12 @@ export async function getBootstrapForUser(authUser: User) {
         ? allRoles
         : allRoles.filter((r) => r.active || r.id === authUser.customRoleId),
       users: publicUsers,
-      locations: allLocations as PklLocation[],
+      locations: attendanceConfig.workUnits,
       cohorts: allCohorts as Cohort[],
       schoolSchedules: allSchoolSchedules.map(toSchoolSchedule),
       dailyUniforms: allDailyUniforms.map(toDailyUniform),
       placements: scopedPlacementsOut,
-      holidays: allHolidays as Holiday[],
+      holidays: attendanceConfig.holidays,
       attendance: scopedAttendanceRows.map((a) => ({
         ...a,
         checkInTime: a.checkInTime ?? undefined,
@@ -1350,9 +1393,16 @@ export async function recordCheckIn(
   try {
     await ensureExtendedSchema();
     const wib = getWibTimeParts();
-    const allUnits = (await db.select().from(workUnits)) as PklLocation[];
-    const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
-    const settings = settingsRows[0] ?? INITIAL_SETTINGS;
+    const [{ settings, workUnits: allUnits }, todayRows] = await Promise.all([
+      getCachedAttendanceConfig(),
+      db
+        .select()
+        .from(attendanceRecords)
+        .where(
+          sql`${attendanceRecords.studentId} = ${authUser.id} AND ${attendanceRecords.date} = ${wib.dateIso}`
+        )
+        .limit(1),
+    ]);
 
     if (!authUser.locationId) {
       return {
@@ -1362,13 +1412,6 @@ export async function recordCheckIn(
       };
     }
 
-    const todayRows = await db
-      .select()
-      .from(attendanceRecords)
-      .where(
-        sql`${attendanceRecords.studentId} = ${authUser.id} AND ${attendanceRecords.date} = ${wib.dateIso}`
-      )
-      .limit(1);
     const existing = todayRows[0];
 
     if (existing?.checkInTime) {
@@ -1528,17 +1571,16 @@ export async function recordCheckOut(
   try {
     await ensureExtendedSchema();
     const wib = getWibTimeParts();
-    const allUnits = (await db.select().from(workUnits)) as PklLocation[];
-    const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
-    const settings = settingsRows[0] ?? INITIAL_SETTINGS;
-
-    const todayRows = await db
-      .select()
-      .from(attendanceRecords)
-      .where(
-        sql`${attendanceRecords.studentId} = ${authUser.id} AND ${attendanceRecords.date} = ${wib.dateIso}`
-      )
-      .limit(1);
+    const [{ settings, workUnits: allUnits }, todayRows] = await Promise.all([
+      getCachedAttendanceConfig(),
+      db
+        .select()
+        .from(attendanceRecords)
+        .where(
+          sql`${attendanceRecords.studentId} = ${authUser.id} AND ${attendanceRecords.date} = ${wib.dateIso}`
+        )
+        .limit(1),
+    ]);
     const existing = todayRows[0];
 
     if (!existing || !existing.checkInTime) {
@@ -2671,6 +2713,7 @@ export async function adminSaveLocation(
         name,
         `Barcode ${barcodeCode} · Radius ${radiusMeters} m`
       );
+      invalidateAttendanceConfigCache();
       return updated[0] as PklLocation;
     }
     const newLoc = { id: `unit-${Date.now()}`, ...payload };
@@ -2681,6 +2724,7 @@ export async function adminSaveLocation(
       newLoc.name,
       `Barcode ${newLoc.barcodeCode} · Radius ${newLoc.radiusMeters} m`
     );
+    invalidateAttendanceConfigCache();
     return inserted[0] as PklLocation;
   } catch (error) {
     throw wrapDbError('adminSaveLocation', error);
@@ -2703,6 +2747,7 @@ export async function adminToggleLocationActive(actor: User, locId: string): Pro
       target.name,
       `Status operasional diubah menjadi ${target.active ? 'Nonaktif' : 'Aktif'}`
     );
+    invalidateAttendanceConfigCache();
     return (updated[0] as PklLocation | undefined) ?? null;
   } catch (error) {
     throw wrapDbError('adminToggleLocationActive', error);
@@ -2715,6 +2760,7 @@ export async function adminDeleteLocation(actor: User, locId: string): Promise<s
     const target = rows[0];
     if (!target) return null;
     await db.delete(workUnits).where(eq(workUnits.id, locId));
+    invalidateAttendanceConfigCache();
     await insertAuditLog(actor, 'Hapus Unit Kerja', target.name, target.address);
     return target.id;
   } catch (error) {
@@ -3016,6 +3062,7 @@ export async function adminSaveHoliday(
         throw new RepositoryError(404, 'Data hari libur tidak ditemukan.');
       }
       await insertAuditLog(actor, 'Perbarui Hari Libur', name, `${date} · ${type}`);
+      invalidateAttendanceConfigCache();
       return updated[0] as Holiday;
     }
     const inserted = await db
@@ -3023,9 +3070,117 @@ export async function adminSaveHoliday(
       .values({ ...payload, id: `hol-${Date.now()}` })
       .returning();
     await insertAuditLog(actor, 'Tambah Hari Libur', name, `${date} · ${type}`);
+    invalidateAttendanceConfigCache();
     return inserted[0] as Holiday;
   } catch (error) {
     throw wrapDbError('adminSaveHoliday', error);
+  }
+}
+
+export interface AdminSaveHolidayRangeResult {
+  holidays: Holiday[];
+  added: number;
+  updated: number;
+}
+
+/**
+ * Bulk-saves a date range as one row per date (the existing schema), so
+ * alpa/heatmap/export logic that reads `holidays.date` sees every day.
+ * Dates that already have a holiday row are updated in place, never duplicated.
+ */
+export async function adminSaveHolidayRange(
+  actor: User,
+  input: { startDate: string; endDate: string; name: string; type: Holiday['type'] }
+): Promise<AdminSaveHolidayRangeResult> {
+  try {
+    const startDate = sanitizeIsoDate(input.startDate, 'tanggal mulai hari libur');
+    const endDate = sanitizeIsoDate(input.endDate, 'tanggal selesai hari libur');
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (name.length < 3) {
+      throw new RepositoryError(400, 'Nama hari libur minimal 3 karakter.');
+    }
+    if (input.type !== 'nasional' && input.type !== 'kampus' && input.type !== 'unit') {
+      throw new RepositoryError(400, 'Jenis hari libur tidak valid.');
+    }
+    if (endDate < startDate) {
+      throw new RepositoryError(400, 'Tanggal Selesai harus setelah atau sama dengan Tanggal Mulai.');
+    }
+    const dates: string[] = [];
+    for (
+      let ms = Date.parse(`${startDate}T00:00:00Z`);
+      ms <= Date.parse(`${endDate}T00:00:00Z`);
+      ms += 86_400_000
+    ) {
+      dates.push(new Date(ms).toISOString().slice(0, 10));
+      if (dates.length > 366) {
+        throw new RepositoryError(400, 'Rentang hari libur maksimal 366 hari.');
+      }
+    }
+    const type = input.type;
+    const result = await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(holidays)
+        .where(inArray(holidays.date, dates));
+      const existingByDate = new Map(existingRows.map((r) => [r.date, r]));
+      const saved: Holiday[] = [];
+      let added = 0;
+      let updated = 0;
+      for (const [index, date] of dates.entries()) {
+        const existing = existingByDate.get(date);
+        if (existing) {
+          const [row] = await tx
+            .update(holidays)
+            .set({ name, type })
+            .where(eq(holidays.id, existing.id))
+            .returning();
+          saved.push(row as Holiday);
+          updated += 1;
+        } else {
+          const [row] = await tx
+            .insert(holidays)
+            .values({ id: `hol-${Date.now()}-${index}`, date, name, type })
+            .returning();
+          saved.push(row as Holiday);
+          added += 1;
+        }
+      }
+      return { holidays: saved, added, updated };
+    });
+    await insertAuditLog(
+      actor,
+      'Tambah Hari Libur (Rentang)',
+      name,
+      `${startDate} – ${endDate} · ${type} · ${result.added} baru, ${result.updated} diperbarui`
+    );
+    invalidateAttendanceConfigCache();
+    return result;
+  } catch (error) {
+    throw wrapDbError('adminSaveHolidayRange', error);
+  }
+}
+
+export async function adminDeleteHolidays(actor: User, holIds: string[]): Promise<string[]> {
+  try {
+    const ids = [...new Set(holIds.filter((id) => typeof id === 'string' && id.trim()))];
+    if (ids.length === 0) return [];
+    const rows = (
+      await db.select().from(holidays).where(inArray(holidays.id, ids))
+    ).sort((a, b) => a.date.localeCompare(b.date));
+    if (rows.length === 0) return [];
+    await db.delete(holidays).where(inArray(holidays.id, ids));
+    invalidateAttendanceConfigCache();
+    await insertAuditLog(
+      actor,
+      ids.length > 1 ? 'Hapus Rentang Hari Libur' : 'Hapus Hari Libur',
+      rows[0].name,
+      rows.length > 1
+        ? `${rows.length} tanggal (${rows[0].date} – ${rows[rows.length - 1].date})`
+        : rows[0].date
+    );
+    return rows.map((r) => r.id);
+  } catch (error) {
+    throw wrapDbError('adminDeleteHolidays', error);
   }
 }
 
@@ -3035,6 +3190,7 @@ export async function adminDeleteHoliday(actor: User, holId: string): Promise<st
     const target = rows[0];
     if (!target) return null;
     await db.delete(holidays).where(eq(holidays.id, holId));
+    invalidateAttendanceConfigCache();
     await insertAuditLog(actor, 'Hapus Hari Libur', target.name, target.date);
     return target.id;
   } catch (error) {
@@ -3120,6 +3276,7 @@ export async function adminUpdateSettings(
         .set({ radiusMeters, lat: centerLat, lng: centerLng });
       await tx.insert(auditLogs).values(auditEntry);
     });
+    invalidateAttendanceConfigCache();
     return payload;
   } catch (error) {
     throw wrapDbError('adminUpdateSettings', error);

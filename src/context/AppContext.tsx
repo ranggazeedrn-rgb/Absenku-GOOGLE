@@ -320,8 +320,10 @@ interface AppContextValue {
     items: Array<Omit<DailyUniform, 'id'> & { id?: string }>
   ) => Promise<void>;
 
-  saveHoliday: (hol: Omit<Holiday, 'id'> & { id?: string }) => Promise<void>;
-  deleteHoliday: (holId: string) => Promise<void>;
+  saveHoliday: (
+    hol: Omit<Holiday, 'id'> & { id?: string; endDate?: string }
+  ) => Promise<boolean>;
+  deleteHoliday: (holId: string | string[]) => Promise<void>;
 
   updateSettings: (next: AppSettings) => Promise<void>;
   recordAuditLog: (action: string, target: string, detail: string) => Promise<void>;
@@ -1453,26 +1455,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveHoliday: AppContextValue['saveHoliday'] = useCallback(
     async (input) => {
       try {
-        const res = await apiFetch<{ holiday: Holiday }>('/api/admin/holidays', {
+        const res = await apiFetch<{
+          holiday?: Holiday;
+          holidays?: Holiday[];
+          added?: number;
+          updated?: number;
+          total?: number;
+        }>('/api/admin/holidays', {
           method: 'POST',
           body: JSON.stringify(input),
         });
-        if (res.holiday) {
-          setHolidays((prev) => upsertRecord(prev, res.holiday));
+        if (res.holidays && res.holidays.length > 0) {
+          const incoming = res.holidays;
+          setHolidays((prev) => {
+            let next = prev;
+            for (const holiday of incoming) next = upsertRecord(next, holiday);
+            return next;
+          });
+          showToast(
+            `Berhasil: ${res.added ?? 0} tanggal ditambahkan, ${res.updated ?? 0} diperbarui (total ${res.total ?? incoming.length} hari libur).`
+          );
+        } else if (res.holiday) {
+          setHolidays((prev) => upsertRecord(prev, res.holiday!));
+          showToast(
+            input.id ? 'Hari libur berhasil diperbarui.' : 'Hari libur berhasil ditambahkan.'
+          );
+        } else {
+          showToast('Hari libur berhasil disimpan.');
         }
-        showToast(
-          input.id ? 'Hari libur berhasil diperbarui.' : 'Hari libur berhasil ditambahkan.'
-        );
+        return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Gagal menyimpan hari libur.', 'error');
+        return false;
       }
     },
     [apiFetch, showToast]
   );
 
   const deleteHoliday = useCallback(
-    async (holId: string) => {
+    async (holId: string | string[]) => {
       try {
+        if (Array.isArray(holId)) {
+          const res = await apiFetch<{ ok: boolean; ids?: string[]; deletedCount?: number }>(
+            '/api/admin/holidays/delete-range',
+            { method: 'POST', body: JSON.stringify({ ids: holId }) }
+          );
+          const removed = new Set(res.ids ?? holId);
+          setHolidays((prev) => prev.filter((h) => !removed.has(h.id)));
+          showToast(
+            `${res.deletedCount ?? removed.size} hari libur berhasil dihapus.`
+          );
+          return;
+        }
         const res = await apiFetch<{ ok: boolean; id?: string }>(
           `/api/admin/holidays/${encodeURIComponent(holId)}`,
           { method: 'DELETE' }

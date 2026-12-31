@@ -30,6 +30,7 @@ import { isValidDurationMode } from './src/utils/unitQr.js';
 import {
   adminDeleteCohort,
   adminDeleteHoliday,
+  adminDeleteHolidays,
   adminDeleteLocation,
   adminDeletePlacement,
   adminDeleteRole,
@@ -39,6 +40,7 @@ import {
   adminResolvePasswordReset,
   adminSaveCohort,
   adminSaveHoliday,
+  adminSaveHolidayRange,
   adminSaveLocation,
   adminSavePlacement,
   adminSaveRole,
@@ -1490,9 +1492,28 @@ app.post(
         res.status(400).json({ error: 'Jenis hari libur tidak valid.' });
         return;
       }
+      const date = String(body.date ?? '');
+      const endDate = typeof body.endDate === 'string' ? body.endDate.trim() : '';
+      const holidayId =
+        typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined;
+      if (!holidayId && endDate && endDate !== date) {
+        const result = await adminSaveHolidayRange(req.authUser!, {
+          startDate: date,
+          endDate,
+          name: String(body.name ?? ''),
+          type,
+        });
+        res.json({
+          holidays: result.holidays,
+          added: result.added,
+          updated: result.updated,
+          total: result.holidays.length,
+        });
+        return;
+      }
       const saved = await adminSaveHoliday(req.authUser!, {
-        id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
-        date: String(body.date ?? ''),
+        id: holidayId,
+        date,
         name: String(body.name ?? ''),
         type,
       });
@@ -1500,6 +1521,25 @@ app.post(
     } catch (error) {
       console.error('Admin save holiday failed:', error);
       const mapped = mapDatabaseError(error, 'Gagal menyimpan hari libur.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/holidays/delete-range',
+  requireAuth,
+  requirePermission('admin-libur'),
+  async (req: AuthRequest, res) => {
+    try {
+      const ids = Array.isArray(req.body?.ids)
+        ? req.body.ids.filter((id: unknown) => typeof id === 'string')
+        : [];
+      const deletedIds = await adminDeleteHolidays(req.authUser!, ids);
+      res.json({ ok: true, ids: deletedIds, deletedCount: deletedIds.length });
+    } catch (error) {
+      console.error('Admin delete holiday range failed:', error);
+      const mapped = mapDatabaseError(error, 'Gagal menghapus rentang hari libur.');
       res.status(mapped.statusCode).json({ error: mapped.message });
     }
   }

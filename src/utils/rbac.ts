@@ -12,7 +12,7 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     key: 'siswa-beranda',
     label: 'Beranda Jam WIB',
-    description: 'Melihat jam digital WIB dan ringkasan tanggal pada beranda mahasiswa.',
+    description: 'Melihat jam digital WIB dan ringkasan tanggal pada beranda siswa.',
     group: 'Menu Siswa PKL',
   },
   {
@@ -44,7 +44,7 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     key: 'pembimbing-beranda',
     label: 'Beranda Pembimbing',
-    description: 'Melihat ringkasan statistik dan tren kehadiran mahasiswa bimbingan.',
+    description: 'Melihat ringkasan statistik dan tren kehadiran siswa bimbingan.',
     group: 'Menu Pembimbing',
   },
   {
@@ -62,7 +62,7 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     key: 'pembimbing-rekap',
     label: 'Rekap Pembimbing',
-    description: 'Melihat dan menyaring rekap kehadiran mahasiswa bimbingan.',
+    description: 'Melihat dan menyaring rekap kehadiran siswa bimbingan.',
     group: 'Menu Pembimbing',
   },
   {
@@ -88,7 +88,7 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     key: 'admin-pengguna',
     label: 'Kelola Pengguna',
-    description: 'Melihat daftar akun mahasiswa, pembimbing, dan administrator.',
+    description: 'Melihat daftar akun siswa, pembimbing, dan administrator.',
     group: 'Menu Admin & Master Data',
   },
   {
@@ -106,7 +106,7 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     key: 'admin-penempatan',
     label: 'Penempatan Unit',
-    description: 'Mengatur penempatan mahasiswa ke unit kerja dan pembimbing.',
+    description: 'Mengatur penempatan siswa ke unit kerja dan pembimbing.',
     group: 'Menu Admin & Master Data',
   },
   {
@@ -201,7 +201,7 @@ export const INITIAL_ROLES: CustomRole[] = [
   {
     id: 'role-siswa',
     name: 'Siswa PKL',
-    description: 'Peran standar peserta PKL untuk presensi barcode, jurnal, riwayat, dan pengajuan izin.',
+    description: 'Peran standar siswa PKL untuk presensi barcode, jurnal, riwayat, dan pengajuan izin.',
     baseRole: 'siswa',
     permissions: [...DEFAULT_ROLE_PERMISSIONS.siswa],
     isSystem: true,
@@ -315,11 +315,4 @@ export function hasPermission(
   return resolveEffectivePermissions(user, roles).has(permission);
 }
 
-export function hasAnyPermission(
-  user: User | null | undefined,
-  roles: CustomRole[],
-  permissions: PermissionKey[]
-): boolean {
-  const effective = resolveEffectivePermissions(user, roles);
-  return permissions.some((p) => effective.has(p));
-}
+

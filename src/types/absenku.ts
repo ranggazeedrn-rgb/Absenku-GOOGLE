@@ -2,8 +2,6 @@ export type UserRole = 'siswa' | 'pembimbing' | 'admin';
 
 export type AttendanceStatus = 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'alpa';
 
-export type VerificationStatus = 'menunggu' | 'disetujui' | 'revisi' | 'ditolak';
-
 export type BarcodeSimulationMode =
   | 'valid_unit'
   | 'wrong_unit'

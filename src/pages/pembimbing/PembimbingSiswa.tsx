@@ -227,7 +227,7 @@ export function PembimbingSiswa({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Siswa PKL & Penilaian"
-        subtitle={`${myStudents.length} peserta PKL aktif dalam bimbingan Anda`}
+        subtitle={`${myStudents.length} siswa PKL aktif dalam bimbingan Anda`}
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -254,8 +254,8 @@ export function PembimbingSiswa({
         {filtered.length === 0 ? (
           <EmptyState
             icon={Users}
-            title="Mahasiswa Tidak Ditemukan"
-            description="Tidak ada mahasiswa bimbingan yang cocok dengan kata kunci pencarian Anda."
+            title="Siswa Tidak Ditemukan"
+            description="Tidak ada siswa bimbingan yang cocok dengan kata kunci pencarian Anda."
           />
         ) : (
           <div className="bg-white rounded-2xl shadow-xs border border-slate-200/70 divide-y divide-slate-100 overflow-hidden">

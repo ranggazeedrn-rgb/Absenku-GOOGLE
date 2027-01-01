@@ -86,7 +86,7 @@ export function mapDatabaseError(
     if (hint.includes('nis') || hint.includes('nim') || hint.includes('identity')) {
       return {
         statusCode: 409,
-        message: 'Nomor identitas (NIS/NIM) sudah terdaftar pada pengguna lain.',
+        message: 'Nomor identitas (NIS) sudah terdaftar pada pengguna lain.',
         pgCode: pg.code,
       };
     }

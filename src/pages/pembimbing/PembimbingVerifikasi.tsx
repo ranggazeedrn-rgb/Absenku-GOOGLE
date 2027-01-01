@@ -119,7 +119,7 @@ export function PembimbingVerifikasi({
       open: true,
       title: `Setujui ${validSelectedIds.length} Jurnal Sekaligus?`,
       description:
-        'Semua jurnal menunggu yang Anda pilih akan diubah menjadi Disetujui dan mahasiswa terkait akan menerima notifikasi.',
+        'Semua jurnal menunggu yang Anda pilih akan diubah menjadi Disetujui dan siswa terkait akan menerima notifikasi.',
       tone: 'primary',
       action: async () => {
         setBulkBusy(true);
@@ -213,7 +213,7 @@ export function PembimbingVerifikasi({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Verifikasi Pembimbing"
-        subtitle="Tinjau jurnal kegiatan dan pengajuan izin mahasiswa PKL"
+        subtitle="Tinjau jurnal kegiatan dan pengajuan izin siswa PKL"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -315,7 +315,7 @@ export function PembimbingVerifikasi({
             <EmptyState
               icon={BookOpen}
               title="Belum Ada Jurnal Masuk"
-              description="Jurnal kegiatan mahasiswa bimbingan Anda akan muncul di sini untuk diverifikasi."
+              description="Jurnal kegiatan siswa bimbingan Anda akan muncul di sini untuk diverifikasi."
             />
           ) : (
             <div className="space-y-3">
@@ -336,7 +336,7 @@ export function PembimbingVerifikasi({
                       <button
                         type="button"
                         onClick={() => toggleSelectJournal(j.id)}
-                        aria-label={`Pilih jurnal ${j.activity} milik ${stu?.name ?? 'Mahasiswa'}`}
+                        aria-label={`Pilih jurnal ${j.activity} milik ${stu?.name ?? 'Siswa'}`}
                         aria-pressed={isChecked}
                         className="w-12 shrink-0 flex items-center justify-center border-r border-slate-100 hover:bg-slate-50 transition-colors"
                       >
@@ -356,7 +356,7 @@ export function PembimbingVerifikasi({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-brand-700 truncate">
-                            {stu?.name ?? 'Mahasiswa'} · {stu?.kelas ?? ''}
+                            {stu?.name ?? 'Siswa'} · {stu?.kelas ?? ''}
                           </p>
                           <h3 className="text-sm sm:text-base font-bold text-slate-900 mt-0.5">
                             {j.activity}
@@ -379,7 +379,7 @@ export function PembimbingVerifikasi({
           <EmptyState
             icon={FileCheck}
             title="Belum Ada Pengajuan Izin"
-            description="Permohonan izin atau sakit dari mahasiswa bimbingan Anda akan muncul di sini."
+            description="Permohonan izin atau sakit dari siswa bimbingan Anda akan muncul di sini."
           />
         ) : (
           <div className="space-y-3">
@@ -395,7 +395,7 @@ export function PembimbingVerifikasi({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-brand-700 truncate">
-                        {stu?.name ?? 'Mahasiswa'} · {stu?.kelas ?? ''}
+                        {stu?.name ?? 'Siswa'} · {stu?.kelas ?? ''}
                       </p>
                       <div className="flex items-center gap-2 mt-1">
                         <StatusBadge status={l.type} size="xs" />
@@ -422,7 +422,7 @@ export function PembimbingVerifikasi({
           if (!bulkBusy) setBulkReviseOpen(false);
         }}
         title={`Minta Revisi (${validSelectedIds.length} Jurnal)`}
-        subtitle="Catatan ini akan dikirim ke seluruh mahasiswa pada jurnal terpilih"
+        subtitle="Catatan ini akan dikirim ke seluruh siswa pada jurnal terpilih"
       >
         <div className="space-y-4">
           <div className="space-y-1.5">
@@ -458,7 +458,7 @@ export function PembimbingVerifikasi({
       <BottomSheet
         open={Boolean(selectedJournal)}
         onClose={() => setSelectedJournal(null)}
-        title="Verifikasi Jurnal Mahasiswa"
+        title="Verifikasi Jurnal Siswa"
         subtitle={
           selectedJournal
             ? `${getStudent(selectedJournal.studentId)?.name ?? ''} · ${formatIndonesianDate(

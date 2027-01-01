@@ -129,7 +129,7 @@ export function AdminLaporan({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div className="relative">
               <label htmlFor="lap-search" className="block text-xs font-semibold text-slate-600 mb-1">
-                Cari Mahasiswa / NIM
+                Cari Siswa / NIS
               </label>
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -141,7 +141,7 @@ export function AdminLaporan({
                     setQuery(e.target.value);
                     setPage(1);
                   }}
-                  placeholder="Nama atau NIM..."
+                  placeholder="Nama atau NIS..."
                   className="w-full min-h-[46px] pl-9 pr-3 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>
@@ -322,14 +322,14 @@ export function AdminLaporan({
                 },
                 {
                   key: 'siswa',
-                  header: 'Mahasiswa',
+                  header: 'Siswa',
                   render: (r) => {
                     const stu = userMap.get(r.studentId);
                     return (
                       <div>
                         <div className="font-semibold text-slate-900">{stu?.name ?? '-'}</div>
                         <div className="text-xs text-slate-500 tabular-nums">
-                          NIM {stu?.nis ?? '-'}
+                          NIS {stu?.nis ?? '-'}
                         </div>
                       </div>
                     );

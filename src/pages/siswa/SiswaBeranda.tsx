@@ -284,7 +284,7 @@ export function SiswaBeranda({
         {attendanceNudge && pklPeriodStatus !== 'akan-datang' && (
           <section
             aria-label="Pengingat dan status presensi hari ini"
-            className={`w-full max-w-xl rounded-2xl border p-4 shadow-xs transition-all ${attendanceNudge.tone}`}
+            className={`w-full max-w-xl rounded-2xl border p-4 shadow-xs transition-colors ${attendanceNudge.tone}`}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
@@ -356,7 +356,7 @@ export function SiswaBeranda({
 
                 <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
                   <div
-                    className="h-full bg-brand-600 rounded-full transition-all duration-500"
+                    className="h-full bg-brand-600 rounded-full transition-[width] duration-500"
                     style={{ width: `${pklContext.progress.progressPercent}%` }}
                   />
                 </div>

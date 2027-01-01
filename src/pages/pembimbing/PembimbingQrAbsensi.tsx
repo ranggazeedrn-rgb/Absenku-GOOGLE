@@ -12,7 +12,7 @@ export function PembimbingQrAbsensi({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="QR Absensi Unit Kerja"
-        subtitle="Buat, cetak, dan pantau log QR presensi unit penempatan mahasiswa bimbingan"
+        subtitle="Buat, cetak, dan pantau log QR presensi unit penempatan siswa bimbingan"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />

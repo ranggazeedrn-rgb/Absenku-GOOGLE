@@ -118,7 +118,7 @@ export function PklPeriodCard({
               </div>
               <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-500 ${
+                  className={`h-full rounded-full transition-[width] duration-500 ${
                     status === 'selesai' ? 'bg-emerald-600' : 'bg-brand-600'
                   }`}
                   style={{ width: `${progress.progressPercent}%` }}
@@ -212,13 +212,13 @@ export function SchoolPeriodOverviewCard({
         <div className="min-w-0">
           <h2 className="text-sm sm:text-base font-bold text-slate-900">Periode PKL Sekolah</h2>
           <p className="text-xs text-slate-500">
-            Ringkasan jadwal masuk &amp; selesai sekolah mahasiswa bimbingan
+            Ringkasan jadwal masuk &amp; selesai sekolah siswa bimbingan
           </p>
         </div>
       </div>
 
       {list.length === 0 ? (
-        <p className="text-xs text-slate-500">Belum ada mahasiswa bimbingan pada filter ini.</p>
+        <p className="text-xs text-slate-500">Belum ada siswa bimbingan pada filter ini.</p>
       ) : (
         <ul className="divide-y divide-slate-100">
           {list.map((group) => (
@@ -232,7 +232,7 @@ export function SchoolPeriodOverviewCard({
                 </p>
                 <p className="text-[11px] text-slate-500 inline-flex items-center gap-1 mt-0.5">
                   <Users className="w-3 h-3" aria-hidden="true" />
-                  {group.studentCount} mahasiswa
+                  {group.studentCount} siswa
                   {group.schedule ? ` · Gelombang ${group.schedule.wave}` : ''}
                 </p>
               </div>

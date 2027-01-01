@@ -211,9 +211,7 @@ export function verifySseTicket(ticket: string): SseTicketPayload | null {
   }
 }
 
-// ============================================================
 // Dynamic Rotating QR Token (Anti Titip Absen)
-// ============================================================
 export const DYNAMIC_QR_WINDOW_SECONDS = 45;
 
 function signDynamicQrWindow(barcodeCode: string, windowIndex: number): string {
@@ -277,9 +275,7 @@ export function verifyDynamicQrToken(
   }
 }
 
-// ============================================================
 // Self-Service Password Reset One-Time Code Helpers
-// ============================================================
 const RESET_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export function generateOneTimeResetCode(): string {
@@ -368,9 +364,7 @@ export function verifyPasswordResetVerificationToken(
   }
 }
 
-// ============================================================
 // Managed Unit QR Token (HMAC-signed, stored in unit_qr_tokens)
-// ============================================================
 export function generateSignedUnitQrToken(
   barcodeCode: string,
   durationMode: '1_hour' | 'today' | 'dynamic_45s' | 'permanent'

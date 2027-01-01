@@ -159,7 +159,7 @@ export function NotificationsSheet({
                 key={n.id}
                 type="button"
                 onClick={() => markNotificationRead(n.id)}
-                className={`w-full text-left p-3.5 rounded-2xl border transition-all interactive-press ${
+                className={`w-full text-left p-3.5 rounded-2xl border transition-colors interactive-press ${
                   n.read
                     ? 'bg-white border-slate-200/70 hover:bg-slate-50/80'
                     : 'bg-brand-50/60 border-brand-200 hover:bg-brand-50'

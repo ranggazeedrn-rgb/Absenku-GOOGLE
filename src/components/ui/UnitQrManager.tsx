@@ -696,7 +696,7 @@ export function UnitQrManager({
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                             <div
-                              className="h-full bg-brand-600 transition-all duration-700"
+                              className="h-full bg-brand-600 transition-[width] duration-700"
                               style={{ width: `${Math.max(0, Math.min(100, (dynamicCountdown / 45) * 100))}%` }}
                             />
                           </div>
@@ -1031,7 +1031,7 @@ export function UnitQrManager({
         onClose={() => setRevokeTarget(null)}
         onConfirm={() => void handleConfirmRevoke()}
         title="Cabut QR Code Unit Kerja?"
-        description={`QR "${revokeTarget?.label ?? ''}" pada ${revokeTarget?.workUnitName ?? ''} akan langsung dinonaktifkan dan tidak dapat dipindai lagi oleh mahasiswa.`}
+        description={`QR "${revokeTarget?.label ?? ''}" pada ${revokeTarget?.workUnitName ?? ''} akan langsung dinonaktifkan dan tidak dapat dipindai lagi oleh siswa.`}
         confirmLabel="Ya, Cabut QR"
         tone="danger"
       />

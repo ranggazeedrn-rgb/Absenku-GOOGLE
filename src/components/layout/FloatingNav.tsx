@@ -382,7 +382,7 @@ export function FloatingNav({
               >
                 {/* Top specular droplet highlight arc */}
                 <div
-                  className={`absolute inset-x-2 top-0.5 rounded-full bg-gradient-to-b from-white/90 via-white/45 to-transparent transition-all duration-200 ${
+                  className={`absolute inset-x-2 top-0.5 rounded-full bg-gradient-to-b from-white/90 via-white/45 to-transparent transition-[height,opacity] duration-200 ${
                     isExpanded ? 'h-3 opacity-100' : 'h-2.5 opacity-80'
                   }`}
                 />

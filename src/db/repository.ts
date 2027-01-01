@@ -225,19 +225,6 @@ function sanitizeWorkRules(value: unknown): string[] {
     .map((item) => item.slice(0, 240));
 }
 
-function normalizeSchoolName(value: string): string {
-  return value
-    .toUpperCase()
-    .replace(/\bKABUPATEN\b|\bKAB\.?\b/g, ' ')
-    .replace(/\bKOTA\b/g, ' ')
-    .replace(/\bTASIKMALAYA\b/g, ' ')
-    .replace(/\bNEGERI\b/g, 'N')
-    .replace(/[^A-Z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\bSMK N\b/g, 'SMKN');
-}
-
 function toSchoolSchedule(row: typeof schoolSchedules.$inferSelect): SchoolSchedule {
   const status = SCHOOL_SCHEDULE_STATUSES.includes(row.status as SchoolScheduleStatus)
     ? (row.status as SchoolScheduleStatus)
@@ -366,9 +353,10 @@ async function ensureSchedulesAndUniformsSeeded(): Promise<void> {
   }
 
   const settingRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
+  const mappedSettings = settingRows[0] ? mapSettingsRow(settingRows[0]) : null;
   if (
-    settingRows[0] &&
-    (!Array.isArray(settingRows[0].workRules) || settingRows[0].workRules.length === 0) &&
+    mappedSettings &&
+    mappedSettings.workRules.length === 0 &&
     INITIAL_SETTINGS.workRules &&
     INITIAL_SETTINGS.workRules.length > 0
   ) {
@@ -376,8 +364,8 @@ async function ensureSchedulesAndUniformsSeeded(): Promise<void> {
       .update(appSettings)
       .set({
         workRules: INITIAL_SETTINGS.workRules,
-        breakStart: settingRows[0].breakStart || INITIAL_SETTINGS.breakStart || '12:00',
-        breakEnd: settingRows[0].breakEnd || INITIAL_SETTINGS.breakEnd || '13:00',
+        breakStart: mappedSettings.breakStart || INITIAL_SETTINGS.breakStart || '12:00',
+        breakEnd: mappedSettings.breakEnd || INITIAL_SETTINGS.breakEnd || '13:00',
       })
       .where(eq(appSettings.id, 1));
   }
@@ -387,6 +375,7 @@ async function ensureSchedulesAndUniformsSeeded(): Promise<void> {
 // settings/geofence, work units, and holidays. Warm serverless instances
 // (Vercel Hobby) skip re-querying Neon on every check-in/bootstrap.
 // Invalidated below whenever an admin mutates any of these tables.
+// shortcut: per-process TTL cache, up to 60s stale on other warm instances; upgrade: shared/versioned invalidation when multi-instance staleness actually bites.
 const ATTENDANCE_CONFIG_TTL_MS = 60_000;
 
 type AttendanceConfig = {
@@ -397,8 +386,12 @@ type AttendanceConfig = {
 
 let attendanceConfigCache: (AttendanceConfig & { expiresAt: number }) | null = null;
 let attendanceConfigPromise: Promise<AttendanceConfig> | null = null;
+// Bumped on every invalidation. A load that started before a mutation must
+// not resurrect its pre-mutation snapshot into the cache when it finishes.
+let attendanceConfigGeneration = 0;
 
 export function invalidateAttendanceConfigCache(): void {
+  attendanceConfigGeneration += 1;
   attendanceConfigCache = null;
   attendanceConfigPromise = null;
 }
@@ -426,6 +419,7 @@ async function getCachedAttendanceConfig(): Promise<AttendanceConfig> {
     return attendanceConfigCache;
   }
   if (attendanceConfigPromise) return attendanceConfigPromise;
+  const generationAtLoadStart = attendanceConfigGeneration;
   const promise = (async (): Promise<AttendanceConfig> => {
     const [unitRows, holidayRows, settingsRows] = await Promise.all([
       db.select().from(workUnits),
@@ -437,7 +431,9 @@ async function getCachedAttendanceConfig(): Promise<AttendanceConfig> {
       holidays: holidayRows as Holiday[],
       workUnits: unitRows as PklLocation[],
     };
-    attendanceConfigCache = { ...config, expiresAt: Date.now() + ATTENDANCE_CONFIG_TTL_MS };
+    if (generationAtLoadStart === attendanceConfigGeneration) {
+      attendanceConfigCache = { ...config, expiresAt: Date.now() + ATTENDANCE_CONFIG_TTL_MS };
+    }
     return config;
   })();
   attendanceConfigPromise = promise;
@@ -569,6 +565,37 @@ export async function ensureExtendedSchema(): Promise<void> {
         Number(row.user_cols ?? 0) >= 1 &&
         Number(row.reset_attempts_cols ?? 0) >= 1
       ) {
+        // One row per holiday date: drop pre-existing duplicates (keeping the
+        // earliest physical row per date), then enforce it with a unique
+        // index. Best-effort — runtime DB users may lack DDL rights, and the
+        // app-level upserts below keep dates unique without it.
+        try {
+          await db.execute(sql`
+            DELETE FROM holidays a
+            USING holidays b
+            WHERE a.date = b.date AND a.ctid > b.ctid
+          `);
+          await db.execute(sql`
+            CREATE UNIQUE INDEX IF NOT EXISTS holidays_date_uidx ON holidays(date)
+          `);
+        } catch (indexError) {
+          console.warn(
+            'Holiday date unique index skipped:',
+            indexError instanceof Error ? indexError.message : indexError
+          );
+        }
+        try {
+          await db.execute(sql`
+            CREATE UNIQUE INDEX IF NOT EXISTS password_reset_requests_one_active_uidx
+            ON password_reset_requests(user_id)
+            WHERE status IN ('pending', 'approved')
+          `);
+        } catch (indexError) {
+          console.warn(
+            'Password-reset one-active index skipped:',
+            indexError instanceof Error ? indexError.message : indexError
+          );
+        }
         return;
       }
 
@@ -895,7 +922,7 @@ export async function authenticateWithCredentials(
 
     const row = matched[0];
     if (!row || !verifyPassword(plainPassword, row.passwordHash)) {
-      return { ok: false, error: 'Email/NIM atau kata sandi tidak sesuai.' };
+      return { ok: false, error: 'Email/NIS atau kata sandi tidak sesuai.' };
     }
     if (!row.active) {
       return {
@@ -1044,19 +1071,18 @@ export async function getBootstrapForUser(authUser: User) {
     const hasFullDataAccess =
       ALL_PERMISSION_KEYS.every((key) => effectivePerms.has(key)) ||
       (effectivePerms.has('admin-backup') && effectivePerms.has('action.export_reports'));
+    // Dashboard/report VIEW menus only unlock aggregate summaries. The
+    // per-person directory and campus-wide attendance rows require a
+    // management/export action (or full data access), never a view menu.
     const canViewUserDirectory =
       hasFullDataAccess ||
       effectivePerms.has('admin-pengguna') ||
       effectivePerms.has('action.manage_users') ||
       effectivePerms.has('admin-peran') ||
       effectivePerms.has('action.manage_roles') ||
-      effectivePerms.has('admin-penempatan') ||
-      effectivePerms.has('admin-laporan') ||
-      effectivePerms.has('admin-dasbor');
+      effectivePerms.has('admin-penempatan');
     const canViewCampusAttendance =
-      hasFullDataAccess ||
-      effectivePerms.has('admin-laporan') ||
-      effectivePerms.has('admin-dasbor');
+      hasFullDataAccess || effectivePerms.has('action.export_reports');
     const canViewCampusPlacements =
       hasFullDataAccess ||
       canViewCampusAttendance ||
@@ -1248,6 +1274,7 @@ export async function getBootstrapForUser(authUser: User) {
       };
     });
     const userById = new Map(publicUsers.map((u) => [u.id, u]));
+    // shortcut: inline bootstrap row mapping kept local; upgrade: extract per-domain mappers when repository.ts splits by domain.
     const scopedPlacementsOut: Placement[] = scopedPlacements.map((row) => ({
       id: row.id,
       studentId: row.studentId,
@@ -1750,6 +1777,25 @@ export async function recordCheckIn(
       if (!params.manualReason || params.manualReason.trim().length < 10) {
         return { ok: false, message: 'Alasan absen manual minimal 10 karakter.' };
       }
+      // Mandatory geofence also applies to manual attendance: omitting GPS
+      // coordinates must not bypass it. The existing radius check below
+      // still rejects coordinates outside the allowed radius.
+      const manualCoordsValid =
+        typeof params.lat === 'number' &&
+        Number.isFinite(params.lat) &&
+        params.lat >= -90 &&
+        params.lat <= 90 &&
+        typeof params.lng === 'number' &&
+        Number.isFinite(params.lng) &&
+        params.lng >= -180 &&
+        params.lng <= 180;
+      if (settings.requireGeofence && !manualCoordsValid) {
+        return {
+          ok: false,
+          message:
+            'Lokasi GPS wajib disertakan untuk absen manual karena verifikasi geofence aktif. Aktifkan izin lokasi lalu coba lagi.',
+        };
+      }
     } else {
       const scanCheck = await validateScanAndGeofence({
         rawScan: params.scannedBarcode ?? '',
@@ -1934,6 +1980,38 @@ export async function recordCheckOut(
       }
       if (!params.manualReason || params.manualReason.trim().length < 10) {
         return { ok: false, message: 'Alasan absen manual minimal 10 karakter.' };
+      }
+      // Mandatory geofence also applies to manual check-out (see check-in).
+      const manualCoordsValid =
+        typeof params.lat === 'number' &&
+        Number.isFinite(params.lat) &&
+        params.lat >= -90 &&
+        params.lat <= 90 &&
+        typeof params.lng === 'number' &&
+        Number.isFinite(params.lng) &&
+        params.lng >= -180 &&
+        params.lng <= 180;
+      if (settings.requireGeofence && !manualCoordsValid) {
+        return {
+          ok: false,
+          message:
+            'Lokasi GPS wajib disertakan untuk absen pulang manual karena verifikasi geofence aktif. Aktifkan izin lokasi lalu coba lagi.',
+        };
+      }
+      if (settings.requireGeofence && manualCoordsValid && unit) {
+        const distance = evaluateGeofence(
+          params.lat!,
+          params.lng!,
+          settings.geofenceCenterLat ?? unit.lat,
+          settings.geofenceCenterLng ?? unit.lng,
+          settings.geofenceRadiusMeters
+        ).distanceMeters;
+        if (distance > settings.geofenceRadiusMeters) {
+          return {
+            ok: false,
+            message: `Anda berada ${Math.round(distance)} m dari pusat unit kerja (radius izin ${settings.geofenceRadiusMeters} m). Absen pulang manual di luar area tidak diterima.`,
+          };
+        }
       }
     } else {
       const scanCheck = await validateScanAndGeofence({
@@ -2249,7 +2327,7 @@ export async function reviewStudentJournal(
     const target = rows[0];
     if (!target) throw new Error('Jurnal tidak ditemukan.');
     if (actor.role !== 'admin' && target.pembimbingId !== actor.id) {
-      throw new Error('Anda tidak berwenang memverifikasi jurnal mahasiswa ini.');
+      throw new Error('Anda tidak berwenang memverifikasi jurnal siswa ini.');
     }
     if (target.status !== 'menunggu' && actor.role !== 'admin') {
       throw new Error('Jurnal yang sudah diverifikasi tidak dapat diubah keputusannya.');
@@ -2335,7 +2413,7 @@ export async function reviewStudentLeave(
     const target = rows[0];
     if (!target) throw new Error('Pengajuan izin tidak ditemukan.');
     if (actor.role !== 'admin' && target.pembimbingId !== actor.id) {
-      throw new Error('Anda tidak berwenang memverifikasi pengajuan izin mahasiswa ini.');
+      throw new Error('Anda tidak berwenang memverifikasi pengajuan izin siswa ini.');
     }
     if (target.status === 'dibatalkan') {
       throw new Error('Pengajuan izin yang dibatalkan tidak dapat diverifikasi.');
@@ -2358,12 +2436,12 @@ export async function reviewStudentLeave(
         .limit(1);
       approvedStudent = stuRows[0];
       if (!approvedStudent) {
-        throw new RepositoryError(404, 'Mahasiswa pengaju izin tidak ditemukan.');
+        throw new RepositoryError(404, 'Siswa pengaju izin tidak ditemukan.');
       }
       if (!approvedStudent.locationId) {
         throw new RepositoryError(
           400,
-          'Unit kerja mahasiswa belum ditetapkan. Tetapkan penempatan sebelum menyetujui izin.'
+          'Unit kerja siswa belum ditetapkan. Tetapkan penempatan sebelum menyetujui izin.'
         );
       }
     }
@@ -2486,6 +2564,7 @@ export async function sendAttendanceReminders(
     if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
       throw new Error('Hanya Admin dan Dosen Pembimbing yang dapat mengirim pengingat presensi.');
     }
+    await assertActorPermission(actor, 'action.verify_submissions');
 
     const wib = getWibTimeParts();
     const todayIso = wib.dateIso;
@@ -2565,7 +2644,7 @@ export async function sendAttendanceReminders(
     await insertAuditLog(
       actor,
       'Kirim Pengingat Presensi',
-      `${targetStudents.length} Mahasiswa`,
+      `${targetStudents.length} Siswa`,
       `${actor.name} (${actor.role}) mengirim pengingat presensi ${
         type === 'check_out' ? 'pulang' : 'masuk'
       } kepada: ${recipientNames.slice(0, 3).join(', ')}${
@@ -2632,10 +2711,20 @@ export async function adminSaveUser(
       }
     }
     const normalizedEmail = input.email.trim().toLowerCase();
-    // The primary admin's credentials/role/status can only be changed by
-    // adm-1 themself; other managers may only edit harmless profile fields.
+    // The primary admin can only be changed by adm-1 themself — credentials,
+    // role, status, and profile fields alike. A no-op save (values unchanged)
+    // by another manager stays allowed so harmless form round-trips pass.
     if (userId === 'adm-1' && actor.id !== 'adm-1' && existingTarget) {
+      const profileValue = (v: string | null | undefined) => (v ?? '').trim();
+      const profileChange =
+        profileValue(input.name) !== profileValue(existingTarget.name) ||
+        profileValue(input.phone) !== profileValue(existingTarget.phone) ||
+        profileValue(input.jabatan) !== profileValue(existingTarget.jabatan) ||
+        profileValue(input.fakultas) !== profileValue(existingTarget.fakultas) ||
+        profileValue(input.programStudi) !== profileValue(existingTarget.programStudi) ||
+        profileValue(input.jurusan) !== profileValue(existingTarget.jurusan);
       const sensitiveChange =
+        profileChange ||
         normalizedEmail !== existingTarget.email.toLowerCase() ||
         Boolean(input.password && input.password.trim().length > 0) ||
         input.role !== 'admin' ||
@@ -2645,7 +2734,7 @@ export async function adminSaveUser(
       if (sensitiveChange) {
         throw new RepositoryError(
           403,
-          'Email, kata sandi, peran, dan status administrator utama hanya dapat diubah oleh administrator utama sendiri.'
+          'Profil, email, kata sandi, peran, dan status administrator utama hanya dapat diubah oleh administrator utama sendiri.'
         );
       }
     }
@@ -2865,11 +2954,11 @@ export async function adminImportUsersBatch(
         if (!/^\d{6,12}$/.test(rawNis)) {
           throw new RepositoryError(
             400,
-            `Baris ${rowNumber}: NIM mahasiswa wajib 6-12 digit angka.`
+            `Baris ${rowNumber}: NIS siswa wajib 6-12 digit angka.`
           );
         }
         if (seenNis.has(rawNis)) {
-          throw new RepositoryError(400, `Baris ${rowNumber}: NIM ganda di dalam batch impor.`);
+          throw new RepositoryError(400, `Baris ${rowNumber}: NIS ganda di dalam batch impor.`);
         }
         seenNis.add(rawNis);
         nis = rawNis;
@@ -2913,7 +3002,7 @@ export async function adminImportUsersBatch(
         .where(inArray(users.nis, Array.from(seenNis)))
         .limit(1);
       if (existingNisRows[0]) {
-        throw new RepositoryError(409, `NIM sudah terdaftar: ${existingNisRows[0].nis}`);
+        throw new RepositoryError(409, `NIS sudah terdaftar: ${existingNisRows[0].nis}`);
       }
     }
 
@@ -3203,7 +3292,7 @@ export async function adminSavePlacement(
     if (!studentId || !locationId || !pembimbingId || !cohortId) {
       throw new RepositoryError(
         400,
-        'Mahasiswa, unit kerja, pembimbing, dan angkatan penempatan wajib dipilih.'
+        'Siswa, unit kerja, pembimbing, dan angkatan penempatan wajib dipilih.'
       );
     }
     const startDate = sanitizeIsoDate(input.startDate, 'tanggal mulai penempatan');
@@ -3223,7 +3312,7 @@ export async function adminSavePlacement(
       .limit(1);
     const student = studentRows[0];
     if (!student || student.role !== 'siswa') {
-      throw new RepositoryError(400, 'Mahasiswa yang dipilih tidak ditemukan.');
+      throw new RepositoryError(400, 'Siswa yang dipilih tidak ditemukan.');
     }
 
     const locationRows = await db
@@ -3258,7 +3347,7 @@ export async function adminSavePlacement(
 
     if (active) {
       if (!student.active) {
-        throw new RepositoryError(400, 'Mahasiswa yang dipilih berstatus nonaktif.');
+        throw new RepositoryError(400, 'Siswa yang dipilih berstatus nonaktif.');
       }
       if (!location.active) {
         throw new RepositoryError(400, 'Unit kerja yang dipilih berstatus nonaktif.');
@@ -3493,16 +3582,33 @@ export async function adminSaveHoliday(
       if (!updated[0]) {
         throw new RepositoryError(404, 'Data hari libur tidak ditemukan.');
       }
-      await insertAuditLog(actor, 'Perbarui Hari Libur', name, `${date} · ${type}`);
       invalidateAttendanceConfigCache();
+      await insertAuditLog(actor, 'Perbarui Hari Libur', name, `${date} · ${type}`);
       return updated[0] as Holiday;
+    }
+    // One row per date: re-saving an existing date updates it in place
+    // instead of inserting a duplicate.
+    const existingByDate = await db
+      .select()
+      .from(holidays)
+      .where(eq(holidays.date, date))
+      .limit(1);
+    if (existingByDate[0]) {
+      const [row] = await db
+        .update(holidays)
+        .set({ name, type })
+        .where(eq(holidays.id, existingByDate[0].id))
+        .returning();
+      invalidateAttendanceConfigCache();
+      await insertAuditLog(actor, 'Perbarui Hari Libur', name, `${date} · ${type}`);
+      return row as Holiday;
     }
     const inserted = await db
       .insert(holidays)
       .values({ ...payload, id: `hol-${Date.now()}` })
       .returning();
-    await insertAuditLog(actor, 'Tambah Hari Libur', name, `${date} · ${type}`);
     invalidateAttendanceConfigCache();
+    await insertAuditLog(actor, 'Tambah Hari Libur', name, `${date} · ${type}`);
     return inserted[0] as Holiday;
   } catch (error) {
     throw wrapDbError('adminSaveHoliday', error);
@@ -3555,7 +3661,15 @@ export async function adminSaveHolidayRange(
         .select()
         .from(holidays)
         .where(inArray(holidays.date, dates));
-      const existingByDate = new Map(existingRows.map((r) => [r.date, r]));
+      const existingByDate = new Map<string, (typeof existingRows)[number]>();
+      for (const r of existingRows) {
+        // Legacy duplicate rows for one date: keep the first, delete extras.
+        if (existingByDate.has(r.date)) {
+          await tx.delete(holidays).where(eq(holidays.id, r.id));
+        } else {
+          existingByDate.set(r.date, r);
+        }
+      }
       const saved: Holiday[] = [];
       let added = 0;
       let updated = 0;
@@ -3580,13 +3694,13 @@ export async function adminSaveHolidayRange(
       }
       return { holidays: saved, added, updated };
     });
+    invalidateAttendanceConfigCache();
     await insertAuditLog(
       actor,
       'Tambah Hari Libur (Rentang)',
       name,
       `${startDate} – ${endDate} · ${type} · ${result.added} baru, ${result.updated} diperbarui`
     );
-    invalidateAttendanceConfigCache();
     return result;
   } catch (error) {
     throw wrapDbError('adminSaveHolidayRange', error);
@@ -3856,23 +3970,6 @@ export async function adminUpdateDailyUniforms(
   } catch (error) {
     throw wrapDbError('adminUpdateDailyUniforms', error);
   }
-}
-
-export function resolveSchoolScheduleForOrigin(
-  schoolOrigin: string | undefined,
-  schedules: SchoolSchedule[]
-): SchoolSchedule | undefined {
-  const origin = schoolOrigin?.trim();
-  if (!origin) return undefined;
-  const key = normalizeSchoolName(origin);
-  if (!key) return undefined;
-  return schedules.find(
-    (schedule) =>
-      schedule.status !== 'arsip' &&
-      [schedule.schoolName, ...(Array.isArray(schedule.aliases) ? schedule.aliases : [])].some(
-        (candidate) => normalizeSchoolName(candidate) === key
-      )
-  );
 }
 
 export async function adminSaveRole(
@@ -4162,9 +4259,7 @@ export async function adminUpdateUserAccess(
   }
 }
 
-// ============================================================
 // Kiosk Dynamic QR Token & Live Feed
-// ============================================================
 export async function getKioskQrForLocation(actor: User, locationId: string) {
   try {
     await ensureExtendedSchema();
@@ -4215,7 +4310,7 @@ export async function getKioskQrForLocation(actor: User, locationId: string) {
       if (!boundUnitIds.has(unit.id)) {
         throw new RepositoryError(
           403,
-          'Anda hanya dapat mengakses QR kiosk untuk unit kerja mahasiswa bimbingan Anda.'
+          'Anda hanya dapat mengakses QR kiosk untuk unit kerja siswa bimbingan Anda.'
         );
       }
     }
@@ -4234,7 +4329,7 @@ export async function getKioskQrForLocation(actor: User, locationId: string) {
       .filter((r) => Boolean(r.checkInTime))
       .map((r) => ({
         id: r.id,
-        studentName: userMap.get(r.studentId)?.name ?? 'Mahasiswa',
+        studentName: userMap.get(r.studentId)?.name ?? 'Siswa',
         nis: userMap.get(r.studentId)?.nis ?? '-',
         checkInTime: r.checkInTime ?? '-',
         checkOutTime: r.checkOutTime ?? undefined,
@@ -4254,9 +4349,7 @@ export async function getKioskQrForLocation(actor: User, locationId: string) {
   }
 }
 
-// ============================================================
 // Bulk Journal Review (Pembimbing / Admin)
-// ============================================================
 export async function bulkReviewStudentJournals(
   actor: User,
   journalIds: string[],
@@ -4349,9 +4442,7 @@ export async function bulkReviewStudentJournals(
   }
 }
 
-// ============================================================
 // PKL Final Evaluation (Penilaian Akhir PKL)
-// ============================================================
 export async function savePklEvaluation(
   actor: User,
   input: {
@@ -4374,7 +4465,7 @@ export async function savePklEvaluation(
       .limit(1);
     const student = stuRows[0];
     if (!student || student.role !== 'siswa') {
-      throw new RepositoryError(404, 'Peserta PKL tidak ditemukan.');
+      throw new RepositoryError(404, 'Siswa PKL tidak ditemukan.');
     }
     if (actor.role !== 'admin' && student.pembimbingId !== actor.id) {
       throw new RepositoryError(403, 'Anda hanya dapat menilai siswa bimbingan Anda sendiri.');
@@ -4476,9 +4567,7 @@ export async function savePklEvaluation(
   }
 }
 
-// ============================================================
 // Real File Attachment Storage (PostgreSQL, Vercel-Safe)
-// ============================================================
 const ALLOWED_UPLOAD_MIMES = new Set([
   'image/jpeg',
   'image/png',
@@ -4654,10 +4743,8 @@ export async function getFileAttachmentForUser(
   }
 }
 
-// ============================================================
 // Self-Service Password Reset Flow
 // Direct OTP via Resend (when configured) with Admin approval fallback
-// ============================================================
 const PASSWORD_RESET_OTP_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_RESET_OTP_COOLDOWN_MS = 60 * 1000;
 const PASSWORD_RESET_VERIFY_TOKEN_TTL_MS = 10 * 60 * 1000;
@@ -4673,7 +4760,7 @@ export async function requestPasswordReset(
     const trimmed = identifier.trim();
     const lower = trimmed.toLowerCase();
     if (!trimmed) {
-      throw new RepositoryError(400, 'Masukkan email kampus atau NIM Anda.');
+      throw new RepositoryError(400, 'Masukkan email kampus atau NIS Anda.');
     }
 
     const matched = await db
@@ -4691,93 +4778,76 @@ export async function requestPasswordReset(
     const wib = getWibTimeParts();
     const createdAt = `${wib.dateIso} ${wib.hmFormatted}`;
 
-    const activeRequests = await db
-      .select()
-      .from(passwordResetRequests)
-      .where(
-        sql`${passwordResetRequests.userId} = ${target.id} AND ${passwordResetRequests.status} IN ('pending', 'approved')`
-      );
-
     const emailConfigured = isEmailDeliveryConfigured();
-    if (emailConfigured) {
-      const cooldownCutoffMs =
-        PASSWORD_RESET_OTP_TTL_MS - PASSWORD_RESET_OTP_COOLDOWN_MS;
-      const recentOtp = activeRequests.find((row) => {
-        if (!row.id.includes('-otp-') || !row.tokenHash || !row.expiresAt) return false;
-        const expiresAtMs = new Date(row.expiresAt).getTime();
-        if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) return false;
-        return expiresAtMs - nowMs > cooldownCutoffMs;
-      });
-      if (recentOtp) {
-        return { ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE };
-      }
-    }
+    const expiresAtIso = new Date(nowMs + PASSWORD_RESET_OTP_TTL_MS).toISOString();
 
-    // Supersede any older pending/approved requests for this user
-    if (activeRequests.length > 0) {
-      await db
-        .update(passwordResetRequests)
-        .set({ status: 'rejected', resolvedAt: createdAt })
-        .where(
-          sql`${passwordResetRequests.userId} = ${target.id} AND ${passwordResetRequests.status} IN ('pending', 'approved')`
-        );
-    }
+    // Cooldown (all modes) + supersede + insert run under a per-user row
+    // lock, so parallel requests for one account serialize instead of each
+    // minting its own request (and its own OTP attempt budget). The email
+    // send itself stays outside the transaction.
+    type ResetPlan =
+      | { kind: 'cooldown' }
+      | { kind: 'otp'; otp: string; otpReqId: string; expiresAt: string }
+      | { kind: 'pending'; reqId: string; expiresAt: string };
+    const createRequest = async (withOtp: boolean): Promise<ResetPlan> =>
+      db.transaction(async (tx) => {
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, target.id)).for('update');
+        const activeRequests = await tx
+          .select()
+          .from(passwordResetRequests)
+          .where(
+            sql`${passwordResetRequests.userId} = ${target.id} AND ${passwordResetRequests.status} IN ('pending', 'approved')`
+          );
+        const cooldownCutoffMs =
+          PASSWORD_RESET_OTP_TTL_MS - PASSWORD_RESET_OTP_COOLDOWN_MS;
+        const recent = activeRequests.find((row) => {
+          if (!row.expiresAt) return false;
+          const expiresAtMs = new Date(row.expiresAt).getTime();
+          if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) return false;
+          return expiresAtMs - nowMs > cooldownCutoffMs;
+        });
+        if (recent) return { kind: 'cooldown' } as ResetPlan;
 
-    let emailSent = false;
-    if (emailConfigured) {
-      const otp = generateNumericResetCode(6);
-      const otpReqId = `pwr-${nowMs}-otp-${crypto.randomUUID().slice(0, 6)}`;
-      const otpExpiresAt = new Date(nowMs + PASSWORD_RESET_OTP_TTL_MS).toISOString();
-
-      await db.insert(passwordResetRequests).values({
-        id: otpReqId,
-        userId: target.id,
-        email: target.email,
-        tokenHash: hashResetCode(otp),
-        status: 'approved',
-        expiresAt: otpExpiresAt,
-        createdAt,
-        resolvedBy: null,
-        resolvedAt: null,
-      });
-
-      const delivery = await sendPasswordResetOtpEmail({
-        to: target.email,
-        name: target.name,
-        code: otp,
-        expiresInMinutes: Math.round(PASSWORD_RESET_OTP_TTL_MS / 60_000),
-      });
-
-      if (delivery.ok) {
-        emailSent = true;
-      } else {
-        console.error(
-          'Password reset email delivery failed, falling back to admin approval:',
-          delivery.error
-        );
-        await db
-          .update(passwordResetRequests)
-          .set({ status: 'rejected', tokenHash: null, resolvedAt: createdAt })
-          .where(eq(passwordResetRequests.id, otpReqId));
-      }
-    }
-
-    if (!emailSent) {
-      const pendingSlaExpiresAt = new Date(nowMs + PASSWORD_RESET_OTP_TTL_MS).toISOString();
-      const reqId = `pwr-${nowMs}-${crypto.randomUUID().slice(0, 6)}`;
-
-      await db.insert(passwordResetRequests).values({
-        id: reqId,
-        userId: target.id,
-        email: target.email,
-        tokenHash: null,
-        status: 'pending',
-        expiresAt: pendingSlaExpiresAt,
-        createdAt,
-        resolvedBy: null,
-        resolvedAt: null,
+        if (activeRequests.length > 0) {
+          await tx
+            .update(passwordResetRequests)
+            .set({ status: 'rejected', resolvedAt: createdAt })
+            .where(
+              sql`${passwordResetRequests.userId} = ${target.id} AND ${passwordResetRequests.status} IN ('pending', 'approved')`
+            );
+        }
+        if (withOtp) {
+          const otp = generateNumericResetCode(6);
+          const otpReqId = `pwr-${nowMs}-otp-${crypto.randomUUID().slice(0, 6)}`;
+          await tx.insert(passwordResetRequests).values({
+            id: otpReqId,
+            userId: target.id,
+            email: target.email,
+            tokenHash: hashResetCode(otp),
+            status: 'approved',
+            expiresAt: expiresAtIso,
+            createdAt,
+            resolvedBy: null,
+            resolvedAt: null,
+          });
+          return { kind: 'otp', otp, otpReqId, expiresAt: expiresAtIso } as ResetPlan;
+        }
+        const reqId = `pwr-${nowMs}-${crypto.randomUUID().slice(0, 6)}`;
+        await tx.insert(passwordResetRequests).values({
+          id: reqId,
+          userId: target.id,
+          email: target.email,
+          tokenHash: null,
+          status: 'pending',
+          expiresAt: expiresAtIso,
+          createdAt,
+          resolvedBy: null,
+          resolvedAt: null,
+        });
+        return { kind: 'pending', reqId, expiresAt: expiresAtIso } as ResetPlan;
       });
 
+    const notifyAdminsOfPending = async (reqId: string, expiresAt: string) => {
       const admins = await db
         .select()
         .from(users)
@@ -4793,7 +4863,6 @@ export async function requestPasswordReset(
           read: false,
         });
       }
-
       broadcastAdminRealtimeEvent({
         type: 'password_reset_new',
         timestampMs: nowMs,
@@ -4805,9 +4874,39 @@ export async function requestPasswordReset(
           role: target.role as UserRole,
           status: 'pending',
           createdAt,
-          expiresAt: pendingSlaExpiresAt,
+          expiresAt,
         },
       });
+    };
+
+    let plan = await createRequest(emailConfigured);
+    if (plan.kind === 'cooldown') {
+      return { ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE };
+    }
+    if (plan.kind === 'pending') {
+      await notifyAdminsOfPending(plan.reqId, plan.expiresAt);
+      return { ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE };
+    }
+
+    const delivery = await sendPasswordResetOtpEmail({
+      to: target.email,
+      name: target.name,
+      code: plan.otp,
+      expiresInMinutes: Math.round(PASSWORD_RESET_OTP_TTL_MS / 60_000),
+    });
+    if (!delivery.ok) {
+      console.error(
+        'Password reset email delivery failed, falling back to admin approval:',
+        delivery.error
+      );
+      await db
+        .update(passwordResetRequests)
+        .set({ status: 'rejected', tokenHash: null, resolvedAt: createdAt })
+        .where(eq(passwordResetRequests.id, plan.otpReqId));
+      plan = await createRequest(false);
+      if (plan.kind === 'pending') {
+        await notifyAdminsOfPending(plan.reqId, plan.expiresAt);
+      }
     }
 
     return { ok: true, message: PASSWORD_RESET_NEUTRAL_MESSAGE };
@@ -4979,7 +5078,7 @@ export async function verifyPasswordResetOtp(
     const lower = trimmed.toLowerCase();
     const trimmedCode = code.trim();
     if (!trimmed || !trimmedCode) {
-      throw new RepositoryError(400, 'Email/NIM dan kode verifikasi wajib diisi.');
+      throw new RepositoryError(400, 'Email/NIS dan kode verifikasi wajib diisi.');
     }
 
     const matched = await db
@@ -5075,7 +5174,7 @@ export async function confirmPasswordReset(
     const lower = trimmed.toLowerCase();
     const trimmedToken = resetToken.trim();
     if (!trimmed || !code.trim()) {
-      throw new RepositoryError(400, 'Email/NIM dan kode reset wajib diisi.');
+      throw new RepositoryError(400, 'Email/NIS dan kode reset wajib diisi.');
     }
     if (newPassword.length < 8) {
       throw new RepositoryError(400, 'Kata sandi baru minimal 8 karakter.');
@@ -5224,9 +5323,7 @@ export async function confirmPasswordReset(
   }
 }
 
-// ============================================================
 // Managed Unit QR Code Generator & Log (Admin & Pembimbing)
-// ============================================================
 function mapUnitQrTokenRow(
   row: typeof unitQrTokens.$inferSelect,
   unitMap: Map<string, PklLocation>

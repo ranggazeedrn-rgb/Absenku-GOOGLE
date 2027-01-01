@@ -30,7 +30,8 @@ import {
   HorizontalComparisonBarChart,
   StatusDonutChart,
   WeeklyAttendanceRecapChart,
-  type ArrivalBucketDatum,
+  buildArrivalDistribution,
+  formatWibClock,
 } from '../../components/ui/Charts.js';
 import {
   AnimatedMetricValue,
@@ -39,41 +40,6 @@ import {
 } from '../../components/ui/MotionPrimitives.js';
 import { AttendanceHeatmap30Days } from '../../components/ui/AttendanceHeatmap30Days.js';
 import { GeofenceValidationSummary } from '../../components/ui/GeofenceValidationSummary.js';
-
-function formatWibClock(date: Date): string {
-  return new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date);
-}
-
-function buildArrivalDistribution(
-  records: Array<{ date: string; checkInTime?: string }>,
-  todayIso: string
-): ArrivalBucketDatum[] {
-  const buckets = [
-    { slot: '< 07:30', count: 0, tone: '#0a7a5a' },
-    { slot: '07:30–08:00', count: 0, tone: '#10b981' },
-    { slot: '08:01–08:15', count: 0, tone: '#f59e0b' },
-    { slot: '> 08:15', count: 0, tone: '#f43f5e' },
-  ];
-
-  for (const r of records) {
-    if (r.date !== todayIso || !r.checkInTime) continue;
-    const [hStr, mStr] = r.checkInTime.split(':');
-    const mins = Number(hStr) * 60 + Number(mStr);
-    if (!Number.isFinite(mins)) continue;
-    if (mins < 7 * 60 + 30) buckets[0].count += 1;
-    else if (mins <= 8 * 60) buckets[1].count += 1;
-    else if (mins <= 8 * 60 + 15) buckets[2].count += 1;
-    else buckets[3].count += 1;
-  }
-
-  return buckets;
-}
 
 export function AdminDasbor({
   onOpenNotifications,
@@ -255,7 +221,7 @@ export function AdminDasbor({
       allowed: hasPermission('admin-lokasi'),
     },
     {
-      label: 'Penempatan Mahasiswa',
+      label: 'Penempatan Siswa',
       Icon: Building2,
       page: 'admin-penempatan' as const,
       allowed: hasPermission('admin-penempatan'),
@@ -360,7 +326,7 @@ export function AdminDasbor({
             <StaggerContainer className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               {[
                 {
-                  label: 'Mahasiswa PKL',
+                  label: 'Siswa PKL',
                   value: students.length,
                   Icon: Users,
                   tone: 'text-brand-700 bg-brand-50',
@@ -422,7 +388,7 @@ export function AdminDasbor({
 
             {/* Attendance Reminder Action Bar */}
             <section
-              aria-label="Pengingat presensi mahasiswa"
+              aria-label="Pengingat presensi siswa"
               className="bg-gradient-to-r from-brand-50/90 via-emerald-50/70 to-teal-50/50 rounded-2xl p-4 border border-brand-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 interactive-surface"
             >
               <div className="flex items-start gap-3">
@@ -432,7 +398,7 @@ export function AdminDasbor({
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-bold text-slate-900">
-                      Pengingat Presensi Mahasiswa Hari Ini
+                      Pengingat Presensi Siswa Hari Ini
                     </h3>
                     <span
                       data-testid="admin-not-checked-in-count"
@@ -442,7 +408,7 @@ export function AdminDasbor({
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                    Kirimkan notifikasi pengingat ke perangkat mahasiswa yang belum melakukan scan presensi barcode unit kerja sebelum batas toleransi (08:15 WIB).
+                    Kirimkan notifikasi pengingat ke perangkat siswa yang belum melakukan scan presensi barcode unit kerja sebelum batas toleransi (08:15 WIB).
                   </p>
                 </div>
               </div>
@@ -552,7 +518,7 @@ export function AdminDasbor({
                       Gelombang Kedatangan Hari Ini
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Distribusi jam scan masuk mahasiswa ({todayCheckInTotal} tercatat)
+                      Distribusi jam scan masuk siswa ({todayCheckInTotal} tercatat)
                     </p>
                   </div>
                 </div>

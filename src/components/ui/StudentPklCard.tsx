@@ -140,7 +140,7 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
       statusLabel: periodInfo.statusLabel,
       qrDataUrl,
     });
-    showToast(`Kartu peserta PKL berhasil diunduh (${fileName}).`, 'success');
+    showToast(`Kartu siswa PKL berhasil diunduh (${fileName}).`, 'success');
   };
 
   return (
@@ -156,10 +156,10 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
           </span>
           <div className="min-w-0">
             <h3 id="pkl-card-heading" className="text-sm font-bold text-slate-900">
-              Kartu Tanda Peserta PKL Digital
+              Kartu Tanda Siswa PKL Digital
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tunjukkan QR ini untuk verifikasi identitas peserta PKL di lingkungan kampus.
+              Tunjukkan QR ini untuk verifikasi identitas siswa PKL di lingkungan kampus.
             </p>
           </div>
         </div>
@@ -193,7 +193,7 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
             <BrandLogo variant="icon" size="sm" className="border-white/60 shadow-xs" />
             <div className="min-w-0">
               <p className="text-[11px] font-extrabold tracking-wider uppercase text-emerald-50 leading-tight">
-                Kartu Peserta PKL Digital
+                Kartu Siswa PKL Digital
               </p>
               <p className="text-[11px] sm:text-xs font-medium text-emerald-100/95 leading-tight mt-0.5">
                 Universitas Mayasari Bakti · Portal AbsenKu
@@ -222,7 +222,7 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
                   {student.name}
                 </h4>
                 <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-                  NIS/NIM: <span className="font-semibold text-slate-800">{student.nis ?? '-'}</span>
+                  NIS: <span className="font-semibold text-slate-800">{student.nis ?? '-'}</span>
                   {student.kelas ? ` · ${student.kelas}` : ''}
                 </p>
               </div>
@@ -273,12 +273,12 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
               <button
                 type="button"
                 onClick={() => setQrZoomOpen(true)}
-                aria-label="Perbesar QR Code Kartu Peserta PKL"
+                aria-label="Perbesar QR Code Kartu Siswa PKL"
                 className="group relative bg-white p-2 rounded-xl border border-slate-200 shadow-2xs hover:border-emerald-400 transition-colors"
               >
                 <img
                   src={qrDataUrl}
-                  alt={`QR Kartu Peserta PKL ${student.name}`}
+                  alt={`QR Kartu Siswa PKL ${student.name}`}
                   className="w-28 h-28 sm:w-24 sm:h-24 object-contain block"
                 />
                 <span className="qr-no-print absolute bottom-1 right-1 w-6 h-6 rounded-md bg-slate-900/75 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -335,7 +335,7 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
             <div className="absenku-gradient px-4 py-3 text-white flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h4 id="qr-zoom-title" className="text-sm font-bold truncate">
-                  QR Identitas Peserta PKL
+                  QR Identitas Siswa PKL
                 </h4>
                 <p className="text-[11px] text-emerald-100 truncate">{student.name}</p>
               </div>
@@ -353,7 +353,7 @@ export function StudentPklCard({ student }: StudentPklCardProps) {
               <div className="p-3 rounded-2xl bg-white border border-slate-200 shadow-xs">
                 <img
                   src={qrDataUrl}
-                  alt={`QR Besar Peserta PKL ${student.name}`}
+                  alt={`QR Besar Siswa PKL ${student.name}`}
                   className="w-60 h-60 object-contain"
                 />
               </div>

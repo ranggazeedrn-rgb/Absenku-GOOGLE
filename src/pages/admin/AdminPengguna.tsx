@@ -225,9 +225,9 @@ export function AdminPengguna({
     if (role === 'siswa') {
       if (trimmedNis.length > 0) {
         if (!/^\d{6,12}$/.test(trimmedNis)) {
-          nextErr.nis = 'NIS/NIM peserta PKL wajib 6-12 digit angka.';
+          nextErr.nis = 'NIS siswa PKL wajib 6-12 digit angka.';
         } else if (users.some((u) => u.nis === trimmedNis && u.id !== editId)) {
-          nextErr.nis = 'NIS/NIM sudah digunakan peserta lain.';
+          nextErr.nis = 'NIS sudah digunakan peserta lain.';
         }
       }
       if (trimmedSchool.length > 0 && trimmedSchool.length < 3) {

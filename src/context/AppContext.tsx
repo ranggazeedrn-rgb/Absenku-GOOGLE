@@ -222,7 +222,7 @@ interface AppContextValue {
   }) => Promise<UnitQrTokenItem>;
   revokeUnitQr: (tokenId: string) => Promise<UnitQrTokenItem>;
 
-  // Mahasiswa actions
+  // Siswa actions
   checkIn: (params: {
     scannedBarcode?: string;
     isManual?: boolean;
@@ -766,7 +766,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : 'Email/NIM atau kata sandi tidak sesuai.',
+          error: err instanceof Error ? err.message : 'Email/NIS atau kata sandi tidak sesuai.',
         };
       }
     },
@@ -993,9 +993,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
         const count = res.count ?? 0;
         if (count > 0) {
-          showToast(`Pengingat presensi berhasil dikirim ke ${count} mahasiswa.`, 'success');
+          showToast(`Pengingat presensi berhasil dikirim ke ${count} siswa.`, 'success');
         } else {
-          showToast('Semua mahasiswa sudah melakukan presensi hari ini.', 'info');
+          showToast('Semua siswa sudah melakukan presensi hari ini.', 'info');
         }
         return { ok: true, count };
       } catch (err) {
@@ -1022,7 +1022,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
         showToast(
           decision === 'disetujui'
-            ? 'Jurnal mahasiswa berhasil disetujui.'
+            ? 'Jurnal siswa berhasil disetujui.'
             : 'Permintaan revisi jurnal telah dikirim.'
         );
       } catch (err) {
@@ -1767,7 +1767,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ]);
         showToast(
           input.status === 'final'
-            ? 'Nilai akhir PKL berhasil dipublikasikan ke mahasiswa.'
+            ? 'Nilai akhir PKL berhasil dipublikasikan ke siswa.'
             : 'Draf penilaian PKL disimpan.'
         );
         return { ok: true, evaluation: res.evaluation };
@@ -1899,7 +1899,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
           if (currentUser?.id === data.pembimbingId) {
             showToast(
-              `Mahasiswa bimbingan mengirim jurnal baru: "${data.journal.activity}".`,
+              `Siswa bimbingan mengirim jurnal baru: "${data.journal.activity}".`,
               'info'
             );
           }
@@ -1944,7 +1944,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
           if (currentUser?.id === data.pembimbingId) {
             showToast(
-              `Pengajuan izin baru diajukan oleh mahasiswa bimbingan.`,
+              `Pengajuan izin baru diajukan oleh siswa bimbingan.`,
               'info'
             );
           }

@@ -34,28 +34,6 @@ export function EmptyState({
   );
 }
 
-export function SkeletonList({ rows = 4 }: { rows?: number }) {
-  return (
-    <div className="space-y-3" aria-busy="true" aria-label="Memuat data">
-      {Array.from({ length: rows }).map((_, idx) => (
-        <div
-          key={idx}
-          className="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/70 animate-pulse flex items-center justify-between gap-4"
-        >
-          <div className="flex items-center gap-3 flex-1 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-slate-200 shrink-0" />
-            <div className="space-y-2 flex-1">
-              <div className="h-4 w-2/3 bg-slate-200 rounded" />
-              <div className="h-3 w-1/2 bg-slate-100 rounded" />
-            </div>
-          </div>
-          <div className="h-6 w-20 bg-slate-200 rounded-full shrink-0" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function SkeletonTable({ rows = 6 }: { rows?: number }) {
   return (
     <div

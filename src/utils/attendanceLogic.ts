@@ -1,13 +1,10 @@
 import type {
   AttendanceRecord,
-  AttendanceStatus,
   JournalEntry,
   LeaveRequest,
   PklLocation,
   User,
 } from '../types/absenku.js';
-
-export const WIB_TIMEZONE = 'Asia/Jakarta';
 
 export interface WibTimeParts {
   dateIso: string; // YYYY-MM-DD
@@ -126,7 +123,7 @@ export interface BarcodeValidationResult {
 }
 
 /**
- * Memvalidasi kode barcode yang dipindai mahasiswa terhadap unit kerja penempatannya.
+ * Memvalidasi kode barcode yang dipindai siswa terhadap unit kerja penempatannya.
  */
 export function validateScannedUnitBarcode(
   scannedCode: string,
@@ -145,7 +142,7 @@ export function validateScannedUnitBarcode(
     return {
       valid: false,
       scannedCode: cleanCode,
-      reason: 'Mahasiswa belum memiliki penempatan unit kerja aktif.',
+      reason: 'Siswa belum memiliki penempatan unit kerja aktif.',
     };
   }
   if (!assignedUnit.active) {
@@ -457,9 +454,9 @@ export function parseAndValidateUserCsv(
 
     if (role === 'siswa') {
       if (!/^\d{6,12}$/.test(nis)) {
-        errors.push('NIM mahasiswa wajib 6-12 digit angka');
+        errors.push('NIS siswa wajib 6-12 digit angka');
       } else if (existingNis.has(nis) || batchNis.has(nis)) {
-        errors.push('NIM sudah digunakan');
+        errors.push('NIS sudah digunakan');
       }
     }
 
@@ -481,21 +478,6 @@ export function parseAndValidateUserCsv(
       errorReason: errors.length > 0 ? errors.join('; ') : undefined,
     };
   });
-}
-
-export function getStatusLabel(status: AttendanceStatus): string {
-  switch (status) {
-    case 'hadir':
-      return 'Hadir';
-    case 'terlambat':
-      return 'Terlambat';
-    case 'izin':
-      return 'Izin';
-    case 'sakit':
-      return 'Sakit';
-    case 'alpa':
-      return 'Alpa';
-  }
 }
 
 export function getStudentLocationName(

@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { SMOOTH_EASE } from './MotionPrimitives.js';
+import { useModalA11y } from './useModalA11y.js';
 
 interface DialogProps {
   open: boolean;
@@ -24,6 +25,8 @@ export function Dialog({
   cancelLabel = 'Batal',
   tone = 'danger',
 }: DialogProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(open, panelRef);
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -51,11 +54,13 @@ export function Dialog({
           }}
         >
           <motion.div
+            ref={panelRef}
+            tabIndex={-1}
             initial={{ opacity: 0, scale: 0.94, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 4 }}
             transition={{ duration: 0.2, ease: SMOOTH_EASE }}
-            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4"
+            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] focus:outline-none"
           >
             <div className="flex items-start gap-3">
               <div

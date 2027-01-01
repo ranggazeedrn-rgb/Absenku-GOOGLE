@@ -100,7 +100,7 @@ export function exportAttendanceToExcel(ctx: AttendanceExportContext): string {
       No: idx + 1,
       Tanggal: r.date,
       'Nama Peserta': stu?.name ?? '-',
-      'NIM / NIS': stu?.nis ?? '-',
+      'NIS': stu?.nis ?? '-',
       'Asal Sekolah / Prodi': stu?.schoolOrigin ?? stu?.jurusan ?? '-',
       'Unit Kerja': loc?.name ?? '-',
       'Jam Masuk (WIB)': r.checkInTime ?? '-',
@@ -236,7 +236,7 @@ export function exportAttendanceToPdf(ctx: AttendanceExportContext): string {
 
   autoTable(doc, {
     startY: 63,
-    head: [['No', 'Tanggal', 'Peserta PKL', 'Unit Kerja', 'Masuk / Pulang', 'Status']],
+    head: [['No', 'Tanggal', 'Siswa PKL', 'Unit Kerja', 'Masuk / Pulang', 'Status']],
     body: body.length > 0 ? body : [['-', '-', 'Tidak ada data kehadiran pada periode ini', '-', '-', '-']],
     theme: 'grid',
     headStyles: {
@@ -339,7 +339,7 @@ export function exportEvaluationPdf(params: {
   doc.setFontSize(9.5);
   const infoRows: Array<[string, string]> = [
     ['Nama Peserta', student.name],
-    ['NIM / NIS', student.nis ?? '-'],
+    ['NIS', student.nis ?? '-'],
     ['Asal Sekolah / Prodi', `${student.schoolOrigin ?? '-'} · ${student.jurusan ?? student.kelas ?? '-'}`],
     ['Unit Kerja Penempatan', unitName],
     ['Angkatan / Periode', cohortName],
@@ -516,7 +516,7 @@ export function exportStudentIdCardPdf(params: {
   doc.setFontSize(8.2);
   doc.setTextColor(82, 82, 91);
   doc.text(
-    `NIS/NIM: ${student.nis ?? '-'}${student.kelas ? ` · ${student.kelas}` : ''}`,
+    `NIS: ${student.nis ?? '-'}${student.kelas ? ` · ${student.kelas}` : ''}`,
     cardX + 22,
     bodyY + 10.5
   );

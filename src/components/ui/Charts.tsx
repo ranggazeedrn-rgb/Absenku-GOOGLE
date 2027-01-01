@@ -424,6 +424,41 @@ export interface ArrivalBucketDatum {
   tone: string;
 }
 
+export function formatWibClock(date: Date): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+export function buildArrivalDistribution(
+  records: Array<{ date: string; checkInTime?: string }>,
+  todayIso: string
+): ArrivalBucketDatum[] {
+  const buckets: ArrivalBucketDatum[] = [
+    { slot: '< 07:30', count: 0, tone: '#0a7a5a' },
+    { slot: '07:30–08:00', count: 0, tone: '#10b981' },
+    { slot: '08:01–08:15', count: 0, tone: '#f59e0b' },
+    { slot: '> 08:15', count: 0, tone: '#f43f5e' },
+  ];
+
+  for (const r of records) {
+    if (r.date !== todayIso || !r.checkInTime) continue;
+    const [hStr, mStr] = r.checkInTime.split(':');
+    const mins = Number(hStr) * 60 + Number(mStr);
+    if (!Number.isFinite(mins)) continue;
+    if (mins < 7 * 60 + 30) buckets[0].count += 1;
+    else if (mins <= 8 * 60) buckets[1].count += 1;
+    else if (mins <= 8 * 60 + 15) buckets[2].count += 1;
+    else buckets[3].count += 1;
+  }
+
+  return buckets;
+}
+
 export function CheckInArrivalChart({
   data,
   height = 195,
@@ -463,7 +498,7 @@ export function CheckInArrivalChart({
             />
             <Tooltip
               cursor={{ fill: 'rgba(10, 122, 90, 0.06)' }}
-              formatter={(value) => [`${value ?? 0} mahasiswa`, 'Presensi Masuk']}
+              formatter={(value) => [`${value ?? 0} siswa`, 'Presensi Masuk']}
               contentStyle={{
                 borderRadius: '12px',
                 border: '1px solid #e2e8f0',
@@ -601,7 +636,7 @@ export function StatusDonutChart({
               </div>
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                 <div
-                  className="h-full rounded-full transition-all duration-500"
+                  className="h-full rounded-full transition-[width] duration-500"
                   style={{ width: `${pct}%`, backgroundColor: s.color }}
                 />
               </div>
@@ -777,7 +812,7 @@ export function HorizontalComparisonBarChart({
                   title={`${primaryName}: ${formatValue(item.value, primaryIsPercent)}`}
                 >
                   <div
-                    className="h-full rounded-full transition-all duration-500"
+                    className="h-full rounded-full transition-[width] duration-500"
                     style={{
                       width: toWidth(item.value),
                       backgroundColor: primaryColor,
@@ -790,7 +825,7 @@ export function HorizontalComparisonBarChart({
                     title={`${secondaryName}: ${formatValue(secondaryValue, secondaryIsPercent)}`}
                   >
                     <div
-                      className="h-full rounded-full transition-all duration-500"
+                      className="h-full rounded-full transition-[width] duration-500"
                       style={{
                         width: toWidth(secondaryValue),
                         backgroundColor: secondaryColor,
@@ -957,7 +992,7 @@ export function WeeklyAttendanceRecapChart({
                 }}
                 formatter={(value, name) => {
                   if (name === 'Kehadiran (%)') return [`${value}%`, name];
-                  return [`${value} mahasiswa`, name];
+                  return [`${value} siswa`, name];
                 }}
                 labelFormatter={(_label, payload) => {
                   const item = payload?.[0]?.payload as WeeklyRecapPoint | undefined;
@@ -1042,7 +1077,7 @@ export function WeeklyAttendanceRecapChart({
                   fontSize: '12px',
                   boxShadow: '0 8px 24px rgba(15,23,42,0.08)',
                 }}
-                formatter={(value, name) => [`${value} mahasiswa`, name]}
+                formatter={(value, name) => [`${value} siswa`, name]}
                 labelFormatter={(_label, payload) => {
                   const item = payload?.[0]?.payload as WeeklyRecapPoint | undefined;
                   return item?.weekLabel ?? String(_label);

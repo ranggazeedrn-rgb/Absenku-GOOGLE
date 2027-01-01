@@ -46,8 +46,9 @@ export const createPool = (): Pool => {
         connectionTimeoutMillis: 15000,
         // Cloud SQL via private IP / unix socket stays plaintext by default;
         // set DATABASE_SSL=true when connecting over a public endpoint.
+        // In production SSL is on by default, matching the DATABASE_URL path.
         ssl:
-          process.env['DATABASE_SSL'] === 'true'
+          process.env['DATABASE_SSL'] === 'true' || process.env['NODE_ENV'] === 'production'
             ? {
                 rejectUnauthorized:
                   !(

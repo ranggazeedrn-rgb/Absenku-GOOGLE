@@ -27,7 +27,7 @@ import { EmptyState } from '../../components/ui/StateViews.js';
 
 const PAGE_SIZE = 6;
 
-/* ========================= PENEMPATAN ========================= */
+// PENEMPATAN
 export function AdminPenempatan({
   onOpenNotifications,
   onOpenProfile,
@@ -110,7 +110,7 @@ export function AdminPenempatan({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const nextErr: Record<string, string> = {};
-    if (!studentId) nextErr.studentId = 'Pilih mahasiswa.';
+    if (!studentId) nextErr.studentId = 'Pilih siswa.';
     if (!locationId) nextErr.locationId = 'Pilih unit kerja.';
     if (!pembimbingId) nextErr.pembimbingId = 'Pilih pembimbing.';
     if (!startDate || !endDate || endDate < startDate) {
@@ -139,7 +139,7 @@ export function AdminPenempatan({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Penempatan PKL"
-        subtitle="Hubungkan mahasiswa dengan unit kerja kampus dan dosen pembimbing"
+        subtitle="Hubungkan siswa dengan unit kerja kampus dan dosen pembimbing"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -151,7 +151,7 @@ export function AdminPenempatan({
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
-                aria-label="Cari penempatan mahasiswa"
+                aria-label="Cari penempatan siswa"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -368,7 +368,7 @@ export function AdminPenempatan({
         <form onSubmit={handleSave} className="space-y-3.5">
           <div>
             <label htmlFor="plc-stu" className="block text-xs font-semibold text-slate-700 mb-1">
-              Mahasiswa
+              Siswa
             </label>
             <select
               id="plc-stu"
@@ -465,14 +465,14 @@ export function AdminPenempatan({
           if (deleteTarget) deletePlacement(deleteTarget.id);
         }}
         title="Hapus Penempatan?"
-        description="Data penempatan mahasiswa pada unit kerja ini akan dihapus."
+        description="Data penempatan siswa pada unit kerja ini akan dihapus."
         confirmLabel="Ya, Hapus"
       />
     </div>
   );
 }
 
-/* ========================= ANGKATAN ========================= */
+// ANGKATAN
 export function AdminAngkatan({
   onOpenNotifications,
   onOpenProfile,
@@ -1032,7 +1032,7 @@ export function AdminAngkatan({
   );
 }
 
-/* ========================= HARI LIBUR ========================= */
+// HARI LIBUR
 
 const HOLIDAY_TYPE_LABEL: Record<Holiday['type'], string> = {
   nasional: 'Nasional',
@@ -1048,11 +1048,13 @@ const HOLIDAY_TYPE_BADGE: Record<Holiday['type'], string> = {
 
 type HolidayDateMode = 'single' | 'range';
 
+// In range mode, rangeLength is end offset from start, so the inclusive
+// day count is rangeLength + 1: "+3 Hari" spans exactly 3 calendar days.
 const HOLIDAY_SHORTCUTS: { label: string; offset: number; rangeLength: number }[] = [
   { label: 'Hari Ini', offset: 0, rangeLength: 0 },
   { label: 'Besok', offset: 1, rangeLength: 0 },
-  { label: '+3 Hari', offset: 0, rangeLength: 3 },
-  { label: '+1 Minggu', offset: 0, rangeLength: 7 },
+  { label: '+3 Hari', offset: 0, rangeLength: 2 },
+  { label: '+1 Minggu', offset: 0, rangeLength: 6 },
 ];
 
 export function AdminHariLibur({
@@ -1140,8 +1142,11 @@ export function AdminHariLibur({
     }
   };
 
+  const [savingHoliday, setSavingHoliday] = useState(false);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingHoliday) return;
     const nextErr: Record<string, string> = {};
     if (dateMode === 'single') {
       if (!date) nextErr.date = 'Tanggal wajib dipilih.';
@@ -1162,16 +1167,21 @@ export function AdminHariLibur({
       setErrors(nextErr);
       return;
     }
-    const ok =
-      dateMode === 'range' && !editId
-        ? await saveHoliday({
-            date: startDate,
-            endDate,
-            name: name.trim(),
-            type,
-          })
-        : await saveHoliday({ id: editId, date, name: name.trim(), type });
-    if (ok) setFormOpen(false);
+    setSavingHoliday(true);
+    try {
+      const ok =
+        dateMode === 'range' && !editId
+          ? await saveHoliday({
+              date: startDate,
+              endDate,
+              name: name.trim(),
+              type,
+            })
+          : await saveHoliday({ id: editId, date, name: name.trim(), type });
+      if (ok) setFormOpen(false);
+    } finally {
+      setSavingHoliday(false);
+    }
   };
 
   return (
@@ -1295,7 +1305,7 @@ export function AdminHariLibur({
                         </button>
                       </div>
                       <details className="rounded-xl border border-slate-200/80 bg-slate-50/60">
-                        <summary className="cursor-pointer select-none px-3 py-2.5 text-xs font-semibold text-slate-600">
+                        <summary className="cursor-pointer select-none px-3 py-3 min-h-[44px] flex items-center text-xs font-semibold text-slate-600">
                           Lihat / edit per tanggal ({group.rows.length})
                         </summary>
                         <ul className="px-3 pb-2 space-y-1">
@@ -1312,7 +1322,7 @@ export function AdminHariLibur({
                                   type="button"
                                   onClick={() => openEdit(r)}
                                   aria-label={`Edit ${r.name} ${r.date}`}
-                                  className="min-w-[36px] min-h-[36px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+                                  className="min-w-[44px] min-h-[44px] rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
@@ -1325,7 +1335,7 @@ export function AdminHariLibur({
                                     })
                                   }
                                   aria-label={`Hapus ${r.name} ${r.date}`}
-                                  className="min-w-[36px] min-h-[36px] rounded-lg border border-rose-200 bg-rose-50 flex items-center justify-center text-rose-700"
+                                  className="min-w-[44px] min-h-[44px] rounded-lg border border-rose-200 bg-rose-50 flex items-center justify-center text-rose-700"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -1399,7 +1409,7 @@ export function AdminHariLibur({
                   key={s.label}
                   type="button"
                   onClick={() => applyShortcut(s.offset, s.rangeLength)}
-                  className="min-h-[36px] px-3 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                  className="min-h-[44px] px-3.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
                 >
                   {s.label}
                 </button>
@@ -1414,14 +1424,20 @@ export function AdminHariLibur({
                   id="hol-date"
                   type="date"
                   value={date}
+                  aria-invalid={Boolean(errors.date)}
+                  aria-describedby={errors.date ? 'hol-date-error' : undefined}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-base"
                 />
-                {errors.date && <p className="text-xs text-rose-600 mt-1">{errors.date}</p>}
+                {errors.date && (
+                  <p id="hol-date-error" className="text-xs text-rose-600 mt-1">
+                    {errors.date}
+                  </p>
+                )}
               </>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
+                <div className="min-w-0">
                   <label htmlFor="hol-start-date" className="block text-xs font-semibold text-slate-700 mb-1">
                     Tanggal Mulai
                   </label>
@@ -1429,14 +1445,18 @@ export function AdminHariLibur({
                     id="hol-start-date"
                     type="date"
                     value={startDate}
+                    aria-invalid={Boolean(errors.startDate)}
+                    aria-describedby={errors.startDate ? 'hol-start-date-error' : undefined}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+                    className="w-full min-w-0 min-h-[48px] px-3 rounded-xl border border-slate-200 text-base"
                   />
                   {errors.startDate && (
-                    <p className="text-xs text-rose-600 mt-1">{errors.startDate}</p>
+                    <p id="hol-start-date-error" className="text-xs text-rose-600 mt-1">
+                      {errors.startDate}
+                    </p>
                   )}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="hol-end-date" className="block text-xs font-semibold text-slate-700 mb-1">
                     Tanggal Selesai
                   </label>
@@ -1445,11 +1465,15 @@ export function AdminHariLibur({
                     type="date"
                     value={endDate}
                     min={startDate || undefined}
+                    aria-invalid={Boolean(errors.endDate)}
+                    aria-describedby={errors.endDate ? 'hol-end-date-error' : undefined}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm"
+                    className="w-full min-w-0 min-h-[48px] px-3 rounded-xl border border-slate-200 text-base"
                   />
                   {errors.endDate && (
-                    <p className="text-xs text-rose-600 mt-1">{errors.endDate}</p>
+                    <p id="hol-end-date-error" className="text-xs text-rose-600 mt-1">
+                      {errors.endDate}
+                    </p>
                   )}
                 </div>
               </div>
@@ -1474,10 +1498,16 @@ export function AdminHariLibur({
               type="text"
               value={name}
               placeholder="Cth: Cuti Bersama Tahun Baru"
+              aria-invalid={Boolean(errors.name)}
+              aria-describedby={errors.name ? 'hol-name-error' : undefined}
               onChange={(e) => setName(e.target.value)}
-              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-base"
             />
-            {errors.name && <p className="text-xs text-rose-600 mt-1">{errors.name}</p>}
+            {errors.name && (
+              <p id="hol-name-error" className="text-xs text-rose-600 mt-1">
+                {errors.name}
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="hol-type" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1487,7 +1517,7 @@ export function AdminHariLibur({
               id="hol-type"
               value={type}
               onChange={(e) => setType(e.target.value as Holiday['type'])}
-              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm bg-white"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-base bg-white"
             >
               <option value="nasional">Nasional</option>
               <option value="kampus">Kampus</option>
@@ -1496,9 +1526,13 @@ export function AdminHariLibur({
           </div>
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold"
+            disabled={savingHoliday}
+            aria-disabled={savingHoliday}
+            className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-sm font-bold"
           >
-            {editId
+            {savingHoliday
+              ? 'Menyimpan…'
+              : editId
               ? 'Perbarui Hari Libur'
               : dateMode === 'range'
               ? `Simpan ${rangeDays ?? ''} Hari Libur`.replace('  ', ' ')

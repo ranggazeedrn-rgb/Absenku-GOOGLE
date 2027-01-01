@@ -50,7 +50,7 @@ export type AdminSubpageId =
   | 'admin-backup'
   | 'admin-audit';
 
-/* ========================= ADMIN LAINNYA SHEET ========================= */
+// ADMIN LAINNYA SHEET
 export function AdminMoreSheet({
   open,
   onClose,
@@ -73,7 +73,7 @@ export function AdminMoreSheet({
     {
       id: 'admin-penempatan' as const,
       label: 'Penempatan',
-      desc: 'Atur unit kerja kampus & pembimbing mahasiswa',
+      desc: 'Atur unit kerja kampus & pembimbing siswa',
       Icon: Building2,
       allowed: hasPermission('admin-penempatan'),
     },
@@ -156,7 +156,7 @@ export function AdminMoreSheet({
   );
 }
 
-/* ========================= PENGATURAN ========================= */
+// PENGATURAN
 export function AdminPengaturan({
   onOpenNotifications,
   onOpenProfile,
@@ -359,7 +359,7 @@ export function AdminPengaturan({
                 Izinkan Absen Manual dengan Alasan
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Jika aktif, mahasiswa yang terkendala pemindaian barcode unit dapat mengirim absensi manual dengan alasan minimal 10 karakter.
+                Jika aktif, siswa yang terkendala pemindaian barcode unit dapat mengirim absensi manual dengan alasan minimal 10 karakter.
               </p>
             </div>
             <button
@@ -585,7 +585,7 @@ export function AdminPengaturan({
   );
 }
 
-/* ========================= BACKUP ========================= */
+// BACKUP
 export function AdminBackup({
   onOpenNotifications,
   onOpenProfile,
@@ -670,7 +670,7 @@ export function AdminBackup({
   );
 }
 
-/* ========================= AUDIT LOG ========================= */
+// AUDIT LOG
 export function AdminAuditLog({
   onOpenNotifications,
   onOpenProfile,
@@ -729,7 +729,7 @@ export function AdminAuditLog({
             <option value="all">Semua Peran</option>
             <option value="admin">Admin</option>
             <option value="pembimbing">Pembimbing</option>
-            <option value="siswa">Mahasiswa</option>
+            <option value="siswa">Siswa</option>
           </select>
         </div>
 

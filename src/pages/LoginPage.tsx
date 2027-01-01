@@ -23,10 +23,10 @@ import { OtpInput, type OtpInputStatus } from '../components/ui/otp-input.js';
 
 const DEMO_ACCOUNTS = [
   {
-    shortLabel: 'Mahasiswa',
-    label: 'Mahasiswa PKL',
+    shortLabel: 'Siswa',
+    label: 'Siswa PKL',
     email: 'siswa1@absenku.test',
-    roleHint: 'Rizky Pratama · NIM 2401001 · UPT TIPD',
+    roleHint: 'Rizky Pratama · NIS 2401001 · UPT TIPD',
     Icon: GraduationCap,
   },
   {
@@ -87,7 +87,7 @@ export function LoginPage() {
     setErrorMsg('');
 
     if (!identifier.trim()) {
-      setErrorMsg('Masukkan email kampus atau NIM Anda.');
+      setErrorMsg('Masukkan email kampus atau NIS Anda.');
       return;
     }
     if (!password) {
@@ -133,7 +133,7 @@ export function LoginPage() {
     setResetError('');
     setResetSuccess('');
     if (!resetIdentifier.trim()) {
-      setResetError('Masukkan email kampus atau NIM akun Anda.');
+      setResetError('Masukkan email kampus atau NIS akun Anda.');
       return;
     }
     setResetBusy(true);
@@ -231,7 +231,7 @@ export function LoginPage() {
     e.preventDefault();
     setResetError('');
     if (!resetIdentifier.trim()) {
-      setResetError('Masukkan email kampus atau NIM akun Anda.');
+      setResetError('Masukkan email kampus atau NIS akun Anda.');
       setResetStep(1);
       return;
     }
@@ -367,7 +367,7 @@ export function LoginPage() {
               Kehadiran, jurnal, dan izin PKL dalam satu tempat
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed max-w-md">
-              Sistem presensi barcode unit kerja khusus mahasiswa PKL di lingkungan Kampus Universitas Mayasari Bakti.
+              Sistem presensi barcode unit kerja khusus siswa PKL di lingkungan Kampus Universitas Mayasari Bakti.
             </p>
             <div className="pt-3 border-t border-brand-900/10 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-brand-800/85">
               <span>Presensi Barcode Unit</span>
@@ -445,7 +445,7 @@ export function LoginPage() {
                 htmlFor="login-identifier"
                 className="block text-xs font-semibold text-slate-700"
               >
-                Email Kampus atau NIM
+                Email Kampus atau NIS
               </label>
               <div className="relative group">
                 <User
@@ -458,8 +458,8 @@ export function LoginPage() {
                   autoComplete="username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="Masukkan email kampus atau NIM"
-                  className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-slate-50/75 border border-slate-200/90 hover:border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/10 focus:border-brand-600 transition-all"
+                  placeholder="Masukkan email kampus atau NIS"
+                  className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-slate-50/75 border border-slate-200/90 hover:border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/10 focus:border-brand-600 transition-colors"
                 />
               </div>
             </div>
@@ -483,7 +483,7 @@ export function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan kata sandi"
-                  className="w-full min-h-[48px] pl-10 pr-12 rounded-xl bg-slate-50/75 border border-slate-200/90 hover:border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/10 focus:border-brand-600 transition-all"
+                  className="w-full min-h-[48px] pl-10 pr-12 rounded-xl bg-slate-50/75 border border-slate-200/90 hover:border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-600/10 focus:border-brand-600 transition-colors"
                 />
                 <button
                   type="button"
@@ -530,7 +530,7 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full min-h-[50px] rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] disabled:bg-brand-400 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md shadow-brand-700/15 hover:shadow-lg hover:shadow-brand-700/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 transition-all"
+              className="w-full min-h-[50px] rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] disabled:bg-brand-400 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md shadow-brand-700/15 hover:shadow-lg hover:shadow-brand-700/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 transition-colors"
             >
               {isLoading ? (
                 <>
@@ -560,7 +560,7 @@ export function LoginPage() {
                       type="button"
                       onClick={() => handleSelectDemo(acc.email)}
                       aria-label={`Isi akun demo ${acc.label} (${acc.email})`}
-                      className={`min-h-[48px] px-2 py-2 rounded-xl border text-center flex flex-col items-center justify-center gap-1 transition-all interactive-press ${
+                      className={`min-h-[48px] px-2 py-2 rounded-xl border text-center flex flex-col items-center justify-center gap-1 transition-colors interactive-press ${
                         selected
                           ? 'bg-brand-50/90 border-brand-500/70 text-brand-900 ring-1 ring-brand-500/20'
                           : 'bg-slate-50/60 border-slate-200/80 hover:border-slate-300 hover:bg-white text-slate-700'
@@ -624,7 +624,7 @@ export function LoginPage() {
                     disabled={!canJump}
                     onClick={() => handleResetStepJump(item.step)}
                     aria-pressed={isActive}
-                    className={`min-h-[44px] px-1 py-1 rounded-lg text-[11px] sm:text-xs font-bold leading-tight transition-all disabled:cursor-default ${
+                    className={`min-h-[44px] px-1 py-1 rounded-lg text-[11px] sm:text-xs font-bold leading-tight transition-colors disabled:cursor-default ${
                       isActive
                         ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
                         : isCompleted
@@ -651,7 +651,7 @@ export function LoginPage() {
           {resetStep === 1 && (
             <form onSubmit={handleRequestReset} className="space-y-3.5" noValidate>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Masukkan email kampus atau NIM yang terdaftar. Kode verifikasi dikirim ke email Anda
+                Masukkan email kampus atau NIS yang terdaftar. Kode verifikasi dikirim ke email Anda
                 bila layanan email aktif, atau diteruskan ke panel Admin UPT TIPD untuk ditinjau.
               </p>
 
@@ -660,14 +660,14 @@ export function LoginPage() {
                   htmlFor="reset-req-id"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  Email Kampus atau NIM
+                  Email Kampus atau NIS
                 </label>
                 <input
                   id="reset-req-id"
                   type="text"
                   value={resetIdentifier}
                   onChange={(e) => setResetIdentifier(e.target.value)}
-                  placeholder="Masukkan email kampus atau NIM"
+                  placeholder="Masukkan email kampus atau NIS"
                   className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>
@@ -903,7 +903,7 @@ export function LoginPage() {
               <button
                 type="button"
                 onClick={handleEnterNow}
-                className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-brand-700/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 transition-all"
+                className="w-full min-h-[48px] rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-brand-700/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 transition-colors"
               >
                 Masuk Sekarang
               </button>

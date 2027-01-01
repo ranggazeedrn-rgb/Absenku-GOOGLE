@@ -163,7 +163,7 @@ test('parseAndValidateUserCsv distinguishes valid and invalid rows with reasons'
     'nama,email,role,nim,prodi,telepon',
     'Bagus Santoso,bagus@absenku.test,siswa,2401099,S1 Teknik Informatika,081312345678',
     'Duplikat Email,siswa1@absenku.test,siswa,2401098,S1 Teknik Informatika,0813',
-    'NIM Pendek,pendek@absenku.test,siswa,123,S1 Teknik Informatika,0813',
+    'NIS Pendek,pendek@absenku.test,siswa,123,S1 Teknik Informatika,0813',
   ].join('\n');
 
   const results = parseAndValidateUserCsv(csv, existing);
@@ -172,7 +172,7 @@ test('parseAndValidateUserCsv distinguishes valid and invalid rows with reasons'
   assert.equal(results[1].valid, false);
   assert.match(results[1].errorReason ?? '', /Email sudah terdaftar/);
   assert.equal(results[2].valid, false);
-  assert.match(results[2].errorReason ?? '', /NIM mahasiswa wajib/);
+  assert.match(results[2].errorReason ?? '', /NIS siswa wajib/);
 });
 
 test('calculateHaversineDistanceMeters returns near-zero for identical coordinates', () => {

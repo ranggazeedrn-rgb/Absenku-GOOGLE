@@ -30,7 +30,8 @@ import {
   HorizontalComparisonBarChart,
   StatusDonutChart,
   WeeklyAttendanceRecapChart,
-  type ArrivalBucketDatum,
+  buildArrivalDistribution,
+  formatWibClock,
 } from '../../components/ui/Charts.js';
 import { motion } from 'motion/react';
 import {
@@ -43,41 +44,6 @@ import { StatusBadge } from '../../components/ui/StatusBadge.js';
 import { EmptyState } from '../../components/ui/StateViews.js';
 import { UniformTodayCard } from '../../components/ui/UniformTodayCard.js';
 import { SchoolPeriodOverviewCard } from '../../components/ui/PklPeriodCard.js';
-
-function formatWibClock(date: Date): string {
-  return new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date);
-}
-
-function buildArrivalDistribution(
-  records: Array<{ date: string; checkInTime?: string }>,
-  todayIso: string
-): ArrivalBucketDatum[] {
-  const buckets = [
-    { slot: '< 07:30', count: 0, tone: '#0a7a5a' },
-    { slot: '07:30–08:00', count: 0, tone: '#10b981' },
-    { slot: '08:01–08:15', count: 0, tone: '#f59e0b' },
-    { slot: '> 08:15', count: 0, tone: '#f43f5e' },
-  ];
-
-  for (const r of records) {
-    if (r.date !== todayIso || !r.checkInTime) continue;
-    const [hStr, mStr] = r.checkInTime.split(':');
-    const mins = Number(hStr) * 60 + Number(mStr);
-    if (!Number.isFinite(mins)) continue;
-    if (mins < 7 * 60 + 30) buckets[0].count += 1;
-    else if (mins <= 8 * 60) buckets[1].count += 1;
-    else if (mins <= 8 * 60 + 15) buckets[2].count += 1;
-    else buckets[3].count += 1;
-  }
-
-  return buckets;
-}
 
 export function PembimbingBeranda({
   onOpenNotifications,
@@ -255,7 +221,7 @@ export function PembimbingBeranda({
 
   const summaryCards = [
     {
-      label: 'Mahasiswa Bimbingan',
+      label: 'Siswa Bimbingan',
       value: myStudents.length,
       Icon: Users,
       tone: 'text-brand-700 bg-brand-50',
@@ -471,7 +437,7 @@ export function PembimbingBeranda({
                     Tren Kehadiran Real-Time ({rangeDays} Hari Kerja)
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Kombinasi status kehadiran harian dan tren persentase (%) mahasiswa bimbingan
+                    Kombinasi status kehadiran harian dan tren persentase (%) siswa bimbingan
                   </p>
                 </div>
                 <AttendanceStackedBarChart data={trendSeries} height={250} />
@@ -501,7 +467,7 @@ export function PembimbingBeranda({
                     </h2>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Agregasi tren kehadiran per minggu kerja (Senin–Jumat) mahasiswa bimbingan Anda
+                    Agregasi tren kehadiran per minggu kerja (Senin–Jumat) siswa bimbingan Anda
                   </p>
                 </div>
                 <div className="inline-flex rounded-xl bg-slate-100 p-1">
@@ -549,7 +515,7 @@ export function PembimbingBeranda({
               <section className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/70 space-y-3 interactive-surface">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Persentase per Mahasiswa (%)
+                    Persentase per Siswa (%)
                   </h2>
                   <p className="text-xs text-slate-500">
                     Perbandingan tingkat kehadiran dalam {rangeDays} hari kerja terakhir
@@ -571,7 +537,7 @@ export function PembimbingBeranda({
                       Belum Absen Hari Ini
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Mahasiswa yang belum scan QR unit kerja
+                      Siswa yang belum scan QR unit kerja
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -582,7 +548,7 @@ export function PembimbingBeranda({
                         onClick={() => void handleRemindAllStudents()}
                         disabled={isSendingAllReminders}
                         className="min-h-[30px] px-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors shadow-2xs interactive-press disabled:opacity-60"
-                        title="Kirim notifikasi pengingat absen ke seluruh mahasiswa bimbingan yang belum absen"
+                        title="Kirim notifikasi pengingat absen ke seluruh siswa bimbingan yang belum absen"
                       >
                         <BellRing className={`w-3.5 h-3.5 ${isSendingAllReminders ? 'animate-bounce' : ''}`} />
                         <span>{isSendingAllReminders ? 'Mengirim...' : 'Ingatkan Semua'}</span>
@@ -594,8 +560,8 @@ export function PembimbingBeranda({
                 {todayStats.notCheckedIn.length === 0 ? (
                   <EmptyState
                     icon={CheckCircle2}
-                    title="Semua Mahasiswa Sudah Tercatat"
-                    description="Seluruh mahasiswa bimbingan Anda sudah melakukan presensi atau memiliki status izin hari ini."
+                    title="Semua Siswa Sudah Tercatat"
+                    description="Seluruh siswa bimbingan Anda sudah melakukan presensi atau memiliki status izin hari ini."
                   />
                 ) : (
                   <div className="divide-y divide-slate-100">
@@ -619,7 +585,7 @@ export function PembimbingBeranda({
                                 {s.name}
                               </p>
                               <p className="text-xs text-slate-500 truncate">
-                                NIM {s.nis} · {getStudentLocationName(s, locations)}
+                                NIS {s.nis} · {getStudentLocationName(s, locations)}
                               </p>
                             </div>
                           </button>

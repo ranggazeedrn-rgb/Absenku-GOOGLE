@@ -273,7 +273,7 @@ export function AttendanceHeatmap30Days({
                       title={`${formatIndonesianDateWithDay(cell.iso)} · ${
                         cell.offReason ?? `${cell.summary.attendanceRate}% kehadiran`
                       }`}
-                      className={`flex h-8 w-8 items-center justify-center rounded-lg border text-[11px] font-bold tabular-nums transition-all focus:outline-none focus:ring-2 focus:ring-brand-600 sm:h-9 sm:w-9 ${
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg border text-[11px] font-bold tabular-nums transition-colors focus:outline-none focus:ring-2 focus:ring-brand-600 sm:h-9 sm:w-9 ${
                         CELL_STYLES[cell.level]
                       } ${isActive ? 'ring-2 ring-brand-600 ring-offset-1' : ''}`}
                       style={cellStyle}

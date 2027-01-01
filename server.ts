@@ -265,6 +265,17 @@ const passwordResetVerifyLimiter = rateLimit({
   },
 });
 
+// Mass reminder dispatch is a supervisor action: throttle per acting user,
+// not per shared office IP, so one actor cannot flood supervised students.
+const attendanceReminderLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req as AuthRequest).authUser?.id ?? req.ip ?? 'unknown',
+  message: { error: 'Terlalu banyak pengingat presensi. Silakan coba lagi dalam 10 menit.' },
+});
+
 const passwordResetConfirmLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -852,7 +863,7 @@ app.post(
 );
 
 // PKL Final Evaluations
-app.post('/api/evaluations', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/evaluations', requireAuth, requirePermission('action.verify_submissions'), async (req: AuthRequest, res) => {
   try {
     const actor = req.authUser!;
     if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
@@ -1051,8 +1062,14 @@ app.post('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, re
   }
 });
 
-// Attendance reminder dispatch (Admin & Pembimbing)
-app.post('/api/attendance/remind', requireAuth, async (req: AuthRequest, res) => {
+// Attendance reminder dispatch (Admin & Pembimbing with the supervisor
+// action permission; mass-sending arbitrary messages is never view-only).
+app.post(
+  '/api/attendance/remind',
+  requireAuth,
+  requirePermission('action.verify_submissions'),
+  attendanceReminderLimiter,
+  async (req: AuthRequest, res) => {
   try {
     const actor = req.authUser!;
     if (actor.role !== 'admin' && actor.role !== 'pembimbing') {

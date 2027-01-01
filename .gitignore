@@ -15,3 +15,5 @@ INSTALL_STATUS.md
 server.js
 .vercel/
 docs/DEPLOYMENT_CONTEXT.md
+
+audit.md

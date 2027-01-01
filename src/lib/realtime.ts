@@ -243,6 +243,4 @@ export function broadcastAdminRealtimeEvent(event: AdminRealtimeEvent): void {
   broadcastRealtimeEvent(event);
 }
 
-export function getConnectedClientCount(): number {
-  return connectedClients.size;
-}
+

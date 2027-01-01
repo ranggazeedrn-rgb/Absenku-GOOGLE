@@ -202,7 +202,7 @@ export function KioskQrModal({
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className="h-full bg-brand-600 transition-all duration-700"
+                          className="h-full bg-brand-600 transition-[width] duration-700"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -230,13 +230,13 @@ export function KioskQrModal({
                   Presensi Masuk Hari Ini
                 </h3>
                 <span className="text-xs font-bold text-brand-700 tabular-nums">
-                  {data?.recentCheckIns.length ?? 0} mahasiswa
+                  {data?.recentCheckIns.length ?? 0} siswa
                 </span>
               </div>
 
               {!data || data.recentCheckIns.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-                  Belum ada mahasiswa yang memindai QR unit ini hari ini.
+                  Belum ada siswa yang memindai QR unit ini hari ini.
                 </div>
               ) : (
                 <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">

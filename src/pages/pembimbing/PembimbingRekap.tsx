@@ -85,11 +85,11 @@ export function PembimbingRekap({
     try {
       const stuName =
         studentFilter === 'all'
-          ? 'Seluruh Mahasiswa Bimbingan'
-          : myStudents.find((s) => s.id === studentFilter)?.name ?? 'Mahasiswa Bimbingan';
+          ? 'Seluruh Siswa Bimbingan'
+          : myStudents.find((s) => s.id === studentFilter)?.name ?? 'Siswa Bimbingan';
       const periodLabel = `${formatIndonesianDate(startDate, true)} – ${formatIndonesianDate(endDate, true)}`;
       const ctx = {
-        title: 'Rekap Kehadiran Mahasiswa Bimbingan PKL',
+        title: 'Rekap Kehadiran Siswa Bimbingan PKL',
         subtitle: 'Universitas Mayasari Bakti',
         periodLabel,
         unitLabel: stuName,
@@ -122,7 +122,7 @@ export function PembimbingRekap({
     <div className="min-h-dvh pb-floating-nav">
       <TopHeader
         title="Rekap Presensi"
-        subtitle="Filter dan unduh laporan Excel / PDF resmi mahasiswa bimbingan"
+        subtitle="Filter dan unduh laporan Excel / PDF resmi siswa bimbingan"
         onOpenNotifications={onOpenNotifications}
         onOpenProfile={onOpenProfile}
       />
@@ -133,7 +133,7 @@ export function PembimbingRekap({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label htmlFor="rekap-siswa" className="block text-xs font-semibold text-slate-600 mb-1">
-                Mahasiswa
+                Siswa
               </label>
               <select
                 id="rekap-siswa"
@@ -144,7 +144,7 @@ export function PembimbingRekap({
                 }}
                 className="w-full min-h-[48px] px-3 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-600"
               >
-                <option value="all">Semua Mahasiswa</option>
+                <option value="all">Semua Siswa</option>
                 {myStudents.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -269,7 +269,7 @@ export function PembimbingRekap({
           <EmptyState
             icon={FileSpreadsheet}
             title="Tidak Ada Data Rekap"
-            description="Coba ubah filter mahasiswa, rentang tanggal, atau status presensi."
+            description="Coba ubah filter siswa, rentang tanggal, atau status presensi."
           />
         ) : (
           <>
@@ -288,14 +288,14 @@ export function PembimbingRekap({
                 },
                 {
                   key: 'siswa',
-                  header: 'Mahasiswa & Unit Kerja',
+                  header: 'Siswa & Unit Kerja',
                   render: (r) => {
                     const stu = getStudent(r.studentId);
                     return (
                       <div>
                         <div className="font-semibold text-slate-900">{stu?.name ?? '-'}</div>
                         <div className="text-xs text-slate-500">
-                          NIM {stu?.nis ?? '-'} · {stu ? getStudentLocationName(stu, locations) : '-'}
+                          NIS {stu?.nis ?? '-'} · {stu ? getStudentLocationName(stu, locations) : '-'}
                         </div>
                       </div>
                     );

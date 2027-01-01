@@ -14,10 +14,6 @@ function parseIsoUtcMs(dateIso: string): number | null {
   return ms;
 }
 
-export function isValidIsoDate(dateIso: string): boolean {
-  return parseIsoUtcMs(dateIso) !== null;
-}
-
 function toIsoUtc(ms: number): string {
   const dt = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -36,17 +32,6 @@ export function countRangeDays(startIso: string, endIso: string): number | null 
   const end = parseIsoUtcMs(endIso);
   if (start === null || end === null || end < start) return null;
   return Math.round((end - start) / 86_400_000) + 1;
-}
-
-/** Every ISO date in [start, end] inclusive; null when invalid or over the cap. */
-export function enumerateDateRange(
-  startIso: string,
-  endIso: string,
-  maxDays: number = MAX_HOLIDAY_RANGE_DAYS
-): string[] | null {
-  const total = countRangeDays(startIso, endIso);
-  if (total === null || total > maxDays) return null;
-  return Array.from({ length: total }, (_, i) => addDaysIso(startIso, i));
 }
 
 export interface HolidayGroup {

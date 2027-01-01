@@ -46,7 +46,7 @@ function getFreshCoordinates(): Promise<CachedCoordinates | null> {
         resolve({
           lat: position.coords.latitude,
           lng: position.coords.longitude,
-          timestamp: Date.now(),
+          timestamp: position.timestamp || Date.now(),
         }),
       () => resolve(null),
       GPS_OPTIONS
@@ -101,6 +101,9 @@ export function AbsenSheet({
   useEffect(() => {
     if (!open) {
       stopCamera();
+      // Never carry a fix across sheet sessions: the student may have moved.
+      coordsRef.current = null;
+      setGpsStatus('warming');
       setScannedCode(null);
       setManualCode('');
       setManualError('');
@@ -131,7 +134,9 @@ export function AbsenSheet({
         coordsRef.current = {
           lat: position.coords.latitude,
           lng: position.coords.longitude,
-          timestamp: Date.now(),
+          // Stamp with the fix's own time, not delivery time, so an
+          // OS-cached fix cannot masquerade as fresh for another 15s.
+          timestamp: position.timestamp || Date.now(),
         };
         setGpsStatus('ready');
       },
@@ -147,18 +152,20 @@ export function AbsenSheet({
     };
   }, [open]);
 
-  /** Cached fix if <15s old, otherwise one fresh fix. Resolves null on failure. */
+  /** Cached fix if <15s old, otherwise one fresh fix. Stale cache is never
+      used as a fallback — resolves null on failure instead. */
   const resolveCoordinates = useCallback(async (): Promise<CachedCoordinates | null> => {
     const cached = coordsRef.current;
     if (cached && Date.now() - cached.timestamp < GPS_FRESH_MS) return cached;
+    coordsRef.current = null;
     const fresh = await getFreshCoordinates();
     if (fresh) {
       coordsRef.current = fresh;
       setGpsStatus('ready');
-    } else if (!cached) {
-      setGpsStatus('error');
+      return fresh;
     }
-    return fresh ?? cached;
+    setGpsStatus('error');
+    return null;
   }, []);
 
   // Real live camera QR frame scanner via jsQR
@@ -641,7 +648,7 @@ export function AbsenSheet({
 
             {!cameraActive && !scanValidation?.valid && (
               <details className="rounded-xl border border-white/10 bg-white/5 text-slate-200">
-                <summary className="cursor-pointer select-none px-3 py-2.5 text-[11px] font-semibold text-slate-300 hover:text-white">
+                <summary className="cursor-pointer select-none px-3 py-3 min-h-[44px] flex items-center text-[11px] font-semibold text-slate-300 hover:text-white">
                   Input kode unit manual (fallback)
                 </summary>
                 <form
@@ -661,12 +668,12 @@ export function AbsenSheet({
                       value={manualCode}
                       onChange={(e) => setManualCode(e.target.value)}
                       placeholder="Tempel barcode atau payload QR unit"
-                      className="flex-1 min-h-[42px] px-3 rounded-lg bg-slate-950/70 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                      className="flex-1 min-h-[44px] px-3 rounded-lg bg-slate-950/70 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                     />
                     <button
                       type="submit"
                       disabled={!manualCode.trim()}
-                      className="min-h-[42px] px-3.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors"
+                      className="min-h-[44px] px-3.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors"
                     >
                       Terapkan
                     </button>
@@ -690,7 +697,11 @@ export function AbsenSheet({
 
           {/* Hasil Validasi Scan */}
           {scanValidation?.valid && (
-            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-3">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-3"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 text-emerald-800 text-xs font-bold">
                   {scanValidation.isDynamic ? (
@@ -750,7 +761,11 @@ export function AbsenSheet({
 
           {scanValidation && !scanValidation.valid && (
             <div className="space-y-3">
-              <div className="rounded-2xl bg-rose-50 border border-rose-200 p-3.5 space-y-1.5">
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-2xl bg-rose-50 border border-rose-200 p-3.5 space-y-1.5"
+              >
                 <div className="flex items-center gap-2 text-rose-800 font-bold text-xs">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                   <span>Kode Tidak Cocok ({scanValidation.scannedCode})</span>

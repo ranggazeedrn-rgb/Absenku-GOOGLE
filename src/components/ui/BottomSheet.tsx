@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { SMOOTH_EASE } from './MotionPrimitives.js';
+import { useModalA11y } from './useModalA11y.js';
 
 interface BottomSheetProps {
   open: boolean;
@@ -22,6 +23,8 @@ export function BottomSheet({
   footer,
   maxWidthClass = 'sm:max-w-lg',
 }: BottomSheetProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  useModalA11y(open, panelRef);
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -48,11 +51,13 @@ export function BottomSheet({
           }}
         >
           <motion.div
+            ref={panelRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: 28, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.98 }}
             transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-            className={`w-full ${maxWidthClass} bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200/80 flex flex-col max-h-[90dvh] overflow-hidden`}
+            className={`w-full ${maxWidthClass} bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200/80 flex flex-col max-h-[90dvh] overflow-hidden pb-[env(safe-area-inset-bottom)] focus:outline-none`}
           >
             <div className="pt-2.5 pb-1 flex justify-center sm:hidden shrink-0">
               <div className="w-10 h-1.5 rounded-full bg-slate-300" aria-hidden="true" />
@@ -77,10 +82,10 @@ export function BottomSheet({
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto flex-1 space-y-4">{children}</div>
+            <div className="p-5 overflow-y-auto overscroll-contain flex-1 space-y-4">{children}</div>
 
             {footer && (
-              <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/80 shrink-0">
+              <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/80 shrink-0 pb-[calc(0.875rem+env(safe-area-inset-bottom))]">
                 {footer}
               </div>
             )}

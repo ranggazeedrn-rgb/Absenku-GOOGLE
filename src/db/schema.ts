@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
   boolean,
@@ -136,7 +137,9 @@ export const placements = pgTable(
 
 export const holidays = pgTable('holidays', {
   id: text('id').primaryKey(),
-  date: text('date').notNull(),
+  // One row per calendar date; enforced by holidays_date_uidx (see
+  // ensureExtendedSchema) and by upsert-by-date in the repository.
+  date: text('date').notNull().unique(),
   name: text('name').notNull(),
   type: text('type').notNull(), // 'nasional' | 'kampus' | 'unit'
 });
@@ -338,6 +341,11 @@ export const passwordResetRequests = pgTable(
   (table) => [
     index('password_reset_requests_user_id_status_idx').on(table.userId, table.status),
     index('password_reset_requests_status_idx').on(table.status),
+    // At most one live request per account; app-level cooldown + row lock
+    // serialize creation, this index is the safety net (see repository).
+    uniqueIndex('password_reset_requests_one_active_uidx')
+      .on(table.userId)
+      .where(sql`${table.status} IN ('pending', 'approved')`),
   ]
 );
 

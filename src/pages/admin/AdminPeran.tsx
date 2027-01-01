@@ -709,7 +709,7 @@ export function AdminPeran({
                   aria-label="Cari pengguna untuk atur hak akses"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Cari nama, email, NIM, atau nama peran..."
+                  placeholder="Cari nama, email, NIS, atau nama peran..."
                   className="w-full min-h-[48px] pl-10 pr-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>

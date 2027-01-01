@@ -43,7 +43,7 @@ export function AvatarMenu({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={`Menu akun ${currentUser.name}`}
-        className="min-h-[48px] min-w-[48px] flex items-center justify-center gap-2 rounded-full pl-1 pr-1 sm:pr-2.5 py-1 border border-transparent hover:border-white/85 hover:bg-white/55 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-brand-600 interactive-press"
+        className="min-h-[48px] min-w-[48px] flex items-center justify-center gap-2 rounded-full pl-1 pr-1 sm:pr-2.5 py-1 border border-transparent hover:border-white/85 hover:bg-white/55 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-brand-600 interactive-press"
       >
         <span className="w-9 h-9 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center shrink-0 shadow-xs">
           {currentUser.avatarInitials}
@@ -184,7 +184,7 @@ export function TopHeader({
             disabled={isSyncing}
             aria-label="Segarkan data dari server"
             title="Segarkan data"
-            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-slate-500 border border-transparent hover:border-white/85 hover:bg-white/55 hover:text-brand-700 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-all duration-200 disabled:opacity-50"
+            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-slate-500 border border-transparent hover:border-white/85 hover:bg-white/55 hover:text-brand-700 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-colors duration-200 disabled:opacity-50"
           >
             <svg
               className={`w-4 h-4 ${isSyncing ? 'animate-spin text-brand-600' : ''}`}
@@ -211,7 +211,7 @@ export function TopHeader({
                   ? `Notifikasi (${unreadCount} belum dibaca)`
                   : 'Notifikasi'
               }
-              className="relative min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-slate-600 border border-transparent hover:border-white/85 hover:bg-white/55 hover:text-brand-700 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-brand-600"
+              className="relative min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-slate-600 border border-transparent hover:border-white/85 hover:bg-white/55 hover:text-brand-700 hover:shadow-[0_4px_14px_rgba(10,122,90,0.1),inset_0_1.5px_1px_rgba(255,255,255,0.95)] transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-brand-600"
             >
               <Bell className="w-5 h-5" />
               {unreadCount > 0 && (

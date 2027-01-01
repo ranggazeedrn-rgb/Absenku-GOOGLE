@@ -34,10 +34,6 @@ export function getClockOffset(): number {
   return clockOffsetMs;
 }
 
-export function getClockRtt(): number {
-  return clockRttMs;
-}
-
 export function isClockSynced(): boolean {
   return isClockSynchronized;
 }

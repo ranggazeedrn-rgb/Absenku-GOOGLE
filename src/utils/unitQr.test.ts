@@ -4,6 +4,7 @@ import {
   buildDefaultQrLabel,
   computeQrExpiresAt,
   computeQrTokenStatus,
+  formatRotationCountdown,
   isValidDurationMode,
   parseManagedUnitQrPayload,
   resolveAllowedQrWorkUnits,
@@ -56,6 +57,10 @@ test('isValidDurationMode validates supported modes only', () => {
   assert.equal(isValidDurationMode('1_hour'), true);
   assert.equal(isValidDurationMode('today'), true);
   assert.equal(isValidDurationMode('dynamic_45s'), true);
+  assert.equal(formatRotationCountdown(600), '10:00');
+  assert.equal(formatRotationCountdown(599), '09:59');
+  assert.equal(formatRotationCountdown(45), '00:45');
+  assert.equal(formatRotationCountdown(0), '00:00');
   assert.equal(isValidDurationMode('permanent'), true);
   assert.equal(isValidDurationMode('invalid'), false);
 });

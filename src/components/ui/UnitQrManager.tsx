@@ -25,7 +25,11 @@ import type {
   QrTokenStatus,
   UnitQrTokenItem,
 } from '../../types/absenku.js';
-import { buildDefaultQrLabel, QR_DURATION_LABELS } from '../../utils/unitQr.js';
+import {
+  buildDefaultQrLabel,
+  formatRotationCountdown,
+  QR_DURATION_LABELS,
+} from '../../utils/unitQr.js';
 import { ResponsiveTable } from './ResponsiveTable.js';
 import { Dialog } from './Dialog.js';
 import { KioskQrModal } from './KioskQrModal.js';
@@ -41,8 +45,8 @@ const DURATION_OPTIONS: Array<{
   { mode: 'today', label: 'Hari Ini', helper: 'Berlaku hingga pukul 23:59 WIB hari ini' },
   {
     mode: 'dynamic_45s',
-    label: 'Mode Layar Dinamis 45 Detik',
-    helper: 'Kode QR berputar tiap 45 detik untuk layar kios',
+    label: 'Mode Layar Dinamis 10 Menit',
+    helper: 'Kode QR berputar tiap 10 menit untuk layar kios',
   },
   { mode: 'permanent', label: 'Permanen (maks. 30 hari)', helper: 'Berlaku maksimal 30 hari, lalu wajib diterbitkan ulang' },
 ];
@@ -137,7 +141,7 @@ export function UnitQrManager({
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [dynamicPayload, setDynamicPayload] = useState<UnitQrPayloadData | null>(null);
-  const [dynamicCountdown, setDynamicCountdown] = useState<number>(45);
+  const [dynamicCountdown, setDynamicCountdown] = useState<number>(600);
   const [kioskModalUnit, setKioskModalUnit] = useState<PklLocation | null>(null);
   const previewCardRef = useRef<HTMLDivElement | null>(null);
 
@@ -211,7 +215,7 @@ export function UnitQrManager({
   );
 
   // If the previewed token is active dynamic_45s, pull its rotating
-  // 45-second payload. There is deliberately no static-token fallback:
+  // 10-minute payload. There is deliberately no static-token fallback:
   // the stored session token itself is not scannable.
   useEffect(() => {
     if (!selectedToken || selectedToken.durationMode !== 'dynamic_45s' || selectedToken.status !== 'aktif') {
@@ -237,7 +241,7 @@ export function UnitQrManager({
       setDynamicCountdown((prev) => {
         if (prev <= 1) {
           void pullDynamic();
-          return 45;
+          return dynamicPayload?.windowSeconds ?? 600;
         }
         return prev - 1;
       });
@@ -692,12 +696,12 @@ export function UnitQrManager({
                         <div className="w-full max-w-[216px] mt-2.5 space-y-1">
                           <div className="flex items-center justify-between text-[11px] font-semibold text-brand-700 tabular-nums">
                             <span>Rotasi Dinamis</span>
-                            <span>{dynamicCountdown} dtk</span>
+                            <span>{formatRotationCountdown(dynamicCountdown)}</span>
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                             <div
                               className="h-full bg-brand-600 transition-[width] duration-700"
-                              style={{ width: `${Math.max(0, Math.min(100, (dynamicCountdown / 45) * 100))}%` }}
+                              style={{ width: `${Math.max(0, Math.min(100, (dynamicCountdown / (dynamicPayload?.windowSeconds ?? 600)) * 100))}%` }}
                             />
                           </div>
                         </div>

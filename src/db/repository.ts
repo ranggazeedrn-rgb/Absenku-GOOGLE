@@ -1562,7 +1562,7 @@ async function validateScanAndGeofence(params: {
       if (params.requireDynamicQr) {
         return {
           ok: false,
-          reason: 'Kebijakan kampus mewajibkan QR mode dinamis 45 detik dari layar kios unit kerja.',
+          reason: 'Kebijakan kampus mewajibkan QR mode dinamis 10 menit dari layar kios unit kerja.',
         };
       }
 
@@ -5475,7 +5475,7 @@ export async function getUnitQrPayloadForUser(
       throw new RepositoryError(403, 'Anda tidak memiliki izin memuat QR unit kerja ini.');
     }
     if (tokenRow.durationMode !== 'dynamic_45s') {
-      throw new RepositoryError(400, 'Payload berputar hanya untuk QR mode dinamis 45 detik.');
+      throw new RepositoryError(400, 'Payload berputar hanya untuk QR mode dinamis 10 menit.');
     }
     if (!tokenRow.isActive) {
       throw new RepositoryError(400, 'Sesi QR dinamis sudah dicabut.');

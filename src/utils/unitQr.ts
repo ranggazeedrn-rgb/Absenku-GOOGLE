@@ -10,9 +10,17 @@ import { getWibTimeParts } from './attendanceLogic.js';
 export const QR_DURATION_LABELS: Record<QrDurationMode, string> = {
   '1_hour': '1 Jam',
   today: 'Hari Ini',
-  dynamic_45s: 'Dinamis 45 Detik',
+  dynamic_45s: 'Dinamis 10 Menit',
   permanent: 'Permanen',
 };
+
+/** Formats a rotation countdown as MM:SS (e.g. 600 -> "10:00", 599 -> "09:59"). */
+export function formatRotationCountdown(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
 
 export function isValidDurationMode(value: unknown): value is QrDurationMode {
   return (
@@ -30,8 +38,9 @@ export const QR_PERMANENT_MAX_DAYS = 30;
  * No mode is unbounded:
  * - '1_hour': now + 60 minutes
  * - 'today' / 'dynamic_45s': end of today in WIB (23:59:59+07:00). For
- *   dynamic_45s this bounds the rotating-payload session; each displayed
- *   payload itself only lives for one 45-second window (plus grace).
+ *   dynamic_45s (persisted value kept for compatibility) this bounds the
+ *   rotating-payload session; each displayed payload itself only lives for
+ *   one 10-minute window (plus a 15-second grace, see security.ts).
  * - 'permanent': capped at QR_PERMANENT_MAX_DAYS from creation.
  */
 export function computeQrExpiresAt(

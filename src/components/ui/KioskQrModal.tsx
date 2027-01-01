@@ -14,6 +14,7 @@ import {
 import { useApp, type KioskQrData } from '../../context/AppContext.js';
 import type { PklLocation } from '../../types/absenku.js';
 import { getSynchronizedNowMs, getSynchronizedWibTime } from '../../utils/clockSync.js';
+import { formatRotationCountdown } from '../../utils/unitQr.js';
 import { StatusBadge } from './StatusBadge.js';
 import { BrandLogo } from './BrandLogo.js';
 import { SMOOTH_EASE } from './MotionPrimitives.js';
@@ -30,7 +31,7 @@ export function KioskQrModal({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [remainingSec, setRemainingSec] = useState<number>(45);
+  const [remainingSec, setRemainingSec] = useState<number>(600);
   const [wib, setWib] = useState(() => getSynchronizedWibTime());
 
   const loadQr = useCallback(async () => {
@@ -63,7 +64,7 @@ export function KioskQrModal({
     void loadQr();
   }, [location, loadQr]);
 
-  // Countdown + automatic QR rotation every 45 seconds + live WIB clock with millisecond sync
+  // Countdown + automatic QR rotation every 10 minutes + live WIB clock with millisecond sync
   useEffect(() => {
     if (!location) return;
     const timer = window.setInterval(() => {
@@ -90,7 +91,7 @@ export function KioskQrModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [location, onClose]);
 
-  const windowSeconds = data?.qr.windowSeconds ?? 45;
+  const windowSeconds = data?.qr.windowSeconds ?? 600;
   const pct = Math.max(0, Math.min(100, (remainingSec / windowSeconds) * 100));
 
   return (
@@ -198,7 +199,7 @@ export function KioskQrModal({
                           <ShieldCheck className="w-3.5 h-3.5" />
                           Token Terenkripsi HMAC
                         </span>
-                        <span>Rotasi dalam {remainingSec} dtk</span>
+                        <span>Rotasi dalam {formatRotationCountdown(remainingSec)}</span>
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div
@@ -268,7 +269,7 @@ export function KioskQrModal({
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               <p className="leading-relaxed">
                 Tampilkan layar ini pada tablet atau monitor meja unit kerja. Kode QR berganti otomatis
-                setiap {windowSeconds} detik sehingga foto layar tidak dapat digunakan ulang dari luar kampus.
+                setiap 10 menit sehingga foto layar tidak dapat digunakan ulang dari luar kampus.
               </p>
             </div>
           </div>

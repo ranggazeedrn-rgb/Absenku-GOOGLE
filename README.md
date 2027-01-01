@@ -33,7 +33,7 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
 | Riwayat & kalender kehadiran | Penilaian akhir & progres masa PKL | Laporan kehadiran & ekspor PDF/Excel |
 | Pengajuan izin/sakit & reset sandi via Admin | Rekap kehadiran & ekspor PDF/Excel | Unit kerja, angkatan, hari libur, audit & backup |
 
-**Presensi & Geofence.** Pembimbing atau Admin dapat menerbitkan QR unit dalam empat mode — **1 jam**, **berlaku hari ini**, **layar dinamis 45 detik**, atau **permanen**. Siswa PKL memindai QR melalui kamera atau input kode, lalu sistem mencatat waktu WIB dan koordinat dengan validasi radius lokasi (_geofence_, default 100 m). Admin dapat mengubah radius absensi kampus **20–5000 m** dan mengaktifkan kewajiban geofence lewat Pengaturan Sistem.
+**Presensi & Geofence.** Pembimbing atau Admin dapat menerbitkan QR unit dalam empat mode — **1 jam**, **berlaku hari ini**, **layar dinamis 10 menit**, atau **permanen**. Siswa PKL memindai QR melalui kamera atau input kode, lalu sistem mencatat waktu WIB dan koordinat dengan validasi radius lokasi (_geofence_, default 100 m). Admin dapat mengubah radius absensi kampus **20–5000 m** dan mengaktifkan kewajiban geofence lewat Pengaturan Sistem.
 
 **Jurnal & Izin.** Siswa PKL mendokumentasikan kegiatan harian beserta durasi dan lampiran, serta mengajukan izin/sakit. Pengajuan langsung masuk ke antrean verifikasi pembimbing dengan status disetujui, revisi, atau ditolak lengkap dengan catatan peninjau.
 
@@ -76,7 +76,7 @@ Dirancang _mobile-first_ dengan navigasi mengambang bernuansa _clear bubble_ unt
   <tr>
     <td width="50%" align="center">
       <img src="docs/assets/readme/tampilan-pembimbing-qr.png" alt="Generator QR Absensi Unit Kerja" width="100%" /><br />
-      <sub><strong>Generator QR Unit Kerja</strong> — Penerbitan QR statis maupun dinamis 45 detik dengan unduh PNG & cetak kartu.</sub>
+      <sub><strong>Generator QR Unit Kerja</strong> — Penerbitan QR statis maupun dinamis 10 menit dengan unduh PNG & cetak kartu.</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/readme/tampilan-pembimbing-verifikasi.png" alt="Halaman Verifikasi Jurnal & Izin Pembimbing" width="100%" /><br />

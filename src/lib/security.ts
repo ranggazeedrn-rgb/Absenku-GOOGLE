@@ -212,7 +212,27 @@ export function verifySseTicket(ticket: string): SseTicketPayload | null {
 }
 
 // Dynamic Rotating QR Token (Anti Titip Absen)
-export const DYNAMIC_QR_WINDOW_SECONDS = 45;
+// The persisted mode value stays 'dynamic_45s' for backward compatibility
+// with stored tokens; only the rotation window changed (45s -> 10 minutes).
+export const DYNAMIC_QR_WINDOW_SECONDS = 600;
+// Grace is time-based, not a full extra window: a payload from the previous
+// window is accepted only in the first 15s after it expires, and a next
+// window payload only in the last 15s before it starts. A screenshot can
+// therefore never live longer than ~10 minutes 15 seconds.
+export const DYNAMIC_QR_GRACE_MS = 15_000;
+
+function isDynamicWindowAcceptable(
+  nowMs: number,
+  windowIndex: number,
+  windowMs: number
+): boolean {
+  const windowStartMs = windowIndex * windowMs;
+  if (nowMs >= windowStartMs && nowMs < windowStartMs + windowMs) return true;
+  if (nowMs >= windowStartMs + windowMs) {
+    return nowMs - (windowStartMs + windowMs) <= DYNAMIC_QR_GRACE_MS;
+  }
+  return windowStartMs - nowMs <= DYNAMIC_QR_GRACE_MS;
+}
 
 function signDynamicQrWindow(barcodeCode: string, windowIndex: number): string {
   return crypto
@@ -254,11 +274,7 @@ export function verifyDynamicQrToken(
   }
 
   const windowMs = DYNAMIC_QR_WINDOW_SECONDS * 1000;
-  const currentWindow = Math.floor(nowMs / windowMs);
-
-  // Accept current window and previous window (grace period for scanning right at rotation)
-  const diff = currentWindow - parsed.windowIndex;
-  if (diff < -1 || diff > 1) {
+  if (!isDynamicWindowAcceptable(nowMs, parsed.windowIndex, windowMs)) {
     return { valid: false, expired: true, barcodeCode: parsed.barcodeCode };
   }
 
@@ -404,11 +420,12 @@ export function verifySignedUnitQrTokenSignature(rawToken: string): boolean {
   }
 }
 
-// Rotating payload for a managed dynamic_45s session token. The stored
-// session token (UMB-QRDYN|CODE|NONCE|SIG) is never itself scannable; the
-// displayed QR carries UMB-QRDYN|CODE|NONCE|WINDOW|SIG where SIG binds the
-// session nonce to one 45-second window, so a screenshot dies with its
-// window (plus the same one-window grace as the kiosk QR).
+// Rotating payload for a managed dynamic session token (persisted mode
+// value 'dynamic_45s'). The stored session token (UMB-QRDYN|CODE|NONCE|SIG)
+// is never itself scannable; the displayed QR carries
+// UMB-QRDYN|CODE|NONCE|WINDOW|SIG where SIG binds the session nonce to one
+// 10-minute window, so a screenshot dies with its window (plus the same
+// 15-second grace as the kiosk QR).
 function signManagedDynamicWindow(
   barcodeCode: string,
   nonce: string,
@@ -452,9 +469,7 @@ export function verifyManagedDynamicQrPayload(
   nowMs = Date.now()
 ): { valid: boolean; expired?: boolean } {
   const windowMs = DYNAMIC_QR_WINDOW_SECONDS * 1000;
-  const currentWindow = Math.floor(nowMs / windowMs);
-  const diff = currentWindow - windowIndex;
-  if (diff < -1 || diff > 1) {
+  if (!isDynamicWindowAcceptable(nowMs, windowIndex, windowMs)) {
     return { valid: false, expired: true };
   }
   const expectedSig = signManagedDynamicWindow(barcodeCode, nonce, windowIndex);

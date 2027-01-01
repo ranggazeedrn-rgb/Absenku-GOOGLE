@@ -42,25 +42,22 @@ test('parseDynamicQrPayload distinguishes static vs dynamic QR payloads', () => 
   assert.equal(dyn.signature, 'abcdef123456');
 });
 
-test('generateDynamicQrToken and verifyDynamicQrToken validate current/previous window and reject expired or tampered', () => {
+test('generateDynamicQrToken and verifyDynamicQrToken validate current window, 15s grace, and reject expired or tampered', () => {
+  assert.equal(DYNAMIC_QR_WINDOW_SECONDS, 600);
   const now = 1_760_000_000_000;
   const token = generateDynamicQrToken('UMB-UNIT-TIPD-01', now);
 
   assert.equal(verifyDynamicQrToken(token.payload, 'UMB-UNIT-TIPD-01', now).valid, true);
-  // Grace period: 1 window later still accepted
+  // Grace is time-based: still accepted shortly after the window expires...
   assert.equal(
-    verifyDynamicQrToken(
-      token.payload,
-      'UMB-UNIT-TIPD-01',
-      now + DYNAMIC_QR_WINDOW_SECONDS * 1000
-    ).valid,
+    verifyDynamicQrToken(token.payload, 'UMB-UNIT-TIPD-01', token.expiresAtMs + 10_000).valid,
     true
   );
-  // 3 windows later -> expired
+  // ...but not a full extra window later.
   const expiredRes = verifyDynamicQrToken(
     token.payload,
     'UMB-UNIT-TIPD-01',
-    now + DYNAMIC_QR_WINDOW_SECONDS * 3000
+    token.expiresAtMs + 60_000
   );
   assert.equal(expiredRes.valid, false);
   assert.equal(expiredRes.expired, true);

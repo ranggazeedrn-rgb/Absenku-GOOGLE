@@ -413,7 +413,7 @@ export function AdminPengaturan({
                 Wajib QR Dinamis Layar Kios (Anti Titip Absen)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Hanya menerima QR terenkripsi yang berotasi setiap 45 detik dari Layar Kios unit kerja (menonaktifkan stiker barcode statis).
+                Hanya menerima QR terenkripsi yang berotasi setiap 10 menit dari Layar Kios unit kerja (menonaktifkan stiker barcode statis).
               </p>
             </div>
             <button

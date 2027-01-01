@@ -184,8 +184,8 @@ export function sanitizeAdminUserPayload(raw: unknown): SanitizedAdminUserInput 
   }
 
   const password = toNullableString(body['password']);
-  if (password !== null && password.length < 6) {
-    throw new RepositoryError(400, 'Kata sandi minimal 6 karakter.');
+  if (password !== null && password.length < 8) {
+    throw new RepositoryError(400, 'Kata sandi minimal 8 karakter.');
   }
 
   const customRoleId = toNullableString(body['customRoleId'] ?? body['roleId']);

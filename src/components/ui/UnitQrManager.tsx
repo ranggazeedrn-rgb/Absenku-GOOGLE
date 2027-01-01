@@ -18,7 +18,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useApp, type KioskQrData } from '../../context/AppContext.js';
+import { useApp, type UnitQrPayloadData } from '../../context/AppContext.js';
 import type {
   PklLocation,
   QrDurationMode,
@@ -44,7 +44,7 @@ const DURATION_OPTIONS: Array<{
     label: 'Mode Layar Dinamis 45 Detik',
     helper: 'Kode QR berputar tiap 45 detik untuk layar kios',
   },
-  { mode: 'permanent', label: 'Permanen', helper: 'Aktif terus sampai dicabut secara manual' },
+  { mode: 'permanent', label: 'Permanen (maks. 30 hari)', helper: 'Berlaku maksimal 30 hari, lalu wajib diterbitkan ulang' },
 ];
 
 function formatWibDateTime(iso: string | null | undefined): string {
@@ -68,15 +68,15 @@ function getCreatorRoleLabel(role: 'admin' | 'pembimbing'): string {
 
 function QrStatusBadge({ status }: { status: QrTokenStatus | string }) {
   const styles: Record<string, { label: string; cls: string }> = {
-    active: {
+    aktif: {
       label: 'Aktif',
       cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     },
-    expired: {
+    kedaluwarsa: {
       label: 'Kedaluwarsa',
       cls: 'bg-amber-50 text-amber-800 border-amber-200',
     },
-    revoked: {
+    dicabut: {
       label: 'Dicabut',
       cls: 'bg-rose-50 text-rose-700 border-rose-200',
     },
@@ -119,7 +119,7 @@ export function UnitQrManager({
 }: {
   initialUnitId?: string;
 }) {
-  const { fetchUnitQrData, generateUnitQr, revokeUnitQr, fetchKioskQr, showToast } = useApp();
+  const { fetchUnitQrData, fetchUnitQrPayload, generateUnitQr, revokeUnitQr, showToast } = useApp();
 
   const [units, setUnits] = useState<PklLocation[]>([]);
   const [tokens, setTokens] = useState<UnitQrTokenItem[]>([]);
@@ -136,7 +136,7 @@ export function UnitQrManager({
   // Preview state
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [dynamicKiosk, setDynamicKiosk] = useState<KioskQrData | null>(null);
+  const [dynamicPayload, setDynamicPayload] = useState<UnitQrPayloadData | null>(null);
   const [dynamicCountdown, setDynamicCountdown] = useState<number>(45);
   const [kioskModalUnit, setKioskModalUnit] = useState<PklLocation | null>(null);
   const previewCardRef = useRef<HTMLDivElement | null>(null);
@@ -167,9 +167,9 @@ export function UnitQrManager({
           if (prev && res.tokens.some((t) => t.id === prev)) return prev;
           const preferred =
             (initialUnitId
-              ? res.tokens.find((t) => t.workUnitId === initialUnitId && t.status === 'active')
+              ? res.tokens.find((t) => t.workUnitId === initialUnitId && t.status === 'aktif')
               : null) ??
-            res.tokens.find((t) => t.status === 'active') ??
+            res.tokens.find((t) => t.status === 'aktif') ??
             res.tokens[0] ??
             null;
           return preferred?.id ?? null;
@@ -210,23 +210,25 @@ export function UnitQrManager({
     [units, selectedToken]
   );
 
-  // If the previewed token is active dynamic_45s, pull rotating payload from Kiosk endpoint
+  // If the previewed token is active dynamic_45s, pull its rotating
+  // 45-second payload. There is deliberately no static-token fallback:
+  // the stored session token itself is not scannable.
   useEffect(() => {
-    if (!selectedToken || selectedToken.durationMode !== 'dynamic_45s' || selectedToken.status !== 'active') {
-      setDynamicKiosk(null);
+    if (!selectedToken || selectedToken.durationMode !== 'dynamic_45s' || selectedToken.status !== 'aktif') {
+      setDynamicPayload(null);
       return;
     }
 
     let cancelled = false;
     const pullDynamic = async () => {
       try {
-        const data = await fetchKioskQr(selectedToken.workUnitId);
+        const data = await fetchUnitQrPayload(selectedToken.id);
         if (!cancelled) {
-          setDynamicKiosk(data);
-          setDynamicCountdown(data.qr.remainingSeconds);
+          setDynamicPayload(data);
+          setDynamicCountdown(data.remainingSeconds);
         }
       } catch {
-        // Keep static token fallback if dynamic refresh fails temporarily
+        if (!cancelled) setDynamicPayload(null);
       }
     };
 
@@ -245,19 +247,15 @@ export function UnitQrManager({
       cancelled = true;
       window.clearInterval(tick);
     };
-  }, [selectedToken, fetchKioskQr]);
+  }, [selectedToken, fetchUnitQrPayload]);
 
   const effectiveQrPayload = useMemo(() => {
     if (!selectedToken) return '';
-    if (
-      selectedToken.durationMode === 'dynamic_45s' &&
-      selectedToken.status === 'active' &&
-      dynamicKiosk?.qr.payload
-    ) {
-      return dynamicKiosk.qr.payload;
+    if (selectedToken.durationMode === 'dynamic_45s') {
+      return selectedToken.status === 'aktif' ? dynamicPayload?.payload ?? '' : '';
     }
     return selectedToken.token;
-  }, [selectedToken, dynamicKiosk]);
+  }, [selectedToken, dynamicPayload]);
 
   // Render high-res QR data URL whenever effectiveQrPayload changes
   useEffect(() => {
@@ -452,7 +450,7 @@ export function UnitQrManager({
     });
   }, [tokens, searchQuery, unitFilter, statusFilter]);
 
-  const activeCount = useMemo(() => tokens.filter((t) => t.status === 'active').length, [tokens]);
+  const activeCount = useMemo(() => tokens.filter((t) => t.status === 'aktif').length, [tokens]);
 
   if (loading) {
     return (
@@ -671,7 +669,7 @@ export function UnitQrManager({
                   <div className="sm:col-span-5 flex flex-col items-center">
                     <div
                       className={`p-3 rounded-2xl border-2 bg-white shadow-xs transition-opacity ${
-                        selectedToken.status === 'active'
+                        selectedToken.status === 'aktif'
                           ? 'border-brand-200'
                           : 'border-slate-200 opacity-60'
                       }`}
@@ -690,7 +688,7 @@ export function UnitQrManager({
                     </div>
 
                     {selectedToken.durationMode === 'dynamic_45s' &&
-                      selectedToken.status === 'active' && (
+                      selectedToken.status === 'aktif' && (
                         <div className="w-full max-w-[216px] mt-2.5 space-y-1">
                           <div className="flex items-center justify-between text-[11px] font-semibold text-brand-700 tabular-nums">
                             <span>Rotasi Dinamis</span>
@@ -764,7 +762,7 @@ export function UnitQrManager({
                       </button>
 
                       {selectedToken.durationMode === 'dynamic_45s' &&
-                        selectedToken.status === 'active' &&
+                        selectedToken.status === 'aktif' &&
                         selectedTokenUnit && (
                           <button
                             type="button"
@@ -776,7 +774,7 @@ export function UnitQrManager({
                           </button>
                         )}
 
-                      {selectedToken.status === 'active' && (
+                      {selectedToken.status === 'aktif' && (
                         <button
                           type="button"
                           onClick={() => setRevokeTarget(selectedToken)}
@@ -851,7 +849,7 @@ export function UnitQrManager({
               className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
             >
               <option value="all">Semua Status</option>
-              <option value="active">Aktif</option>
+              <option value="aktif">Aktif</option>
               <option value="expired">Kedaluwarsa</option>
               <option value="revoked">Dicabut</option>
             </select>
@@ -951,7 +949,7 @@ export function UnitQrManager({
                       <Eye className="w-3.5 h-3.5" />
                       <span>Lihat QR</span>
                     </button>
-                    {t.status === 'active' && (
+                    {t.status === 'aktif' && (
                       <button
                         type="button"
                         disabled={revokingId === t.id}
@@ -1009,7 +1007,7 @@ export function UnitQrManager({
                     <Eye className="w-3.5 h-3.5" />
                     <span>Lihat QR</span>
                   </button>
-                  {t.status === 'active' && (
+                  {t.status === 'aktif' && (
                     <button
                       type="button"
                       onClick={() => setRevokeTarget(t)}

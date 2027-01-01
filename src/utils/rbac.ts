@@ -171,6 +171,13 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     description: 'Menambah/mengubah role dan menyesuaikan izin per pengguna.',
     group: 'Kapabilitas Aksi',
   },
+  {
+    key: 'action.manage_master_data',
+    label: 'Ubah Master Data & Pengaturan',
+    description:
+      'Menambah, mengedit, atau menghapus unit kerja, penempatan, angkatan, jadwal sekolah, hari libur, seragam, dan pengaturan sistem. Izin menu admin saja hanya untuk melihat.',
+    group: 'Kapabilitas Aksi',
+  },
 ];
 
 export const ALL_PERMISSION_KEYS: PermissionKey[] = PERMISSION_CATALOG.map((p) => p.key);
@@ -268,6 +275,12 @@ export function resolveEffectivePermissions(
   const basePerms = assigned ? assigned.permissions : DEFAULT_ROLE_PERMISSIONS[user.role];
   const resolved = new Set<PermissionKey>(basePerms);
 
+  // The system Admin role always carries the full catalog, including action
+  // permissions added after the role row was seeded in the database.
+  if (assigned?.id === 'role-admin') {
+    for (const key of ALL_PERMISSION_KEYS) resolved.add(key);
+  }
+
   // Ensure existing seeded supervisor roles automatically include newly added QR feature
   if (
     user.role === 'pembimbing' &&
@@ -285,12 +298,10 @@ export function resolveEffectivePermissions(
     }
   }
 
-  // Safeguard: primary system admin cannot lose role-management access
+  // Safeguard: the primary system admin always retains full access and can
+  // never be locked out by role edits or per-user revokes.
   if (user.id === 'adm-1') {
-    resolved.add('admin-peran');
-    resolved.add('action.manage_roles');
-    resolved.add('admin-dasbor');
-    resolved.add('pembimbing-qr');
+    for (const key of ALL_PERMISSION_KEYS) resolved.add(key);
   }
 
   return resolved;

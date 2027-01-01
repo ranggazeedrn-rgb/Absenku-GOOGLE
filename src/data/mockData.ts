@@ -37,13 +37,13 @@ export function buildWorkingDatesBeforeToday(count: number, todayIso: string): s
 }
 
 export const INITIAL_SETTINGS: AppSettings = {
-  allowManualAttendance: true,
+  allowManualAttendance: false,
   defaultWorkStart: '08:00',
   defaultWorkEnd: '16:00',
   defaultToleranceMinutes: 15,
   maxAttachmentMb: 2,
-  requireGeofence: false,
-  requireDynamicQr: false,
+  requireGeofence: true,
+  requireDynamicQr: true,
   geofenceRadiusMeters: 100,
   geofenceCenterLat: DEFAULT_GEOFENCE_CENTER_LAT,
   geofenceCenterLng: DEFAULT_GEOFENCE_CENTER_LNG,

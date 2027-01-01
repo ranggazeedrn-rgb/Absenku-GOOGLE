@@ -143,3 +143,29 @@ test('time_sync is delivered to all active connected clients', () => {
   assert.equal(canClientReceiveRealtimeEvent(admin, syncEvt), true);
   assert.equal(canClientReceiveRealtimeEvent(inactiveAdmin, syncEvt), false);
 });
+
+test('draft evaluation events never reach the student, final ones do', () => {
+  const base = {
+    type: 'evaluation_updated' as const,
+    studentId: 'sis-1',
+    timestampMs: Date.now(),
+    evaluation: {
+      id: 'ev-1',
+      studentId: 'sis-1',
+      pembimbingId: 'pem-1',
+      disciplineScore: 90,
+      attitudeScore: 90,
+      performanceScore: 90,
+      reportScore: 90,
+      finalScore: 90,
+      grade: 'A',
+      status: 'draft' as const,
+      updatedAt: '2026-12-28 16:00',
+    },
+  };
+  assert.equal(canClientReceiveRealtimeEvent(siswaA, base), false);
+  assert.equal(canClientReceiveRealtimeEvent(pemA, base), true);
+  assert.equal(canClientReceiveRealtimeEvent(admin, base), true);
+  const final = { ...base, evaluation: { ...base.evaluation, status: 'final' as const } };
+  assert.equal(canClientReceiveRealtimeEvent(siswaA, final), true);
+});

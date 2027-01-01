@@ -45,21 +45,25 @@ import {
 import {
   createPasswordResetVerificationToken,
   generateDynamicQrToken,
+  generateManagedDynamicQrPayload,
   generateNumericResetCode,
   generateOneTimeResetCode,
   generateSignedUnitQrToken,
   hashPassword,
   hashResetCode,
   verifyDynamicQrToken,
+  verifyManagedDynamicQrPayload,
   verifyPassword,
   verifyPasswordResetVerificationToken,
   verifyResetCode,
+  verifySignedUnitQrTokenSignature,
 } from '../lib/security.js';
 import { isEmailDeliveryConfigured, sendPasswordResetOtpEmail } from '../lib/email.js';
 import { broadcastAdminRealtimeEvent } from '../lib/realtime.js';
 import {
   evaluateCheckInStatus,
   getWibTimeParts,
+  timeStringToMinutes,
   validateScannedUnitBarcode,
 } from '../utils/attendanceLogic.js';
 import {
@@ -73,6 +77,7 @@ import {
 import { clampScore, computeFinalScore, scoreToGrade } from '../utils/pklEvaluation.js';
 import {
   QR_DURATION_LABELS,
+  QR_PERMANENT_MAX_DAYS,
   buildDefaultQrLabel,
   computeQrExpiresAt,
   computeQrTokenStatus,
@@ -462,6 +467,46 @@ export async function getEffectivePermissionsForUser(user: User): Promise<Set<Pe
   return resolveEffectivePermissions(user, allRoles);
 }
 
+/**
+ * Defense-in-depth authorization for repository mutations. Route middleware
+ * already checks the same action permission; repeating it here means a
+ * future route that forgets the middleware cannot reopen view-only menu
+ * permissions as mutation rights.
+ */
+async function assertActorPermission(
+  actor: User,
+  permission: PermissionKey
+): Promise<Set<PermissionKey>> {
+  const perms = await getEffectivePermissionsForUser(actor);
+  if (!perms.has(permission)) {
+    throw new RepositoryError(
+      403,
+      'Anda tidak memiliki izin aksi untuk melakukan perubahan ini.'
+    );
+  }
+  return perms;
+}
+
+/** Anti-privilege-escalation: nobody may grant permissions they do not hold. */
+function assertPermissionsSubset(
+  actorPerms: Set<PermissionKey>,
+  granted: Iterable<PermissionKey>,
+  message = 'Anda tidak dapat memberikan izin melebihi izin yang Anda miliki sendiri.'
+): void {
+  for (const key of granted) {
+    if (!actorPerms.has(key)) {
+      throw new RepositoryError(403, message);
+    }
+  }
+}
+
+async function effectivePermissionsOfUserRow(
+  row: typeof users.$inferSelect
+): Promise<Set<PermissionKey>> {
+  const allRoles = await getAllRoles();
+  return resolveEffectivePermissions(toPublicUser(row), allRoles);
+}
+
 let seedPromise: Promise<void> | null = null;
 let schemaExtrasPromise: Promise<void> | null = null;
 
@@ -500,7 +545,11 @@ export async function ensureExtendedSchema(): Promise<void> {
           (SELECT count(*)::int FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = 'users'
-              AND column_name = 'token_version') AS user_cols
+              AND column_name = 'token_version') AS user_cols,
+          (SELECT count(*)::int FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'password_reset_requests'
+              AND column_name = 'attempts') AS reset_attempts_cols
       `);
       const row = (checkRes.rows?.[0] ?? {}) as {
         extra_tables?: number;
@@ -509,6 +558,7 @@ export async function ensureExtendedSchema(): Promise<void> {
         schedule_tables?: number;
         schedule_cols?: number;
         user_cols?: number;
+        reset_attempts_cols?: number;
       };
       if (
         Number(row.extra_tables ?? 0) >= 4 &&
@@ -516,7 +566,8 @@ export async function ensureExtendedSchema(): Promise<void> {
         Number(row.att_cols ?? 0) >= 6 &&
         Number(row.schedule_tables ?? 0) >= 2 &&
         Number(row.schedule_cols ?? 0) >= 3 &&
-        Number(row.user_cols ?? 0) >= 1
+        Number(row.user_cols ?? 0) >= 1 &&
+        Number(row.reset_attempts_cols ?? 0) >= 1
       ) {
         return;
       }
@@ -536,8 +587,8 @@ export async function ensureExtendedSchema(): Promise<void> {
       `);
       await db.execute(sql`
         ALTER TABLE app_settings
-          ADD COLUMN IF NOT EXISTS require_geofence boolean NOT NULL DEFAULT false,
-          ADD COLUMN IF NOT EXISTS require_dynamic_qr boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS require_geofence boolean NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS require_dynamic_qr boolean NOT NULL DEFAULT true,
           ADD COLUMN IF NOT EXISTS geofence_radius_meters integer NOT NULL DEFAULT 100,
           ADD COLUMN IF NOT EXISTS geofence_center_lat double precision NOT NULL DEFAULT -7.3308,
           ADD COLUMN IF NOT EXISTS geofence_center_lng double precision NOT NULL DEFAULT 108.2236
@@ -577,12 +628,17 @@ export async function ensureExtendedSchema(): Promise<void> {
           user_id text NOT NULL,
           email text NOT NULL,
           token_hash text,
+          attempts integer NOT NULL DEFAULT 0,
           status text NOT NULL DEFAULT 'pending',
           expires_at text,
           created_at text NOT NULL,
           resolved_by text,
           resolved_at text
         )
+      `);
+      await db.execute(sql`
+        ALTER TABLE password_reset_requests
+          ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0
       `);
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS unit_qr_tokens (
@@ -871,10 +927,23 @@ export async function upsertFirebaseUser(input: {
       : [];
 
     if (existingByEmail[0]) {
-      if (existingByEmail[0].firebaseUid !== input.uid && !input.emailVerified) {
+      const alreadyLinked = existingByEmail[0].firebaseUid === input.uid;
+      if (!alreadyLinked && !input.emailVerified) {
         throw new RepositoryError(
           403,
           'Email akun Firebase belum diverifikasi. Verifikasi email terlebih dahulu sebelum menautkan akun.'
+        );
+      }
+      // Linking a privileged account purely by matching email is opt-in:
+      // an admin must enable it explicitly (or link the account first).
+      if (
+        !alreadyLinked &&
+        existingByEmail[0].role !== 'siswa' &&
+        process.env['ALLOW_FIREBASE_LINK_PRIVILEGED'] !== 'true'
+      ) {
+        throw new RepositoryError(
+          403,
+          'Akun pembimbing/admin tidak dapat ditautkan otomatis lewat email. Masuk dengan kata sandi atau hubungi administrator.'
         );
       }
       const updated = await db
@@ -889,6 +958,14 @@ export async function upsertFirebaseUser(input: {
       throw new RepositoryError(
         400,
         'Email harus diverifikasi dan valid untuk membuat akun pengguna.'
+      );
+    }
+    // Self-registration via Firebase is off unless explicitly enabled;
+    // accounts are normally created/imported by an administrator.
+    if (process.env['ALLOW_FIREBASE_AUTO_CREATE'] !== 'true') {
+      throw new RepositoryError(
+        403,
+        'Akun Anda belum terdaftar. Hubungi administrator kampus untuk dibuatkan akun.'
       );
     }
     const generatedId = `usr-fb-${input.uid.slice(0, 12)}`;
@@ -931,6 +1008,9 @@ export async function changeUserPassword(
     if (!verifyPassword(oldPassword, row.passwordHash)) {
       return { ok: false, error: 'Kata sandi saat ini tidak cocok.' };
     }
+    if (newPassword.length < 8) {
+      return { ok: false, error: 'Kata sandi baru minimal 8 karakter.' };
+    }
     await db
       .update(users)
       .set({
@@ -950,37 +1030,54 @@ export async function getBootstrapForUser(authUser: User) {
     const wib = getWibTimeParts();
     const allRoles = await getAllRoles();
     const effectivePerms = resolveEffectivePermissions(authUser, allRoles);
-    const canAudit = authUser.role === 'admin' || effectivePerms.has('admin-audit');
-    const canManageUsers =
-      authUser.role === 'admin' ||
+    const canAudit = effectivePerms.has('admin-audit');
+    // Password-reset requests are account-recovery data: action permission
+    // only, never the view-only admin-pengguna menu.
+    const canManageUsers = effectivePerms.has('action.manage_users');
+    const canManageRoles =
+      effectivePerms.has('admin-peran') || effectivePerms.has('action.manage_roles');
+    // Full campus-wide data (backup/export source) requires being an admin,
+    // or holding BOTH the backup menu and the export action. A single
+    // admin-* menu permission (e.g. admin-laporan on a unit coordinator)
+    // must never unlock every user's contact data, GPS, journals, leave
+    // attachments, and evaluations.
+    const hasFullDataAccess =
+      ALL_PERMISSION_KEYS.every((key) => effectivePerms.has(key)) ||
+      (effectivePerms.has('admin-backup') && effectivePerms.has('action.export_reports'));
+    const canViewUserDirectory =
+      hasFullDataAccess ||
       effectivePerms.has('admin-pengguna') ||
-      effectivePerms.has('action.manage_users');
-    const hasCampusWideDataAccess =
-      authUser.role === 'admin' ||
-      effectivePerms.has('admin-dasbor') ||
-      effectivePerms.has('admin-pengguna') ||
-      effectivePerms.has('admin-laporan') ||
-      effectivePerms.has('admin-penempatan') ||
-      effectivePerms.has('admin-backup') ||
+      effectivePerms.has('action.manage_users') ||
       effectivePerms.has('admin-peran') ||
       effectivePerms.has('action.manage_roles') ||
+      effectivePerms.has('admin-penempatan') ||
+      effectivePerms.has('admin-laporan') ||
+      effectivePerms.has('admin-dasbor');
+    const canViewCampusAttendance =
+      hasFullDataAccess ||
+      effectivePerms.has('admin-laporan') ||
+      effectivePerms.has('admin-dasbor');
+    const canViewCampusPlacements =
+      hasFullDataAccess ||
+      canViewCampusAttendance ||
+      effectivePerms.has('admin-penempatan') ||
+      effectivePerms.has('admin-pengguna') ||
       effectivePerms.has('action.manage_users');
-    const isSupervisorScope =
-      !hasCampusWideDataAccess &&
-      (authUser.role === 'pembimbing' || effectivePerms.has('pembimbing-beranda'));
+    const isSupervisor = authUser.role === 'pembimbing';
 
     let supervisedStudentIds: string[] = [];
-    if (isSupervisorScope) {
+    if (isSupervisor) {
       const assignedRows = await db
         .select({ id: users.id })
         .from(users)
         .where(and(eq(users.role, 'siswa'), eq(users.pembimbingId, authUser.id)));
       supervisedStudentIds = assignedRows.map((row) => row.id);
     }
+    const supervisedSet = new Set(supervisedStudentIds);
 
-    const usersQuery: PromiseLike<Array<typeof users.$inferSelect>> = hasCampusWideDataAccess
+    const usersQuery: PromiseLike<Array<typeof users.$inferSelect>> = canViewUserDirectory
       ? db.select().from(users)
-      : isSupervisorScope
+      : isSupervisor
       ? db
           .select()
           .from(users)
@@ -1000,18 +1097,19 @@ export async function getBootstrapForUser(authUser: User) {
               : eq(users.id, authUser.id)
           );
 
-    const placementsQuery: PromiseLike<Array<typeof placements.$inferSelect>> = hasCampusWideDataAccess
-      ? db.select().from(placements)
-      : isSupervisorScope
-      ? supervisedStudentIds.length > 0
-        ? db.select().from(placements).where(inArray(placements.studentId, supervisedStudentIds))
-        : Promise.resolve([])
-      : db.select().from(placements).where(eq(placements.studentId, authUser.id));
+    const placementsQuery: PromiseLike<Array<typeof placements.$inferSelect>> =
+      canViewCampusPlacements
+        ? db.select().from(placements)
+        : isSupervisor
+        ? supervisedStudentIds.length > 0
+          ? db.select().from(placements).where(inArray(placements.studentId, supervisedStudentIds))
+          : Promise.resolve([])
+        : db.select().from(placements).where(eq(placements.studentId, authUser.id));
 
     const attendanceQuery: PromiseLike<Array<typeof attendanceRecords.$inferSelect>> =
-      hasCampusWideDataAccess
+      canViewCampusAttendance
         ? db.select().from(attendanceRecords)
-        : isSupervisorScope
+        : isSupervisor
         ? supervisedStudentIds.length > 0
           ? db
               .select()
@@ -1023,9 +1121,12 @@ export async function getBootstrapForUser(authUser: User) {
             .from(attendanceRecords)
             .where(eq(attendanceRecords.studentId, authUser.id));
 
-    const journalsQuery: PromiseLike<Array<typeof journals.$inferSelect>> = hasCampusWideDataAccess
+    // Journals, leave requests (with attachments), and evaluations are
+    // personal records: full access, the assigned supervisor, or the
+    // student themself. Report/dashboard menus do not widen this scope.
+    const journalsQuery: PromiseLike<Array<typeof journals.$inferSelect>> = hasFullDataAccess
       ? db.select().from(journals)
-      : isSupervisorScope
+      : isSupervisor
       ? supervisedStudentIds.length > 0
         ? db
             .select()
@@ -1039,9 +1140,9 @@ export async function getBootstrapForUser(authUser: User) {
         : db.select().from(journals).where(eq(journals.pembimbingId, authUser.id))
       : db.select().from(journals).where(eq(journals.studentId, authUser.id));
 
-    const leavesQuery: PromiseLike<Array<typeof leaveRequests.$inferSelect>> = hasCampusWideDataAccess
+    const leavesQuery: PromiseLike<Array<typeof leaveRequests.$inferSelect>> = hasFullDataAccess
       ? db.select().from(leaveRequests)
-      : isSupervisorScope
+      : isSupervisor
       ? supervisedStudentIds.length > 0
         ? db
             .select()
@@ -1056,9 +1157,9 @@ export async function getBootstrapForUser(authUser: User) {
       : db.select().from(leaveRequests).where(eq(leaveRequests.studentId, authUser.id));
 
     const evaluationsQuery: PromiseLike<Array<typeof pklEvaluations.$inferSelect>> =
-      hasCampusWideDataAccess
+      hasFullDataAccess
         ? db.select().from(pklEvaluations)
-        : isSupervisorScope
+        : isSupervisor
         ? supervisedStudentIds.length > 0
           ? db
               .select()
@@ -1125,7 +1226,27 @@ export async function getBootstrapForUser(authUser: User) {
 
     const settings: AppSettings = attendanceConfig.settings;
 
-    const publicUsers = scopedUsersRows.map(toPublicUser);
+    // Field-level minimization on top of row scoping. The response shape is
+    // unchanged; sensitive fields are blanked for viewers without a need.
+    const canSeeEmails =
+      hasFullDataAccess ||
+      effectivePerms.has('admin-pengguna') ||
+      effectivePerms.has('action.manage_users') ||
+      canManageRoles;
+    const canSeePhones = hasFullDataAccess || effectivePerms.has('action.manage_users');
+    const publicUsers = scopedUsersRows.map((row) => {
+      const user = toPublicUser(row);
+      if (hasFullDataAccess || user.id === authUser.id) return user;
+      const isSupervisedStudent = supervisedSet.has(user.id);
+      return {
+        ...user,
+        email: canSeeEmails || isSupervisedStudent ? user.email : '',
+        phone: canSeePhones || isSupervisedStudent ? user.phone : '-',
+        studentInfo:
+          canManageUsers || isSupervisedStudent ? user.studentInfo : undefined,
+        permissionOverrides: canManageRoles ? user.permissionOverrides : undefined,
+      };
+    });
     const userById = new Map(publicUsers.map((u) => [u.id, u]));
     const scopedPlacementsOut: Placement[] = scopedPlacements.map((row) => ({
       id: row.id,
@@ -1154,12 +1275,6 @@ export async function getBootstrapForUser(authUser: User) {
       updatedAt: ev.updatedAt,
     }));
 
-    const canManageRoles =
-      effectivePerms.has('admin-peran') ||
-      effectivePerms.has('action.manage_roles') ||
-      effectivePerms.has('admin-pengguna') ||
-      authUser.role === 'admin';
-
     const resetItems: PasswordResetRequestItem[] = allResetRows.map((r) => {
       const u = userById.get(r.userId);
       return {
@@ -1175,49 +1290,81 @@ export async function getBootstrapForUser(authUser: User) {
       };
     });
 
+    // Static unit barcode codes are attendance credentials: only QR/unit
+    // managers receive them. Students and other roles get blank codes.
+    const canSeeBarcodeCodes =
+      effectivePerms.has('admin-lokasi') ||
+      effectivePerms.has('action.manage_master_data') ||
+      effectivePerms.has('pembimbing-qr');
+    const locationsOut = attendanceConfig.workUnits.map((unit) =>
+      canSeeBarcodeCodes ? unit : { ...unit, barcodeCode: '' }
+    );
+
     return {
       todayIso: wib.dateIso,
       currentUser: authUser,
       roles: canManageRoles
         ? allRoles
-        : allRoles.filter((r) => r.active || r.id === authUser.customRoleId),
+        : allRoles
+            .filter((r) => r.active || r.id === authUser.customRoleId)
+            .map((r) =>
+              r.id === (authUser.customRoleId ?? getDefaultRoleIdForBase(authUser.role))
+                ? r
+                : { ...r, permissions: [] }
+            ),
       users: publicUsers,
-      locations: attendanceConfig.workUnits,
+      locations: locationsOut,
       cohorts: allCohorts as Cohort[],
       schoolSchedules: allSchoolSchedules.map(toSchoolSchedule),
       dailyUniforms: allDailyUniforms.map(toDailyUniform),
       placements: scopedPlacementsOut,
       holidays: attendanceConfig.holidays,
-      attendance: scopedAttendanceRows.map((a) => ({
-        ...a,
-        checkInTime: a.checkInTime ?? undefined,
-        checkOutTime: a.checkOutTime ?? undefined,
-        scannedBarcode: a.scannedBarcode ?? undefined,
-        checkOutBarcode: a.checkOutBarcode ?? undefined,
-        isManual: a.isManual ?? undefined,
-        manualReason: a.manualReason ?? undefined,
-        checkInLat: a.checkInLat ?? undefined,
-        checkInLng: a.checkInLng ?? undefined,
-        checkOutLat: a.checkOutLat ?? undefined,
-        checkOutLng: a.checkOutLng ?? undefined,
-        distanceMeters: a.distanceMeters ?? undefined,
-        verificationMethod: (a.verificationMethod as AttendanceRecord['verificationMethod']) ?? undefined,
-      })),
-      journals: scopedJournalsRows.map((j) => ({
-        ...j,
-        photoDataUrl: j.photoDataUrl ?? undefined,
-        photoName: j.photoName ?? undefined,
-        supervisorNote: j.supervisorNote ?? undefined,
-        reviewedAt: j.reviewedAt ?? undefined,
-      })) as JournalEntry[],
-      leaves: scopedLeavesRows.map((l) => ({
-        ...l,
-        attachmentName: l.attachmentName ?? undefined,
-        attachmentSizeBytes: l.attachmentSizeBytes ?? undefined,
-        attachmentPreviewUrl: l.attachmentPreviewUrl ?? undefined,
-        supervisorNote: l.supervisorNote ?? undefined,
-        reviewedAt: l.reviewedAt ?? undefined,
-      })) as LeaveRequest[],
+      attendance: scopedAttendanceRows.map((a) => {
+        const isOwn = a.studentId === authUser.id;
+        const isSupervised = supervisedSet.has(a.studentId);
+        const canSeeGps = hasFullDataAccess || isOwn;
+        const canSeeScanDetail = hasFullDataAccess || isOwn || isSupervised;
+        return {
+          ...a,
+          checkInTime: a.checkInTime ?? undefined,
+          checkOutTime: a.checkOutTime ?? undefined,
+          scannedBarcode: canSeeScanDetail ? a.scannedBarcode ?? undefined : undefined,
+          checkOutBarcode: canSeeScanDetail ? a.checkOutBarcode ?? undefined : undefined,
+          isManual: a.isManual ?? undefined,
+          manualReason: canSeeScanDetail ? a.manualReason ?? undefined : undefined,
+          checkInLat: canSeeGps ? a.checkInLat ?? undefined : undefined,
+          checkInLng: canSeeGps ? a.checkInLng ?? undefined : undefined,
+          checkOutLat: canSeeGps ? a.checkOutLat ?? undefined : undefined,
+          checkOutLng: canSeeGps ? a.checkOutLng ?? undefined : undefined,
+          distanceMeters: a.distanceMeters ?? undefined,
+          verificationMethod: (a.verificationMethod as AttendanceRecord['verificationMethod']) ?? undefined,
+        };
+      }),
+      journals: scopedJournalsRows.map((j) => {
+        const canSeePhoto =
+          hasFullDataAccess || j.studentId === authUser.id || j.pembimbingId === authUser.id;
+        return {
+          ...j,
+          photoDataUrl: canSeePhoto ? j.photoDataUrl ?? undefined : undefined,
+          photoName: j.photoName ?? undefined,
+          supervisorNote: j.supervisorNote ?? undefined,
+          reviewedAt: j.reviewedAt ?? undefined,
+        };
+      }) as JournalEntry[],
+      leaves: scopedLeavesRows.map((l) => {
+        const canSeeAttachment =
+          hasFullDataAccess || l.studentId === authUser.id || l.pembimbingId === authUser.id;
+        return {
+          ...l,
+          attachmentName: l.attachmentName ?? undefined,
+          attachmentSizeBytes: l.attachmentSizeBytes ?? undefined,
+          attachmentPreviewUrl: canSeeAttachment
+            ? l.attachmentPreviewUrl ?? undefined
+            : undefined,
+          supervisorNote: l.supervisorNote ?? undefined,
+          reviewedAt: l.reviewedAt ?? undefined,
+        };
+      }) as LeaveRequest[],
       evaluations: scopedEvaluations,
       passwordResetRequests: resetItems,
       notifications: userNotifications as AppNotification[],
@@ -1258,56 +1405,143 @@ async function validateScanAndGeofence(params: {
   let scannedCode = parsedDynamic.barcodeCode;
 
   if (parsedManaged.isManagedUnitQr) {
-    const tokenRows = await db
-      .select()
-      .from(unitQrTokens)
-      .where(eq(unitQrTokens.token, trimmedRaw))
-      .limit(1);
-    const tokenRow = tokenRows[0];
+    if (parsedManaged.isDynamicSession) {
+      // Rotating managed payload: UMB-QRDYN|CODE|NONCE|WINDOW|SIG. The
+      // legacy 4-part static token is never scannable, so a screenshot of
+      // the session token (or of an old QR) cannot be replayed.
+      if (
+        parsedManaged.windowIndex === undefined ||
+        !parsedManaged.nonce ||
+        !parsedManaged.signature
+      ) {
+        return {
+          ok: false,
+          reason:
+            'QR dinamis lama tidak berlaku lagi. Pindai QR berputar terbaru dari layar unit kerja Anda.',
+        };
+      }
+      if (parsedManaged.barcodeCode !== params.unit.barcodeCode.trim().toUpperCase()) {
+        return {
+          ok: false,
+          reason: `QR Code ini bukan milik unit penempatan Anda (${params.unit.name}).`,
+        };
+      }
+      const sessionRows = await db
+        .select()
+        .from(unitQrTokens)
+        .where(
+          and(
+            eq(unitQrTokens.workUnitId, params.unit.id),
+            eq(unitQrTokens.durationMode, 'dynamic_45s'),
+            eq(unitQrTokens.isActive, true)
+          )
+        );
+      const sessionRow = sessionRows.find(
+        (row) => parseManagedUnitQrPayload(row.token).nonce === parsedManaged.nonce
+      );
+      if (!sessionRow) {
+        return {
+          ok: false,
+          reason:
+            'Sesi QR dinamis tidak dikenali atau sudah dicabut. Pindai QR resmi dari unit kerja Anda.',
+        };
+      }
+      const sessionCreatedMs =
+        sessionRow.createdAt instanceof Date
+          ? sessionRow.createdAt.getTime()
+          : new Date(sessionRow.createdAt ?? '').getTime();
+      const sessionExpiryMs = sessionRow.expiresAt
+        ? new Date(sessionRow.expiresAt).getTime()
+        : Number.isFinite(sessionCreatedMs)
+        ? sessionCreatedMs + 24 * 60 * 60 * 1000
+        : null;
+      if (sessionExpiryMs !== null && Date.now() > sessionExpiryMs) {
+        return {
+          ok: false,
+          reason: `Sesi QR dinamis "${sessionRow.label}" sudah kedaluwarsa. Minta Admin atau Pembimbing menerbitkan QR baru.`,
+        };
+      }
+      const windowCheck = verifyManagedDynamicQrPayload(
+        params.unit.barcodeCode,
+        parsedManaged.nonce,
+        parsedManaged.windowIndex,
+        parsedManaged.signature
+      );
+      if (!windowCheck.valid) {
+        return {
+          ok: false,
+          reason: windowCheck.expired
+            ? 'QR dinamis sudah kedaluwarsa. Pindai ulang kode terbaru di layar unit kerja.'
+            : 'QR dinamis tidak valid. Pindai QR resmi dari unit kerja Anda.',
+        };
+      }
+      verificationMethod = 'dynamic_qr';
+      scannedCode = params.unit.barcodeCode;
+    } else {
+      const tokenRows = await db
+        .select()
+        .from(unitQrTokens)
+        .where(eq(unitQrTokens.token, trimmedRaw))
+        .limit(1);
+      const tokenRow = tokenRows[0];
 
-    if (!tokenRow) {
-      return {
-        ok: false,
-        reason: 'Token QR tidak dikenali atau tidak terdaftar. Pindai QR resmi dari unit kerja Anda.',
-      };
-    }
+      if (!tokenRow || !verifySignedUnitQrTokenSignature(trimmedRaw)) {
+        return {
+          ok: false,
+          reason: 'Token QR tidak dikenali atau tidak terdaftar. Pindai QR resmi dari unit kerja Anda.',
+        };
+      }
 
-    if (tokenRow.workUnitId !== params.unit.id) {
-      const otherUnit = params.allUnits.find((u) => u.id === tokenRow.workUnitId);
-      return {
-        ok: false,
-        reason: `QR Code ini milik ${otherUnit?.name ?? 'unit kerja lain'}, bukan unit penempatan Anda (${params.unit.name}).`,
-      };
-    }
+      if (tokenRow.workUnitId !== params.unit.id) {
+        const otherUnit = params.allUnits.find((u) => u.id === tokenRow.workUnitId);
+        return {
+          ok: false,
+          reason: `QR Code ini milik ${otherUnit?.name ?? 'unit kerja lain'}, bukan unit penempatan Anda (${params.unit.name}).`,
+        };
+      }
 
-    if (!tokenRow.isActive) {
-      return {
-        ok: false,
-        reason: `QR Code "${tokenRow.label}" sudah dicabut${
-          tokenRow.revokedByName ? ` oleh ${tokenRow.revokedByName}` : ''
-        }. Silakan pindai QR terbaru dari unit kerja.`,
-      };
-    }
+      if (!tokenRow.isActive) {
+        return {
+          ok: false,
+          reason: `QR Code "${tokenRow.label}" sudah dicabut${
+            tokenRow.revokedByName ? ` oleh ${tokenRow.revokedByName}` : ''
+          }. Silakan pindai QR terbaru dari unit kerja.`,
+        };
+      }
 
-    if (tokenRow.expiresAt) {
-      const expMs = new Date(tokenRow.expiresAt).getTime();
-      if (Number.isFinite(expMs) && Date.now() > expMs) {
+      // Legacy 'permanent' tokens without an expiry are capped by age.
+      const createdMs =
+        tokenRow.createdAt instanceof Date
+          ? tokenRow.createdAt.getTime()
+          : new Date(tokenRow.createdAt ?? '').getTime();
+      const permanentCapMs =
+        tokenRow.durationMode === 'permanent' && Number.isFinite(createdMs)
+          ? createdMs + QR_PERMANENT_MAX_DAYS * 24 * 60 * 60 * 1000
+          : null;
+      const effectiveExpiryMs = tokenRow.expiresAt
+        ? new Date(tokenRow.expiresAt).getTime()
+        : permanentCapMs;
+      if (
+        effectiveExpiryMs !== null &&
+        Number.isFinite(effectiveExpiryMs) &&
+        Date.now() > effectiveExpiryMs
+      ) {
         return {
           ok: false,
           reason: `QR Code "${tokenRow.label}" sudah kedaluwarsa. Minta Admin atau Pembimbing menerbitkan QR baru.`,
         };
       }
-    }
 
-    if (params.requireDynamicQr && tokenRow.durationMode !== 'dynamic_45s') {
-      return {
-        ok: false,
-        reason: 'Kebijakan kampus mewajibkan QR mode dinamis 45 detik dari layar kios unit kerja.',
-      };
-    }
+      if (params.requireDynamicQr) {
+        return {
+          ok: false,
+          reason: 'Kebijakan kampus mewajibkan QR mode dinamis 45 detik dari layar kios unit kerja.',
+        };
+      }
 
-    verificationMethod = tokenRow.durationMode === 'dynamic_45s' ? 'dynamic_qr' : 'unit_qr';
-    scannedCode = params.unit.barcodeCode;
+      verificationMethod = 'unit_qr';
+      scannedCode = params.unit.barcodeCode;
+    }
   } else if (parsedDynamic.isDynamic) {
     const dynCheck = verifyDynamicQrToken(trimmedRaw, params.unit.barcodeCode);
     if (!dynCheck.valid) {
@@ -1380,6 +1614,66 @@ async function validateScanAndGeofence(params: {
   };
 }
 
+const CHECK_IN_EARLIEST_MINUTES_BEFORE_START = 120;
+const CHECK_IN_LATEST_MINUTES_AFTER_END = 60;
+const CHECK_OUT_MINIMUM_MINUTES_AFTER_CHECK_IN = 30;
+
+/**
+ * Server-side attendance eligibility shared by check-in paths (QR, manual):
+ * active placement covering today, not a holiday/weekend, and inside a
+ * sane window around the unit's work hours. Returns an error message or
+ * null when attendance may proceed.
+ */
+async function validateCheckInEligibility(params: {
+  authUser: User;
+  settings: AppSettings;
+  holidays: Holiday[];
+  unit: PklLocation | undefined;
+  dateIso: string;
+  nowMinutes: number;
+}): Promise<string | null> {
+  const { authUser, settings, holidays, unit, dateIso, nowMinutes } = params;
+
+  const holiday = holidays.find((h) => h.date === dateIso);
+  if (holiday) {
+    return `Hari ini libur (${holiday.name}). Presensi tidak diperlukan.`;
+  }
+  const [year, month, day] = dateIso.split('-').map(Number);
+  const dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  if (dayOfWeek === 0 || dayOfWeek === 6) {
+    return 'Presensi hanya dilakukan pada hari kerja (Senin-Jumat).';
+  }
+
+  const placementRows = await db
+    .select()
+    .from(placements)
+    .where(eq(placements.studentId, authUser.id));
+  if (placementRows.length > 0) {
+    const activePlacement = placementRows.find(
+      (p) =>
+        p.active &&
+        p.startDate <= dateIso &&
+        p.endDate >= dateIso &&
+        p.locationId === authUser.locationId
+    );
+    if (!activePlacement) {
+      return 'Penempatan PKL Anda tidak aktif pada tanggal ini. Hubungi administrator kampus.';
+    }
+  }
+
+  const workStart = unit?.workStart ?? settings.defaultWorkStart;
+  const workEnd = unit?.workEnd ?? settings.defaultWorkEnd;
+  const earliest = timeStringToMinutes(workStart) - CHECK_IN_EARLIEST_MINUTES_BEFORE_START;
+  const latest = timeStringToMinutes(workEnd) + CHECK_IN_LATEST_MINUTES_AFTER_END;
+  if (nowMinutes < earliest) {
+    return `Presensi masuk belum dibuka. Silakan presensi mulai pukul ${workStart} WIB (paling awal 2 jam sebelumnya).`;
+  }
+  if (nowMinutes > latest) {
+    return `Waktu presensi masuk hari ini sudah berakhir (jam kerja ${workStart}-${workEnd} WIB). Hubungi pembimbing Anda.`;
+  }
+  return null;
+}
+
 export async function recordCheckIn(
   authUser: User,
   params: {
@@ -1393,7 +1687,7 @@ export async function recordCheckIn(
   try {
     await ensureExtendedSchema();
     const wib = getWibTimeParts();
-    const [{ settings, workUnits: allUnits }, todayRows] = await Promise.all([
+    const [{ settings, holidays, workUnits: allUnits }, todayRows] = await Promise.all([
       getCachedAttendanceConfig(),
       db
         .select()
@@ -1430,6 +1724,17 @@ export async function recordCheckIn(
         ok: false,
         message: `Unit kerja penempatan Anda (${unit.name}) sedang nonaktif. Presensi tidak dapat dilakukan.`,
       };
+    }
+    const eligibilityError = await validateCheckInEligibility({
+      authUser,
+      settings,
+      holidays,
+      unit,
+      dateIso: wib.dateIso,
+      nowMinutes: wib.hours * 60 + wib.minutes,
+    });
+    if (eligibilityError) {
+      return { ok: false, message: eligibilityError };
     }
     let validatedCode: string | undefined;
     let verificationMethod: 'dynamic_qr' | 'unit_qr' | 'static_barcode' | 'manual' = 'manual';
@@ -1485,6 +1790,19 @@ export async function recordCheckIn(
         settings.geofenceCenterLng ?? unit.lng,
         settings.geofenceRadiusMeters
       ).distanceMeters;
+    }
+
+    if (
+      params.isManual &&
+      settings.requireGeofence &&
+      hasValidCoords &&
+      distanceMeters !== undefined &&
+      distanceMeters > settings.geofenceRadiusMeters
+    ) {
+      return {
+        ok: false,
+        message: `Anda berada ${Math.round(distanceMeters)} m dari pusat unit kerja (radius izin ${settings.geofenceRadiusMeters} m). Absen manual di luar area tidak diterima.`,
+      };
     }
 
     const workStart = unit?.workStart ?? settings.defaultWorkStart;
@@ -1588,6 +1906,14 @@ export async function recordCheckOut(
     }
     if (existing.checkOutTime) {
       return { ok: false, message: 'Anda sudah melakukan absen pulang hari ini.' };
+    }
+    const minutesSinceCheckIn =
+      wib.hours * 60 + wib.minutes - timeStringToMinutes(existing.checkInTime);
+    if (minutesSinceCheckIn < CHECK_OUT_MINIMUM_MINUTES_AFTER_CHECK_IN) {
+      return {
+        ok: false,
+        message: `Absen pulang baru dapat dilakukan minimal ${CHECK_OUT_MINIMUM_MINUTES_AFTER_CHECK_IN} menit setelah absen masuk.`,
+      };
     }
 
     const unit = allUnits.find((u) => u.id === authUser.locationId);
@@ -1917,12 +2243,16 @@ export async function reviewStudentJournal(
   note?: string
 ): Promise<JournalEntry> {
   try {
+    await assertActorPermission(actor, 'action.verify_submissions');
     const wib = getWibTimeParts();
     const rows = await db.select().from(journals).where(eq(journals.id, journalId)).limit(1);
     const target = rows[0];
     if (!target) throw new Error('Jurnal tidak ditemukan.');
     if (actor.role !== 'admin' && target.pembimbingId !== actor.id) {
       throw new Error('Anda tidak berwenang memverifikasi jurnal mahasiswa ini.');
+    }
+    if (target.status !== 'menunggu' && actor.role !== 'admin') {
+      throw new Error('Jurnal yang sudah diverifikasi tidak dapat diubah keputusannya.');
     }
 
     const reviewedAt = `${wib.dateIso} ${wib.hmFormatted}`;
@@ -1995,6 +2325,7 @@ export async function reviewStudentLeave(
   note?: string
 ): Promise<LeaveRequest> {
   try {
+    await assertActorPermission(actor, 'action.verify_submissions');
     const wib = getWibTimeParts();
     const rows = await db
       .select()
@@ -2005,6 +2336,12 @@ export async function reviewStudentLeave(
     if (!target) throw new Error('Pengajuan izin tidak ditemukan.');
     if (actor.role !== 'admin' && target.pembimbingId !== actor.id) {
       throw new Error('Anda tidak berwenang memverifikasi pengajuan izin mahasiswa ini.');
+    }
+    if (target.status === 'dibatalkan') {
+      throw new Error('Pengajuan izin yang dibatalkan tidak dapat diverifikasi.');
+    }
+    if (target.status !== 'menunggu' && actor.role !== 'admin') {
+      throw new Error('Pengajuan izin yang sudah diverifikasi tidak dapat diubah keputusannya.');
     }
 
     const leaveDates =
@@ -2281,14 +2618,37 @@ export async function adminSaveUser(
 ): Promise<User> {
   try {
     await ensureRolesSeeded();
+    const actorPerms = await assertActorPermission(actor, 'action.manage_users');
     const userId = input.id && input.id.trim().length > 0 ? input.id.trim() : null;
-    if (userId === 'adm-1' && (input.role !== 'admin' || input.active === false)) {
-      throw new RepositoryError(
-        403,
-        'Administrator utama sistem tidak dapat diubah perannya atau dinonaktifkan.'
-      );
+    if (input.password && input.password.trim().length > 0 && input.password.trim().length < 8) {
+      throw new RepositoryError(400, 'Kata sandi minimal 8 karakter.');
+    }
+    let existingTarget: typeof users.$inferSelect | undefined;
+    if (userId) {
+      const targetRows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+      existingTarget = targetRows[0];
+      if (!existingTarget) {
+        throw new RepositoryError(404, 'Data pengguna tidak ditemukan.');
+      }
     }
     const normalizedEmail = input.email.trim().toLowerCase();
+    // The primary admin's credentials/role/status can only be changed by
+    // adm-1 themself; other managers may only edit harmless profile fields.
+    if (userId === 'adm-1' && actor.id !== 'adm-1' && existingTarget) {
+      const sensitiveChange =
+        normalizedEmail !== existingTarget.email.toLowerCase() ||
+        Boolean(input.password && input.password.trim().length > 0) ||
+        input.role !== 'admin' ||
+        input.active === false ||
+        (input.customRoleId?.trim() || existingTarget.customRoleId || 'role-admin') !==
+          (existingTarget.customRoleId ?? 'role-admin');
+      if (sensitiveChange) {
+        throw new RepositoryError(
+          403,
+          'Email, kata sandi, peran, dan status administrator utama hanya dapat diubah oleh administrator utama sendiri.'
+        );
+      }
+    }
     const initials = makeInitials(input.name);
 
     const existingEmailRows = await db
@@ -2302,7 +2662,7 @@ export async function adminSaveUser(
 
     const candidateRoleId = input.customRoleId?.trim() || getDefaultRoleIdForBase(input.role);
     const roleRows = await db
-      .select({ id: roles.id, baseRole: roles.baseRole })
+      .select()
       .from(roles)
       .where(eq(roles.id, candidateRoleId))
       .limit(1);
@@ -2314,6 +2674,42 @@ export async function adminSaveUser(
       );
     }
     const resolvedCustomRoleId = resolvedRole ? candidateRoleId : getDefaultRoleIdForBase(input.role);
+
+    // Anti-escalation: creating a user or changing their role may only
+    // grant permissions the actor personally holds (creating an admin
+    // therefore requires holding the full catalog).
+    const roleChanged =
+      !existingTarget ||
+      existingTarget.role !== input.role ||
+      (existingTarget.customRoleId ?? getDefaultRoleIdForBase(existingTarget.role as UserRole)) !==
+        resolvedCustomRoleId;
+    if (roleChanged) {
+      const grantedPerms =
+        resolvedCustomRoleId === 'role-admin'
+          ? [...ALL_PERMISSION_KEYS]
+          : resolvedRole
+          ? sanitizePermissionKeys(resolvedRole.permissions)
+          : [...DEFAULT_ROLE_PERMISSIONS[input.role]];
+      const overrideGrant =
+        'permissionOverrides' in input
+          ? sanitizePermissionKeys(input.permissionOverrides?.grant ?? [])
+          : [];
+      assertPermissionsSubset(actorPerms, [...grantedPerms, ...overrideGrant]);
+    }
+    // Changing another user's email/password is account takeover unless the
+    // target's effective permissions are within the actor's own.
+    if (
+      existingTarget &&
+      actor.id !== userId &&
+      (Boolean(input.password && input.password.trim().length > 0) ||
+        normalizedEmail !== existingTarget.email.toLowerCase())
+    ) {
+      assertPermissionsSubset(
+        actorPerms,
+        await effectivePermissionsOfUserRow(existingTarget),
+        'Anda tidak dapat mengubah email/kata sandi pengguna dengan hak akses melebihi Anda.'
+      );
+    }
 
     const isSiswa = input.role === "siswa";
     const cohortId = isSiswa && input.cohortId?.trim() ? input.cohortId.trim() : null;
@@ -2422,6 +2818,18 @@ export async function adminImportUsersBatch(
     }
     if (rows.length > 500) {
       throw new RepositoryError(400, 'Maksimal 500 baris pengguna dalam satu kali impor.');
+    }
+    const actorPerms = await assertActorPermission(actor, 'action.manage_users');
+    // Import may only create roles whose default permissions the actor
+    // personally holds; importing an admin requires the full catalog.
+    for (const row of rows) {
+      if (row.role === 'siswa' || row.role === 'pembimbing' || row.role === 'admin') {
+        assertPermissionsSubset(
+          actorPerms,
+          DEFAULT_ROLE_PERMISSIONS[row.role],
+          `Anda tidak berwenang mengimpor pengguna berperan ${row.role} karena izinnya melebihi izin Anda.`
+        );
+      }
     }
 
     const seenEmails = new Set<string>();
@@ -2573,11 +2981,18 @@ export async function adminImportUsersBatch(
 
 export async function adminToggleUserActive(actor: User, userId: string): Promise<User | null> {
   try {
+    const actorPerms = await assertActorPermission(actor, 'action.manage_users');
     const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const target = rows[0];
     if (!target) return null;
-    if (target.id === 'adm-1' && target.active) {
-      throw new RepositoryError(403, 'Administrator utama sistem tidak dapat dinonaktifkan.');
+    if (target.id === 'adm-1') {
+      throw new RepositoryError(
+        403,
+        'Status administrator utama sistem tidak dapat diubah lewat menu pengguna.'
+      );
+    }
+    if (actor.id !== userId) {
+      assertPermissionsSubset(actorPerms, await effectivePermissionsOfUserRow(target));
     }
     const updated = target.active
       ? await db
@@ -2604,11 +3019,15 @@ export async function adminToggleUserActive(actor: User, userId: string): Promis
 
 export async function adminDeleteUser(actor: User, userId: string): Promise<string | null> {
   try {
+    const actorPerms = await assertActorPermission(actor, 'action.manage_users');
     const rows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const target = rows[0];
     if (!target) return null;
     if (target.id === 'adm-1') {
       throw new RepositoryError(403, 'Administrator utama sistem tidak dapat dihapus.');
+    }
+    if (actor.id !== userId) {
+      assertPermissionsSubset(actorPerms, await effectivePermissionsOfUserRow(target));
     }
 
     await db.transaction(async (tx) => {
@@ -2652,6 +3071,7 @@ export async function adminSaveLocation(
   input: Omit<PklLocation, 'id'> & { id?: string }
 ): Promise<PklLocation> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (name.length < 3) {
       throw new RepositoryError(400, 'Nama unit kerja minimal 3 karakter.');
@@ -2733,6 +3153,7 @@ export async function adminSaveLocation(
 
 export async function adminToggleLocationActive(actor: User, locId: string): Promise<PklLocation | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db.select().from(workUnits).where(eq(workUnits.id, locId)).limit(1);
     const target = rows[0];
     if (!target) return null;
@@ -2756,6 +3177,7 @@ export async function adminToggleLocationActive(actor: User, locId: string): Pro
 
 export async function adminDeleteLocation(actor: User, locId: string): Promise<string | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db.select().from(workUnits).where(eq(workUnits.id, locId)).limit(1);
     const target = rows[0];
     if (!target) return null;
@@ -2773,6 +3195,7 @@ export async function adminSavePlacement(
   input: Omit<Placement, 'id'> & { id?: string }
 ): Promise<Placement> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const studentId = typeof input.studentId === 'string' ? input.studentId.trim() : '';
     const locationId = typeof input.locationId === 'string' ? input.locationId.trim() : '';
     const pembimbingId = typeof input.pembimbingId === 'string' ? input.pembimbingId.trim() : '';
@@ -2901,8 +3324,12 @@ export async function adminSavePlacement(
   }
 }
 
-export async function adminTogglePlacementActive(plcId: string): Promise<Placement | null> {
+export async function adminTogglePlacementActive(
+  actor: User,
+  plcId: string
+): Promise<Placement | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db.select().from(placements).where(eq(placements.id, plcId)).limit(1);
     if (!rows[0]) return null;
     const updated = await db
@@ -2929,6 +3356,7 @@ export async function adminTogglePlacementActive(plcId: string): Promise<Placeme
 
 export async function adminDeletePlacement(actor: User, plcId: string): Promise<string | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db
       .select({ id: placements.id })
       .from(placements)
@@ -2948,6 +3376,7 @@ export async function adminSaveCohort(
   input: Omit<Cohort, 'id'> & { id?: string }
 ): Promise<Cohort> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (name.length < 4) {
       throw new RepositoryError(400, 'Nama angkatan minimal 4 karakter.');
@@ -3002,6 +3431,7 @@ export async function adminSaveCohort(
 
 export async function adminToggleCohortStatus(actor: User, cohId: string): Promise<Cohort | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db.select().from(cohorts).where(eq(cohorts.id, cohId)).limit(1);
     const target = rows[0];
     if (!target) return null;
@@ -3025,6 +3455,7 @@ export async function adminToggleCohortStatus(actor: User, cohId: string): Promi
 
 export async function adminDeleteCohort(actor: User, cohId: string): Promise<string | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db.select().from(cohorts).where(eq(cohorts.id, cohId)).limit(1);
     const target = rows[0];
     if (!target) return null;
@@ -3041,6 +3472,7 @@ export async function adminSaveHoliday(
   input: Omit<Holiday, 'id'> & { id?: string }
 ): Promise<Holiday> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const date = sanitizeIsoDate(input.date, 'tanggal hari libur');
     const name = typeof input.name === 'string' ? input.name.trim() : '';
     if (name.length < 3) {
@@ -3093,6 +3525,7 @@ export async function adminSaveHolidayRange(
   input: { startDate: string; endDate: string; name: string; type: Holiday['type'] }
 ): Promise<AdminSaveHolidayRangeResult> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const startDate = sanitizeIsoDate(input.startDate, 'tanggal mulai hari libur');
     const endDate = sanitizeIsoDate(input.endDate, 'tanggal selesai hari libur');
     const name = typeof input.name === 'string' ? input.name.trim() : '';
@@ -3162,6 +3595,7 @@ export async function adminSaveHolidayRange(
 
 export async function adminDeleteHolidays(actor: User, holIds: string[]): Promise<string[]> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const ids = [...new Set(holIds.filter((id) => typeof id === 'string' && id.trim()))];
     if (ids.length === 0) return [];
     const rows = (
@@ -3186,6 +3620,7 @@ export async function adminDeleteHolidays(actor: User, holIds: string[]): Promis
 
 export async function adminDeleteHoliday(actor: User, holId: string): Promise<string | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db.select().from(holidays).where(eq(holidays.id, holId)).limit(1);
     const target = rows[0];
     if (!target) return null;
@@ -3214,6 +3649,7 @@ export async function adminUpdateSettings(
     if (actor.role !== 'admin') {
       throw new RepositoryError(403, 'Hanya Admin yang dapat mengubah pengaturan sistem.');
     }
+    await assertActorPermission(actor, 'action.manage_master_data');
     await ensureExtendedSchema();
     const radiusMeters = requireNumberInRange(
       next.geofenceRadiusMeters,
@@ -3288,6 +3724,7 @@ export async function adminSaveSchoolSchedule(
   input: Omit<SchoolSchedule, 'id'> & { id?: string }
 ): Promise<SchoolSchedule> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const schoolName = input.schoolName.trim();
     if (schoolName.length < 3) {
       throw new RepositoryError(400, 'Nama sekolah minimal 3 karakter.');
@@ -3357,6 +3794,7 @@ export async function adminSaveSchoolSchedule(
 
 export async function adminDeleteSchoolSchedule(actor: User, scheduleId: string): Promise<string | null> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     const rows = await db
       .select()
       .from(schoolSchedules)
@@ -3377,6 +3815,7 @@ export async function adminUpdateDailyUniforms(
   items: Array<Omit<DailyUniform, 'id'> & { id?: string }>
 ): Promise<DailyUniform[]> {
   try {
+    await assertActorPermission(actor, 'action.manage_master_data');
     if (!Array.isArray(items) || items.length === 0) {
       throw new RepositoryError(400, 'Minimal satu ketentuan seragam harus dikirim.');
     }
@@ -3449,6 +3888,7 @@ export async function adminSaveRole(
 ): Promise<CustomRole> {
   try {
     await ensureRolesSeeded();
+    const actorPerms = await assertActorPermission(actor, 'action.manage_roles');
     const cleanName = input.name.trim();
     const cleanDesc = input.description.trim() || `Peran kustom berbasis ${input.baseRole}`;
     if (cleanName.length < 3) {
@@ -3460,6 +3900,11 @@ export async function adminSaveRole(
       const mustHave: PermissionKey[] = ['admin-dasbor', 'admin-peran', 'action.manage_roles'];
       cleanPerms = Array.from(new Set([...cleanPerms, ...mustHave]));
     }
+    // A role may only contain permissions the actor personally holds.
+    assertPermissionsSubset(
+      actorPerms,
+      cleanPerms.length > 0 ? cleanPerms : DEFAULT_ROLE_PERMISSIONS[input.baseRole]
+    );
 
     const existingAll = await db.select().from(roles);
     const duplicate = existingAll.find(
@@ -3473,6 +3918,16 @@ export async function adminSaveRole(
       const target = existingAll.find((r) => r.id === input.id);
       if (!target) {
         throw new Error('Peran tidak ditemukan.');
+      }
+      if (
+        target.isSystem &&
+        actor.id !== 'adm-1' &&
+        actorPerms.size < ALL_PERMISSION_KEYS.length
+      ) {
+        throw new RepositoryError(
+          403,
+          'Peran bawaan sistem hanya dapat diubah oleh administrator utama.'
+        );
       }
       const nextBaseRole = target.isSystem ? (target.baseRole as UserRole) : input.baseRole;
       const nextActive = target.isSystem ? true : input.active ?? target.active;
@@ -3535,6 +3990,7 @@ export async function adminSaveRole(
 export async function adminToggleRoleActive(actor: User, roleId: string): Promise<CustomRole> {
   try {
     await ensureRolesSeeded();
+    const actorPerms = await assertActorPermission(actor, 'action.manage_roles');
     const rows = await db.select().from(roles).where(eq(roles.id, roleId)).limit(1);
     const target = rows[0];
     if (!target) {
@@ -3543,6 +3999,7 @@ export async function adminToggleRoleActive(actor: User, roleId: string): Promis
     if (target.isSystem) {
       throw new Error('Peran bawaan sistem tidak dapat dinonaktifkan.');
     }
+    assertPermissionsSubset(actorPerms, sanitizePermissionKeys(target.permissions));
     const updated = await db
       .update(roles)
       .set({ active: !target.active })
@@ -3567,6 +4024,7 @@ export async function adminToggleRoleActive(actor: User, roleId: string): Promis
 export async function adminDeleteRole(actor: User, roleId: string): Promise<string | null> {
   try {
     await ensureRolesSeeded();
+    const actorPerms = await assertActorPermission(actor, 'action.manage_roles');
     const rows = await db.select().from(roles).where(eq(roles.id, roleId)).limit(1);
     const target = rows[0];
     if (!target) {
@@ -3575,6 +4033,7 @@ export async function adminDeleteRole(actor: User, roleId: string): Promise<stri
     if (target.isSystem) {
       throw new Error('Peran bawaan sistem tidak dapat dihapus.');
     }
+    assertPermissionsSubset(actorPerms, sanitizePermissionKeys(target.permissions));
 
     const fallbackRoleId = getDefaultRoleIdForBase(target.baseRole as UserRole);
     await db
@@ -3608,6 +4067,7 @@ export async function adminUpdateUserAccess(
 ): Promise<User> {
   try {
     await ensureRolesSeeded();
+    const actorPerms = await assertActorPermission(actor, 'action.manage_roles');
     const userRows = await db.select().from(users).where(eq(users.id, userId)).limit(1);
     const targetUser = userRows[0];
     if (!targetUser) {
@@ -3646,6 +4106,30 @@ export async function adminUpdateUserAccess(
       const protectedKeys = new Set<PermissionKey>(['admin-dasbor', 'admin-peran', 'action.manage_roles']);
       revokeList = revokeList.filter((k) => !protectedKeys.has(k));
     }
+
+    if (targetUser.id === 'adm-1' && actor.id !== 'adm-1') {
+      throw new RepositoryError(
+        403,
+        'Hak akses administrator utama hanya dapat diubah oleh administrator utama sendiri.'
+      );
+    }
+    // Resulting effective permissions (role + grants - revokes) may not
+    // exceed the actor's own, including when editing oneself.
+    const nextRoleRows = await db
+      .select()
+      .from(roles)
+      .where(eq(roles.id, nextCustomRoleId))
+      .limit(1);
+    const nextEffective = new Set<PermissionKey>(
+      nextCustomRoleId === 'role-admin'
+        ? ALL_PERMISSION_KEYS
+        : nextRoleRows[0]
+        ? sanitizePermissionKeys(nextRoleRows[0].permissions)
+        : DEFAULT_ROLE_PERMISSIONS[nextRole]
+    );
+    for (const key of grantSet) nextEffective.add(key);
+    for (const key of revokeList) nextEffective.delete(key);
+    assertPermissionsSubset(actorPerms, nextEffective);
 
     const grantList = Array.from(grantSet);
     const cleanedOverrides: PermissionOverrides | null =
@@ -3686,14 +4170,12 @@ export async function getKioskQrForLocation(actor: User, locationId: string) {
     await ensureExtendedSchema();
     const wib = getWibTimeParts();
 
-    if (actor.role !== 'admin') {
-      const perms = await getEffectivePermissionsForUser(actor);
-      if (!perms.has('pembimbing-qr')) {
-        throw new RepositoryError(
-          403,
-          'Hanya Admin dan Pembimbing berizin QR yang dapat mengakses QR kiosk unit kerja.'
-        );
-      }
+    const perms = await getEffectivePermissionsForUser(actor);
+    if (!perms.has('pembimbing-qr')) {
+      throw new RepositoryError(
+        403,
+        'Hanya Admin dan Pembimbing berizin QR yang dapat mengakses QR kiosk unit kerja.'
+      );
     }
 
     const unitRows = await db
@@ -3796,8 +4278,11 @@ export async function bulkReviewStudentJournals(
       .from(journals)
       .where(inArray(journals.id, cleanIds));
 
+    await assertActorPermission(actor, 'action.verify_submissions');
     const eligible = targetRows.filter(
-      (j) => actor.role === 'admin' || j.pembimbingId === actor.id
+      (j) =>
+        (actor.role === 'admin' || j.pembimbingId === actor.id) &&
+        (j.status === 'menunggu' || actor.role === 'admin')
     );
     if (eligible.length === 0) {
       throw new RepositoryError(403, 'Tidak ada jurnal yang berhak Anda verifikasi.');
@@ -3880,6 +4365,7 @@ export async function savePklEvaluation(
   }
 ): Promise<PklEvaluation> {
   try {
+    await assertActorPermission(actor, 'action.verify_submissions');
     await ensureExtendedSchema();
     const stuRows = await db
       .select()
@@ -4000,15 +4486,49 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   'application/pdf',
 ]);
 
+function assertAttachmentMagicBytes(mime: string, buffer: Buffer): void {
+  const startsWith = (bytes: number[], offset = 0) =>
+    bytes.every((byte, index) => buffer[offset + index] === byte);
+  const ascii = (text: string, offset = 0) =>
+    buffer.subarray(offset, offset + text.length).toString('ascii') === text;
+  const valid =
+    (mime === 'image/jpeg' && startsWith([0xff, 0xd8, 0xff])) ||
+    (mime === 'image/png' &&
+      startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ||
+    (mime === 'image/webp' && ascii('RIFF') && ascii('WEBP', 8)) ||
+    (mime === 'application/pdf' && ascii('%PDF-'));
+  if (!valid) {
+    throw new RepositoryError(
+      400,
+      'Isi file tidak sesuai format yang dinyatakan. Gunakan JPG, PNG, WebP, atau PDF asli.'
+    );
+  }
+}
+
 export async function validateInlineAttachmentDataUrl(
   dataUrl: string | undefined,
-  label = 'Lampiran'
+  label = 'Lampiran',
+  ownerUserId?: string
 ): Promise<void> {
   const trimmed = dataUrl?.trim();
   if (!trimmed) return;
   if (!trimmed.startsWith('data:')) {
     if (!trimmed.startsWith('/api/uploads/')) {
       throw new RepositoryError(400, `URL ${label} tidak valid.`);
+    }
+    // A referenced upload must belong to the submitter; attaching another
+    // user's file would expose it through the review flow.
+    const attachmentId = trimmed.slice('/api/uploads/'.length).split(/[?#]/)[0];
+    if (!attachmentId || !ownerUserId) {
+      throw new RepositoryError(400, `URL ${label} tidak valid.`);
+    }
+    const rows = await db
+      .select({ ownerUserId: fileAttachments.ownerUserId })
+      .from(fileAttachments)
+      .where(eq(fileAttachments.id, attachmentId))
+      .limit(1);
+    if (!rows[0] || rows[0].ownerUserId !== ownerUserId) {
+      throw new RepositoryError(403, 'Lampiran yang dirujuk bukan milik Anda.');
     }
     return;
   }
@@ -4021,6 +4541,10 @@ export async function validateInlineAttachmentDataUrl(
   if (!ALLOWED_UPLOAD_MIMES.has(mime)) {
     throw new RepositoryError(400, 'Format file tidak didukung. Gunakan JPG, PNG, WebP, atau PDF.');
   }
+  assertAttachmentMagicBytes(
+    mime,
+    Buffer.from(base64Match[2].slice(0, 64), 'base64')
+  );
   const sizeBytes = Math.ceil((base64Match[2].length * 3) / 4);
   const settingsRows = await db
     .select({ maxAttachmentMb: appSettings.maxAttachmentMb })
@@ -4049,12 +4573,13 @@ export async function saveFileAttachment(
       throw new RepositoryError(400, 'Format file tidak didukung. Gunakan JPG, PNG, WebP, atau PDF.');
     }
 
-    const base64Match = /^data:[^;]+;base64,([A-Za-z0-9+/=]+)$/.exec(input.dataUrl.trim());
-    if (!base64Match) {
+    const base64Match = /^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/.exec(input.dataUrl.trim());
+    if (!base64Match || base64Match[1].trim().toLowerCase() !== mime) {
       throw new RepositoryError(400, 'Format unggahan file tidak valid.');
     }
 
-    const dataBase64 = base64Match[1];
+    const dataBase64 = base64Match[2];
+    assertAttachmentMagicBytes(mime, Buffer.from(dataBase64.slice(0, 64), 'base64'));
     const sizeBytes = Math.ceil((dataBase64.length * 3) / 4);
     const settingsRows = await db.select().from(appSettings).where(eq(appSettings.id, 1)).limit(1);
     const maxMb = settingsRows[0]?.maxAttachmentMb ?? 2;
@@ -4105,8 +4630,9 @@ export async function getFileAttachmentForUser(
       throw new RepositoryError(404, 'Lampiran tidak ditemukan.');
     }
 
-    // Access check: owner, assigned supervisor, or admin
-    if (actor.role !== 'admin' && row.ownerUserId !== actor.id) {
+    // Access check: owner, assigned supervisor, or a full user manager.
+    const actorPerms = await getEffectivePermissionsForUser(actor);
+    if (!actorPerms.has('action.manage_users') && row.ownerUserId !== actor.id) {
       const ownerRows = await db
         .select()
         .from(users)
@@ -4136,7 +4662,6 @@ const PASSWORD_RESET_OTP_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_RESET_OTP_COOLDOWN_MS = 60 * 1000;
 const PASSWORD_RESET_VERIFY_TOKEN_TTL_MS = 10 * 60 * 1000;
 const PASSWORD_RESET_OTP_MAX_ATTEMPTS = 5;
-const passwordResetVerifyFailures = new Map<string, number>();
 const PASSWORD_RESET_NEUTRAL_MESSAGE =
   'Jika akun terdaftar dan aktif, kode reset kata sandi telah dikirim ke email terdaftar atau diteruskan ke Administrator Kampus. Masukkan kode sekali pakai pada langkah verifikasi kode.';
 
@@ -4190,9 +4715,6 @@ export async function requestPasswordReset(
 
     // Supersede any older pending/approved requests for this user
     if (activeRequests.length > 0) {
-      for (const row of activeRequests) {
-        passwordResetVerifyFailures.delete(row.id);
-      }
       await db
         .update(passwordResetRequests)
         .set({ status: 'rejected', resolvedAt: createdAt })
@@ -4301,6 +4823,7 @@ export async function adminResolvePasswordReset(
 ): Promise<{ request: PasswordResetRequestItem; oneTimeCode?: string }> {
   try {
     await ensureExtendedSchema();
+    const actorPerms = await assertActorPermission(actor, 'action.manage_users');
     const rows = await db
       .select()
       .from(passwordResetRequests)
@@ -4316,6 +4839,19 @@ export async function adminResolvePasswordReset(
 
     const userRows = await db.select().from(users).where(eq(users.id, reqRow.userId)).limit(1);
     const targetUser = userRows[0];
+    if (reqRow.userId === 'adm-1' && actor.id !== 'adm-1') {
+      throw new RepositoryError(
+        403,
+        'Reset kata sandi administrator utama hanya dapat diproses oleh administrator utama sendiri.'
+      );
+    }
+    if (targetUser && actor.id !== targetUser.id) {
+      assertPermissionsSubset(
+        actorPerms,
+        await effectivePermissionsOfUserRow(targetUser),
+        'Anda tidak dapat memproses reset kata sandi pengguna dengan hak akses melebihi Anda.'
+      );
+    }
     const wib = getWibTimeParts();
     const resolvedAt = `${wib.dateIso} ${wib.hmFormatted}`;
 
@@ -4366,6 +4902,7 @@ export async function adminResolvePasswordReset(
       .set({
         status: 'approved',
         tokenHash: hashResetCode(oneTimeCode),
+        attempts: 0,
         expiresAt,
         resolvedBy: actor.id,
         resolvedAt,
@@ -4403,6 +4940,33 @@ export async function adminResolvePasswordReset(
   } catch (error) {
     throw wrapDbError('adminResolvePasswordReset', error);
   }
+}
+
+/**
+ * Atomically records a failed OTP/code attempt in the database (shared
+ * across serverless instances) and locks the request at the attempt cap.
+ * Returns true when the request has just been locked.
+ */
+async function registerPasswordResetFailure(requestId: string): Promise<boolean> {
+  const rows = await db
+    .update(passwordResetRequests)
+    .set({ attempts: sql`${passwordResetRequests.attempts} + 1` })
+    .where(eq(passwordResetRequests.id, requestId))
+    .returning({ attempts: passwordResetRequests.attempts });
+  const attempts = rows[0]?.attempts ?? PASSWORD_RESET_OTP_MAX_ATTEMPTS;
+  if (attempts >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
+    const wib = getWibTimeParts();
+    await db
+      .update(passwordResetRequests)
+      .set({
+        status: 'rejected',
+        tokenHash: null,
+        resolvedAt: `${wib.dateIso} ${wib.hmFormatted}`,
+      })
+      .where(eq(passwordResetRequests.id, requestId));
+    return true;
+  }
+  return false;
 }
 
 export async function verifyPasswordResetOtp(
@@ -4455,15 +5019,13 @@ export async function verifyPasswordResetOtp(
           resolvedAt: `${wib.dateIso} ${wib.hmFormatted}`,
         })
         .where(eq(passwordResetRequests.id, activeReq.id));
-      passwordResetVerifyFailures.delete(activeReq.id);
       throw new RepositoryError(
         400,
         'Kode verifikasi telah kedaluwarsa. Silakan ajukan permintaan baru.'
       );
     }
 
-    const attempts = passwordResetVerifyFailures.get(activeReq.id) ?? 0;
-    if (attempts >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
+    if ((activeReq.attempts ?? 0) >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
       throw new RepositoryError(
         400,
         'Terlalu banyak percobaan kode verifikasi. Silakan ajukan permintaan reset baru.'
@@ -4471,28 +5033,15 @@ export async function verifyPasswordResetOtp(
     }
 
     if (!verifyResetCode(trimmedCode, activeReq.tokenHash)) {
-      const nextAttempts = attempts + 1;
-      if (nextAttempts >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
-        const wib = getWibTimeParts();
-        passwordResetVerifyFailures.delete(activeReq.id);
-        await db
-          .update(passwordResetRequests)
-          .set({
-            status: 'rejected',
-            tokenHash: null,
-            resolvedAt: `${wib.dateIso} ${wib.hmFormatted}`,
-          })
-          .where(eq(passwordResetRequests.id, activeReq.id));
-        throw new RepositoryError(
-          400,
-          'Terlalu banyak percobaan kode verifikasi. Silakan ajukan permintaan reset baru.'
-        );
-      }
-      passwordResetVerifyFailures.set(activeReq.id, nextAttempts);
-      throw new RepositoryError(400, 'Kode verifikasi tidak valid. Silakan coba lagi.');
+      const locked = await registerPasswordResetFailure(activeReq.id);
+      throw new RepositoryError(
+        400,
+        locked
+          ? 'Terlalu banyak percobaan kode verifikasi. Silakan ajukan permintaan reset baru.'
+          : 'Kode verifikasi tidak valid. Silakan coba lagi.'
+      );
     }
 
-    passwordResetVerifyFailures.delete(activeReq.id);
     const expiresInMs = new Date(activeReq.expiresAt).getTime() - nowMs;
     const tokenTtlMs = Math.min(
       PASSWORD_RESET_VERIFY_TOKEN_TTL_MS,
@@ -4528,8 +5077,8 @@ export async function confirmPasswordReset(
     if (!trimmed || !code.trim()) {
       throw new RepositoryError(400, 'Email/NIM dan kode reset wajib diisi.');
     }
-    if (newPassword.length < 6) {
-      throw new RepositoryError(400, 'Kata sandi baru minimal 6 karakter.');
+    if (newPassword.length < 8) {
+      throw new RepositoryError(400, 'Kata sandi baru minimal 8 karakter.');
     }
 
     const matched = await db
@@ -4607,11 +5156,22 @@ export async function confirmPasswordReset(
         .update(passwordResetRequests)
         .set({ status: 'rejected', tokenHash: null })
         .where(eq(passwordResetRequests.id, activeRequest.id));
-      passwordResetVerifyFailures.delete(activeRequest.id);
-      throw new RepositoryError(400, 'Kode reset telah kedaluwarsa. Silakan ajukan permintaan baru.');
+        throw new RepositoryError(400, 'Kode reset telah kedaluwarsa. Silakan ajukan permintaan baru.');
+    }
+    if ((activeRequest.attempts ?? 0) >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
+      throw new RepositoryError(
+        400,
+        'Terlalu banyak percobaan kode reset. Silakan ajukan permintaan reset baru.'
+      );
     }
     if (!verifyResetCode(code, activeRequest.tokenHash)) {
-      throw new RepositoryError(400, 'Kode reset tidak sesuai. Periksa kembali kode yang Anda terima.');
+      const locked = await registerPasswordResetFailure(activeRequest.id);
+      throw new RepositoryError(
+        400,
+        locked
+          ? 'Terlalu banyak percobaan kode reset. Silakan ajukan permintaan reset baru.'
+          : 'Kode reset tidak sesuai. Periksa kembali kode yang Anda terima.'
+      );
     }
 
     const wib = getWibTimeParts();
@@ -4640,7 +5200,6 @@ export async function confirmPasswordReset(
         .where(eq(users.id, targetUser.id));
     });
 
-    passwordResetVerifyFailures.delete(activeRequest.id);
 
     await insertAuditLog(
       toPublicUser(targetUser),
@@ -4718,6 +5277,7 @@ async function getAuthorizedUnitsForQr(actor: User): Promise<{
       'Hanya Admin dan Pembimbing yang dapat mengakses Generator QR Unit Kerja.'
     );
   }
+  await assertActorPermission(actor, 'pembimbing-qr');
   const [allUnitsRaw, allUsersRaw, allPlacementsRaw] = await Promise.all([
     db.select().from(workUnits),
     actor.role === 'pembimbing' ? db.select().from(users) : Promise.resolve([]),
@@ -4785,6 +5345,64 @@ export async function getUnitQrDataForUser(
     };
   } catch (error) {
     throw wrapDbError('getUnitQrDataForUser', error);
+  }
+}
+
+export async function getUnitQrPayloadForUser(
+  actor: User,
+  tokenId: string
+): Promise<{
+  payload: string;
+  windowIndex: number;
+  expiresAtMs: number;
+  remainingSeconds: number;
+  windowSeconds: number;
+}> {
+  try {
+    await ensureDatabaseSeeded();
+    const { allUnits, allowedUnits } = await getAuthorizedUnitsForQr(actor);
+    const rows = await db
+      .select()
+      .from(unitQrTokens)
+      .where(eq(unitQrTokens.id, tokenId))
+      .limit(1);
+    const tokenRow = rows[0];
+    if (!tokenRow) {
+      throw new RepositoryError(404, 'Data QR Code tidak ditemukan.');
+    }
+    if (
+      actor.role !== 'admin' &&
+      !allowedUnits.some((u) => u.id === tokenRow.workUnitId) &&
+      tokenRow.createdById !== actor.id
+    ) {
+      throw new RepositoryError(403, 'Anda tidak memiliki izin memuat QR unit kerja ini.');
+    }
+    if (tokenRow.durationMode !== 'dynamic_45s') {
+      throw new RepositoryError(400, 'Payload berputar hanya untuk QR mode dinamis 45 detik.');
+    }
+    if (!tokenRow.isActive) {
+      throw new RepositoryError(400, 'Sesi QR dinamis sudah dicabut.');
+    }
+    const sessionCreatedMs =
+      tokenRow.createdAt instanceof Date
+        ? tokenRow.createdAt.getTime()
+        : new Date(tokenRow.createdAt ?? '').getTime();
+    const sessionExpiryMs = tokenRow.expiresAt
+      ? new Date(tokenRow.expiresAt).getTime()
+      : Number.isFinite(sessionCreatedMs)
+      ? sessionCreatedMs + 24 * 60 * 60 * 1000
+      : null;
+    if (sessionExpiryMs !== null && Date.now() > sessionExpiryMs) {
+      throw new RepositoryError(400, 'Sesi QR dinamis sudah kedaluwarsa. Terbitkan QR baru.');
+    }
+    const unit = allUnits.find((u) => u.id === tokenRow.workUnitId);
+    const parsed = parseManagedUnitQrPayload(tokenRow.token);
+    if (!unit || !parsed.nonce) {
+      throw new RepositoryError(400, 'Sesi QR dinamis tidak valid. Terbitkan QR baru.');
+    }
+    return generateManagedDynamicQrPayload(unit.barcodeCode, parsed.nonce);
+  } catch (error) {
+    throw wrapDbError('getUnitQrPayloadForUser', error);
   }
 }
 

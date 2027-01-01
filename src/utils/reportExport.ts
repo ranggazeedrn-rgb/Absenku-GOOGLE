@@ -41,6 +41,26 @@ function statusLabel(status: string): string {
   }
 }
 
+/**
+ * Neutralizes spreadsheet formula injection: string cells whose first
+ * non-space character could start a formula (=, +, -, @, tab, CR) are
+ * prefixed with an apostrophe so Excel/Sheets render them as text.
+ */
+export function sanitizeExcelCell<T>(value: T): T {
+  if (typeof value !== 'string') return value;
+  return (/^[\s]*[=+\-@\t\r]/.test(value) ? `'${value}` : value) as T;
+}
+
+function sanitizeExcelRows<T extends Record<string, unknown>>(rows: T[]): T[] {
+  return rows.map((row) => {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row)) {
+      out[key] = sanitizeExcelCell(value);
+    }
+    return out as T;
+  });
+}
+
 function safeFileStamp(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -97,13 +117,15 @@ export function exportAttendanceToExcel(ctx: AttendanceExportContext): string {
   });
 
   const wb = XLSX.utils.book_new();
-  const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+  const wsSummary = XLSX.utils.aoa_to_sheet(
+    summaryRows.map((row) => row.map((cell) => sanitizeExcelCell(cell)))
+  );
   wsSummary['!cols'] = [{ wch: 28 }, { wch: 40 }];
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan');
 
   const wsDetail = XLSX.utils.json_to_sheet(
     detailRows.length > 0
-      ? detailRows
+      ? sanitizeExcelRows(detailRows)
       : [{ No: '-', Tanggal: '-', 'Nama Peserta': 'Tidak ada data pada filter ini' }]
   );
   wsDetail['!cols'] = [

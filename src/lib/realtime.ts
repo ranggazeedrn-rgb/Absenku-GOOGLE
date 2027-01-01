@@ -109,9 +109,11 @@ interface ConnectedClient extends RealtimeRecipient {
 const connectedClients = new Map<string, ConnectedClient>();
 
 function canManagePasswordResets(recipient: RealtimeRecipient): boolean {
+  // Menu permission admin-pengguna is view-only; reset requests carry
+  // account-recovery data, so only the action permission (or the primary
+  // admin, whose effective permissions always include it) may receive them.
   return (
-    recipient.user.role === 'admin' ||
-    Boolean(recipient.permissions?.has('admin-pengguna')) ||
+    recipient.user.id === 'adm-1' ||
     Boolean(recipient.permissions?.has('action.manage_users'))
   );
 }
@@ -137,14 +139,14 @@ export function canClientReceiveRealtimeEvent(
     case 'leave_updated':
     case 'leave_created':
       return (
-        recipient.user.role === 'admin' ||
+        canManagePasswordResets(recipient) ||
         recipient.user.id === event.studentId ||
         (recipient.user.role === 'pembimbing' && recipient.user.id === event.pembimbingId)
       );
 
     case 'attendance_updated':
       return (
-        recipient.user.role === 'admin' ||
+        canManagePasswordResets(recipient) ||
         recipient.user.id === event.studentId ||
         (recipient.user.role === 'pembimbing' &&
           Boolean(event.pembimbingId) &&
@@ -153,9 +155,12 @@ export function canClientReceiveRealtimeEvent(
 
     case 'evaluation_updated': {
       const targetPembimbingId = event.pembimbingId ?? event.evaluation.pembimbingId;
+      if (recipient.user.id === event.studentId) {
+        // Draft scores must never leak to the student; only final results.
+        return event.evaluation.status === 'final';
+      }
       return (
-        recipient.user.role === 'admin' ||
-        recipient.user.id === event.studentId ||
+        canManagePasswordResets(recipient) ||
         (recipient.user.role === 'pembimbing' &&
           Boolean(targetPembimbingId) &&
           recipient.user.id === targetPembimbingId)
@@ -164,14 +169,15 @@ export function canClientReceiveRealtimeEvent(
 
     case 'data_invalidated':
       if (event.adminOnly) {
-        return recipient.user.role === 'admin';
+        return canManagePasswordResets(recipient);
       }
       if (Array.isArray(event.targetUserIds) && event.targetUserIds.length > 0) {
         return (
-          recipient.user.role === 'admin' || event.targetUserIds.includes(recipient.user.id)
+          canManagePasswordResets(recipient) ||
+          event.targetUserIds.includes(recipient.user.id)
         );
       }
-      return recipient.user.role === 'admin';
+      return canManagePasswordResets(recipient);
   }
 }
 

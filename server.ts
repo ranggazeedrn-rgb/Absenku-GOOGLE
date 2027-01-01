@@ -68,6 +68,7 @@ import {
   getFileAttachmentForUser,
   getKioskQrForLocation,
   getUnitQrDataForUser,
+  getUnitQrPayloadForUser,
   markAllUserNotificationsRead,
   markUserNotificationRead,
   recordCheckIn,
@@ -181,9 +182,13 @@ app.set('trust proxy', 1);
 
 app.use(
   helmet({
+    // CSP is set at the edge (vercel.json) in production; the remaining
+    // headers are enforced here too so non-Vercel deployments keep them.
     contentSecurityPolicy: false,
     crossOriginEmbedderPolicy: false,
-    frameguard: process.env['VERCEL'] ? { action: 'sameorigin' } : false,
+    frameguard: { action: 'sameorigin' },
+    noSniff: true,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
 
@@ -331,8 +336,8 @@ app.post('/api/auth/change-password', requireAuth, async (req: AuthRequest, res)
   try {
     const oldPassword = typeof req.body?.oldPassword === 'string' ? req.body.oldPassword : '';
     const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
-    if (!oldPassword || newPassword.length < 6) {
-      res.status(400).json({ error: 'Kata sandi baru minimal 6 karakter.' });
+    if (!oldPassword || newPassword.length < 8) {
+      res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
       return;
     }
     const result = await changeUserPassword(req.authUser!.id, oldPassword, newPassword);
@@ -404,7 +409,7 @@ app.post('/api/auth/password-reset/confirm', passwordResetConfirmLimiter, async 
 app.post(
   '/api/admin/password-resets/:id/resolve',
   requireAuth,
-  requirePermission('admin-pengguna', 'action.manage_users'),
+  requirePermission('action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
       const action = req.body?.action === 'reject' ? 'reject' : 'approve';
@@ -466,9 +471,7 @@ app.get('/api/admin/events', async (req, res) => {
     const auth = await authenticateSseTicket(req, res);
     if (!auth) return;
     const canAccessAdminEvents =
-      auth.user.role === 'admin' ||
-      auth.permissions.has('admin-pengguna') ||
-      auth.permissions.has('action.manage_users');
+      auth.user.id === 'adm-1' || auth.permissions.has('action.manage_users');
     if (!canAccessAdminEvents) {
       res.status(403).json({ error: 'Hak akses tidak diizinkan untuk stream admin.' });
       return;
@@ -562,7 +565,7 @@ app.get('/api/kiosk/qr/:locationId', requireAuth, async (req: AuthRequest, res) 
 });
 
 // Managed Unit QR Code Generator & Log (Admin & Pembimbing)
-app.get('/api/qr-units', requireAuth, async (req: AuthRequest, res) => {
+app.get('/api/qr-units', requireAuth, requirePermission('pembimbing-qr'), async (req: AuthRequest, res) => {
   try {
     const actor = req.authUser!;
     if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
@@ -580,7 +583,31 @@ app.get('/api/qr-units', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-app.post('/api/qr-units/generate', requireAuth, async (req: AuthRequest, res) => {
+app.get(
+  '/api/qr-units/:id/payload',
+  requireAuth,
+  requirePermission('pembimbing-qr'),
+  async (req: AuthRequest, res) => {
+    try {
+      const actor = req.authUser!;
+      if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
+        res.status(403).json({
+          error: 'Hanya Admin dan Pembimbing yang dapat memuat payload QR Unit Kerja.',
+        });
+        return;
+      }
+      const data = await getUnitQrPayloadForUser(actor, String(req.params.id));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(data);
+    } catch (error) {
+      console.error('Get QR unit payload failed:', error);
+      const mapped = mapDatabaseError(error, 'Gagal memuat payload QR Unit Kerja.');
+      res.status(mapped.statusCode).json({ error: mapped.message });
+    }
+  }
+);
+
+app.post('/api/qr-units/generate', requireAuth, requirePermission('pembimbing-qr'), async (req: AuthRequest, res) => {
   try {
     const actor = req.authUser!;
     if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
@@ -618,7 +645,7 @@ app.post('/api/qr-units/generate', requireAuth, async (req: AuthRequest, res) =>
   }
 });
 
-app.post('/api/qr-units/:id/revoke', requireAuth, async (req: AuthRequest, res) => {
+app.post('/api/qr-units/:id/revoke', requireAuth, requirePermission('pembimbing-qr'), async (req: AuthRequest, res) => {
   try {
     const actor = req.authUser!;
     if (actor.role !== 'admin' && actor.role !== 'pembimbing') {
@@ -727,7 +754,7 @@ app.post('/api/journals', requireAuth, async (req: AuthRequest, res) => {
 
     const photoDataUrl =
       typeof req.body?.photoDataUrl === 'string' ? req.body.photoDataUrl : undefined;
-    await validateInlineAttachmentDataUrl(photoDataUrl, 'foto jurnal');
+    await validateInlineAttachmentDataUrl(photoDataUrl, 'foto jurnal', req.authUser!.id);
     const saved = await saveStudentJournal(req.authUser!, {
       id: typeof req.body?.id === 'string' ? req.body.id : undefined,
       date,
@@ -757,7 +784,7 @@ app.post('/api/journals', requireAuth, async (req: AuthRequest, res) => {
 app.post(
   '/api/journals/:id/review',
   requireAuth,
-  requirePermission('pembimbing-verifikasi', 'action.verify_submissions'),
+  requirePermission('action.verify_submissions'),
   async (req: AuthRequest, res) => {
     try {
       const decision = req.body?.decision;
@@ -793,7 +820,7 @@ app.post(
 app.post(
   '/api/journals/bulk-review',
   requireAuth,
-  requirePermission('pembimbing-verifikasi', 'action.verify_submissions'),
+  requirePermission('action.verify_submissions'),
   async (req: AuthRequest, res) => {
     try {
       const journalIds = Array.isArray(req.body?.journalIds) ? req.body.journalIds : [];
@@ -918,7 +945,7 @@ app.post('/api/leaves', requireAuth, async (req: AuthRequest, res) => {
       typeof req.body?.attachmentPreviewUrl === 'string'
         ? req.body.attachmentPreviewUrl
         : undefined;
-    await validateInlineAttachmentDataUrl(attachmentPreviewUrl, 'lampiran izin');
+    await validateInlineAttachmentDataUrl(attachmentPreviewUrl, 'lampiran izin', req.authUser!.id);
 
     const created = await createStudentLeave(req.authUser!, {
       type,
@@ -970,7 +997,7 @@ app.post('/api/leaves/:id/cancel', requireAuth, async (req: AuthRequest, res) =>
 app.post(
   '/api/leaves/:id/review',
   requireAuth,
-  requirePermission('pembimbing-verifikasi', 'action.verify_submissions'),
+  requirePermission('action.verify_submissions'),
   async (req: AuthRequest, res) => {
     try {
       const decision = req.body?.decision;
@@ -1062,7 +1089,7 @@ app.post('/api/attendance/remind', requireAuth, async (req: AuthRequest, res) =>
 app.post(
   '/api/admin/users',
   requireAuth,
-  requirePermission('admin-pengguna', 'action.manage_users'),
+  requirePermission('action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
       const sanitized = sanitizeAdminUserPayload(req.body);
@@ -1079,7 +1106,7 @@ app.post(
 app.post(
   '/api/admin/users/import',
   requireAuth,
-  requirePermission('admin-pengguna', 'action.manage_users'),
+  requirePermission('action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
       const rows = sanitizeAdminImportRows(req.body?.rows);
@@ -1096,7 +1123,7 @@ app.post(
 app.post(
   '/api/admin/users/:id/toggle',
   requireAuth,
-  requirePermission('admin-pengguna', 'action.manage_users'),
+  requirePermission('action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
       const user = await adminToggleUserActive(req.authUser!, String(req.params.id));
@@ -1112,7 +1139,7 @@ app.post(
 app.delete(
   '/api/admin/users/:id',
   requireAuth,
-  requirePermission('admin-pengguna', 'action.manage_users'),
+  requirePermission('action.manage_users'),
   async (req: AuthRequest, res) => {
     try {
       const deletedId = await adminDeleteUser(req.authUser!, String(req.params.id));
@@ -1128,7 +1155,7 @@ app.delete(
 app.put(
   '/api/admin/users/:id/access',
   requireAuth,
-  requirePermission('admin-peran', 'action.manage_roles'),
+  requirePermission('action.manage_roles'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1160,7 +1187,7 @@ app.put(
 app.post(
   '/api/admin/roles',
   requireAuth,
-  requirePermission('admin-peran', 'action.manage_roles'),
+  requirePermission('action.manage_roles'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1195,7 +1222,7 @@ app.post(
 app.post(
   '/api/admin/roles/:id/toggle',
   requireAuth,
-  requirePermission('admin-peran', 'action.manage_roles'),
+  requirePermission('action.manage_roles'),
   async (req: AuthRequest, res) => {
     try {
       const role = await adminToggleRoleActive(req.authUser!, String(req.params.id));
@@ -1212,7 +1239,7 @@ app.post(
 app.delete(
   '/api/admin/roles/:id',
   requireAuth,
-  requirePermission('admin-peran', 'action.manage_roles'),
+  requirePermission('action.manage_roles'),
   async (req: AuthRequest, res) => {
     try {
       const deletedId = await adminDeleteRole(req.authUser!, String(req.params.id));
@@ -1229,7 +1256,7 @@ app.delete(
 app.post(
   '/api/admin/locations',
   requireAuth,
-  requirePermission('admin-lokasi'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1264,7 +1291,7 @@ app.post(
 app.post(
   '/api/admin/locations/:id/toggle',
   requireAuth,
-  requirePermission('admin-lokasi'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const location = await adminToggleLocationActive(req.authUser!, String(req.params.id));
@@ -1280,7 +1307,7 @@ app.post(
 app.delete(
   '/api/admin/locations/:id',
   requireAuth,
-  requirePermission('admin-lokasi'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const deletedId = await adminDeleteLocation(req.authUser!, String(req.params.id));
@@ -1296,7 +1323,7 @@ app.delete(
 app.post(
   '/api/admin/placements',
   requireAuth,
-  requirePermission('admin-penempatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1322,10 +1349,10 @@ app.post(
 app.post(
   '/api/admin/placements/:id/toggle',
   requireAuth,
-  requirePermission('admin-penempatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
-      const placement = await adminTogglePlacementActive(String(req.params.id));
+      const placement = await adminTogglePlacementActive(req.authUser!, String(req.params.id));
       res.json({ ok: true, placement });
     } catch (error) {
       console.error('Admin toggle placement failed:', error);
@@ -1338,7 +1365,7 @@ app.post(
 app.delete(
   '/api/admin/placements/:id',
   requireAuth,
-  requirePermission('admin-penempatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const deletedId = await adminDeletePlacement(req.authUser!, String(req.params.id));
@@ -1354,7 +1381,7 @@ app.delete(
 app.post(
   '/api/admin/cohorts',
   requireAuth,
-  requirePermission('admin-angkatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1378,7 +1405,7 @@ app.post(
 app.post(
   '/api/admin/cohorts/:id/toggle',
   requireAuth,
-  requirePermission('admin-angkatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const cohort = await adminToggleCohortStatus(req.authUser!, String(req.params.id));
@@ -1394,7 +1421,7 @@ app.post(
 app.delete(
   '/api/admin/cohorts/:id',
   requireAuth,
-  requirePermission('admin-angkatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const deletedId = await adminDeleteCohort(req.authUser!, String(req.params.id));
@@ -1410,7 +1437,7 @@ app.delete(
 app.post(
   '/api/admin/school-schedules',
   requireAuth,
-  requirePermission('admin-angkatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1440,7 +1467,7 @@ app.post(
 app.delete(
   '/api/admin/school-schedules/:id',
   requireAuth,
-  requirePermission('admin-angkatan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const deletedId = await adminDeleteSchoolSchedule(req.authUser!, String(req.params.id));
@@ -1456,7 +1483,7 @@ app.delete(
 app.put(
   '/api/admin/daily-uniforms',
   requireAuth,
-  requirePermission('admin-pengaturan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1483,7 +1510,7 @@ app.put(
 app.post(
   '/api/admin/holidays',
   requireAuth,
-  requirePermission('admin-libur'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};
@@ -1529,7 +1556,7 @@ app.post(
 app.post(
   '/api/admin/holidays/delete-range',
   requireAuth,
-  requirePermission('admin-libur'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const ids = Array.isArray(req.body?.ids)
@@ -1548,7 +1575,7 @@ app.post(
 app.delete(
   '/api/admin/holidays/:id',
   requireAuth,
-  requirePermission('admin-libur'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const deletedId = await adminDeleteHoliday(req.authUser!, String(req.params.id));
@@ -1565,7 +1592,7 @@ app.put(
   '/api/admin/settings',
   requireAuth,
   requireRole('admin'),
-  requirePermission('admin-pengaturan'),
+  requirePermission('action.manage_master_data'),
   async (req: AuthRequest, res) => {
     try {
       const body = req.body ?? {};

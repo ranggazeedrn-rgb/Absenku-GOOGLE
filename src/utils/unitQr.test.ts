@@ -68,8 +68,14 @@ test('computeQrExpiresAt produces expected expiration timestamps', () => {
   const today = computeQrExpiresAt('today', fixedNow);
   assert.equal(today, new Date('2026-06-15T23:59:59+07:00').toISOString());
 
-  assert.equal(computeQrExpiresAt('dynamic_45s', fixedNow), null);
-  assert.equal(computeQrExpiresAt('permanent', fixedNow), null);
+  assert.equal(
+    computeQrExpiresAt('dynamic_45s', fixedNow),
+    new Date('2026-06-15T23:59:59+07:00').toISOString()
+  );
+  assert.equal(
+    computeQrExpiresAt('permanent', fixedNow),
+    new Date(fixedNow + 30 * 24 * 60 * 60 * 1000).toISOString()
+  );
 });
 
 test('computeQrTokenStatus distinguishes aktif, kedaluwarsa, and dicabut', () => {
@@ -104,16 +110,26 @@ test('parseManagedUnitQrPayload parses static and dynamic managed QR strings', (
   assert.equal(parsed.isDynamicSession, false);
   assert.equal(parsed.barcodeCode, 'UMB-UNIT-TIPD-01');
 
-  const parsedDyn = parseManagedUnitQrPayload('UMB-QRDYN|UMB-UNIT-BAAK-02|AABBCC112233|112233445566');
+  const parsedDyn = parseManagedUnitQrPayload(
+    'UMB-QRDYN|UMB-UNIT-BAAK-02|AABBCC112233|1234567|112233445566'
+  );
   assert.equal(parsedDyn.isManagedUnitQr, true);
   assert.equal(parsedDyn.isDynamicSession, true);
   assert.equal(parsedDyn.barcodeCode, 'UMB-UNIT-BAAK-02');
+  assert.equal(parsedDyn.windowIndex, 1234567);
+
+  // Legacy static dynamic token: parses as managed but has no window, so
+  // the server rejects it instead of accepting a replayable screenshot.
+  const legacyDyn = parseManagedUnitQrPayload('UMB-QRDYN|UMB-UNIT-BAAK-02|AABBCC112233|112233445566');
+  assert.equal(legacyDyn.isManagedUnitQr, true);
+  assert.equal(legacyDyn.isDynamicSession, true);
+  assert.equal(legacyDyn.windowIndex, undefined);
 
   const plain = parseManagedUnitQrPayload('UMB-UNIT-TIPD-01');
   assert.equal(plain.isManagedUnitQr, false);
 });
 
-test('resolveAllowedQrWorkUnits enforces admin, bound pembimbing, and fallback active units', () => {
+test('resolveAllowedQrWorkUnits enforces admin, bound pembimbing, and fail-closed unbound', () => {
   const adminUnits = resolveAllowedQrWorkUnits(
     { id: 'adm-1', role: 'admin' },
     MOCK_UNITS,
@@ -139,10 +155,8 @@ test('resolveAllowedQrWorkUnits enforces admin, bound pembimbing, and fallback a
     [],
     []
   );
-  assert.deepEqual(
-    unboundPembimbing.map((u) => u.id),
-    ['unit-1', 'unit-2']
-  );
+  // Fail-closed: no supervised students means no QR units at all.
+  assert.deepEqual(unboundPembimbing, []);
 
   const siswaUnits = resolveAllowedQrWorkUnits(
     { id: 'sis-1', role: 'siswa' },

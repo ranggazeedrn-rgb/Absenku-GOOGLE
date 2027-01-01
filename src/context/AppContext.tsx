@@ -118,6 +118,14 @@ export interface KioskQrData {
   }>;
 }
 
+export interface UnitQrPayloadData {
+  payload: string;
+  windowIndex: number;
+  expiresAtMs: number;
+  remainingSeconds: number;
+  windowSeconds: number;
+}
+
 interface BootstrapPayload {
   todayIso: string;
   currentUser: User;
@@ -205,6 +213,7 @@ interface AppContextValue {
   }) => Promise<{ id: string; url: string; fileName: string; mimeType: string; sizeBytes: number }>;
   fetchKioskQr: (locationId: string) => Promise<KioskQrData>;
   fetchUnitQrData: () => Promise<{ units: PklLocation[]; tokens: UnitQrTokenItem[] }>;
+  fetchUnitQrPayload: (tokenId: string) => Promise<UnitQrPayloadData>;
   generateUnitQr: (input: {
     workUnitId: string;
     label?: string;
@@ -1682,6 +1691,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return apiFetch<{ units: PklLocation[]; tokens: UnitQrTokenItem[] }>('/api/qr-units');
   }, [apiFetch]);
 
+  const fetchUnitQrPayload: AppContextValue['fetchUnitQrPayload'] = useCallback(
+    async (tokenId) => {
+      return apiFetch<UnitQrPayloadData>(
+        `/api/qr-units/${encodeURIComponent(tokenId)}/payload`
+      );
+    },
+    [apiFetch]
+  );
+
   const generateUnitQr: AppContextValue['generateUnitQr'] = useCallback(
     async (input) => {
       const res = await apiFetch<{ token: UnitQrTokenItem }>('/api/qr-units/generate', {
@@ -2091,6 +2109,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         uploadAttachment,
         fetchKioskQr,
         fetchUnitQrData,
+        fetchUnitQrPayload,
         generateUnitQr,
         revokeUnitQr,
         checkIn,

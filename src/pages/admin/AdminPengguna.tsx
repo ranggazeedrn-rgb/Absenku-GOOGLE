@@ -216,10 +216,10 @@ export function AdminPengguna({
       nextErr.email = 'Email sudah terdaftar pada pengguna lain.';
     }
 
-    if (!editId && trimmedPassword.length < 6) {
-      nextErr.password = 'Kata sandi wajib diisi minimal 6 karakter untuk pengguna baru.';
-    } else if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
-      nextErr.password = 'Kata sandi minimal 6 karakter.';
+    if (!editId && trimmedPassword.length < 8) {
+      nextErr.password = 'Kata sandi wajib diisi minimal 8 karakter untuk pengguna baru.';
+    } else if (trimmedPassword.length > 0 && trimmedPassword.length < 8) {
+      nextErr.password = 'Kata sandi minimal 8 karakter.';
     }
 
     if (role === 'siswa') {
@@ -668,7 +668,7 @@ export function AdminPengguna({
               placeholder={
                 editId
                   ? 'Kosongkan jika tidak ingin mengubah kata sandi'
-                  : 'Minimal 6 karakter'
+                  : 'Minimal 8 karakter'
               }
               className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
             />

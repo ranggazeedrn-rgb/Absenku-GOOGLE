@@ -35,8 +35,8 @@ export function ProfileView() {
       setPassError('Lengkapi seluruh kolom kata sandi.');
       return;
     }
-    if (newPass.length < 6) {
-      setPassError('Kata sandi baru minimal 6 karakter.');
+    if (newPass.length < 8) {
+      setPassError('Kata sandi baru minimal 8 karakter.');
       return;
     }
     if (newPass !== confirmPass) {

@@ -22,12 +22,18 @@ export const createPool = (): Pool => {
         databaseUrl.includes('sslmode=require') ||
         databaseUrl.includes('neon.tech');
 
+      // Verify the server certificate by default. Disabling verification is
+      // only honored outside production and only when explicitly requested
+      // (local/dev databases with self-signed certificates).
+      const allowInsecureSsl =
+        process.env['DATABASE_SSL_REJECT_UNAUTHORIZED'] === 'false' &&
+        process.env['NODE_ENV'] !== 'production';
       global._postgresPool = new Pool({
         connectionString: databaseUrl,
         max: 8,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 15000,
-        ssl: requiresSsl ? { rejectUnauthorized: false } : false,
+        ssl: requiresSsl ? { rejectUnauthorized: !allowInsecureSsl } : false,
       });
     } else if (sqlHost && sqlUser && sqlDbName) {
       global._postgresPool = new Pool({
@@ -38,7 +44,18 @@ export const createPool = (): Pool => {
         max: 8,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 15000,
-        ssl: false,
+        // Cloud SQL via private IP / unix socket stays plaintext by default;
+        // set DATABASE_SSL=true when connecting over a public endpoint.
+        ssl:
+          process.env['DATABASE_SSL'] === 'true'
+            ? {
+                rejectUnauthorized:
+                  !(
+                    process.env['DATABASE_SSL_REJECT_UNAUTHORIZED'] === 'false' &&
+                    process.env['NODE_ENV'] !== 'production'
+                  ),
+              }
+            : false,
       });
     } else {
       throw new Error(

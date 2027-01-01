@@ -23,26 +23,30 @@ export function isValidDurationMode(value: unknown): value is QrDurationMode {
   );
 }
 
+export const QR_PERMANENT_MAX_DAYS = 30;
+
 /**
  * Computes the ISO expiration timestamp for a generated unit QR token.
+ * No mode is unbounded:
  * - '1_hour': now + 60 minutes
- * - 'today': end of today in WIB (23:59:59+07:00)
- * - 'dynamic_45s': null (session stays active in kiosk mode while rotating every 45s)
- * - 'permanent': null
+ * - 'today' / 'dynamic_45s': end of today in WIB (23:59:59+07:00). For
+ *   dynamic_45s this bounds the rotating-payload session; each displayed
+ *   payload itself only lives for one 45-second window (plus grace).
+ * - 'permanent': capped at QR_PERMANENT_MAX_DAYS from creation.
  */
 export function computeQrExpiresAt(
   durationMode: QrDurationMode,
   nowMs = Date.now()
-): string | null {
+): string {
   if (durationMode === '1_hour') {
     return new Date(nowMs + 60 * 60 * 1000).toISOString();
   }
-  if (durationMode === 'today') {
-    const wib = getWibTimeParts(new Date(nowMs));
-    // End of current WIB calendar day (23:59:59+07:00)
-    return new Date(`${wib.dateIso}T23:59:59+07:00`).toISOString();
+  if (durationMode === 'permanent') {
+    return new Date(nowMs + QR_PERMANENT_MAX_DAYS * 24 * 60 * 60 * 1000).toISOString();
   }
-  return null;
+  const wib = getWibTimeParts(new Date(nowMs));
+  // End of current WIB calendar day (23:59:59+07:00)
+  return new Date(`${wib.dateIso}T23:59:59+07:00`).toISOString();
 }
 
 export function computeQrTokenStatus(
@@ -71,6 +75,9 @@ export interface ParsedManagedUnitQr {
   barcodeCode: string;
   nonce?: string;
   signature?: string;
+  /** Present only on rotating dynamic payloads (5-part). Legacy static
+   * dynamic payloads (4-part) have no window and must be rejected. */
+  windowIndex?: number;
 }
 
 export function parseManagedUnitQrPayload(raw: string): ParsedManagedUnitQr {
@@ -84,15 +91,27 @@ export function parseManagedUnitQrPayload(raw: string): ParsedManagedUnitQr {
     };
   }
   const parts = trimmed.split('|');
-  if (parts.length !== 4) {
+  const isDynamic = upper.startsWith('UMB-QRDYN|');
+  // Rotating dynamic payload: UMB-QRDYN|CODE|NONCE|WINDOW|SIG (5 parts).
+  // Static managed payload:    UMB-QR|CODE|NONCE|SIG (4 parts).
+  // A 4-part UMB-QRDYN payload is a legacy static token; it still parses as
+  // managed so the server can reject it explicitly instead of treating it
+  // as a plain barcode.
+  if (parts.length !== 4 && !(isDynamic && parts.length === 5)) {
     return {
       isManagedUnitQr: false,
       isDynamicSession: false,
       barcodeCode: upper,
     };
   }
-  const [prefix, code, nonce, sig] = parts;
-  if (!code || !nonce || !sig || sig.length < 8) {
+  const [prefix, code, nonce] = parts;
+  const sig = parts[parts.length - 1];
+  const windowRaw = parts.length === 5 ? parts[3] : undefined;
+  const windowIndex =
+    windowRaw !== undefined && /^\d+$/.test(windowRaw.trim())
+      ? Number(windowRaw.trim())
+      : undefined;
+  if (!code || !nonce || !sig || sig.length < 8 || (parts.length === 5 && windowIndex === undefined)) {
     return {
       isManagedUnitQr: false,
       isDynamicSession: false,
@@ -105,14 +124,16 @@ export function parseManagedUnitQrPayload(raw: string): ParsedManagedUnitQr {
     barcodeCode: code.trim().toUpperCase(),
     nonce: nonce.trim().toUpperCase(),
     signature: sig.trim().toUpperCase(),
+    windowIndex,
   };
 }
 
 /**
  * Resolves which work units a user is authorized to manage QR codes for:
  * - Admin: all work units
- * - Pembimbing: work units where supervised students are placed (from users or placements),
- *   or all active work units if not yet tied to a specific unit.
+ * - Pembimbing: only work units where supervised students are placed (from
+ *   users or placements). Fail-closed: a pembimbing with no supervised
+ *   students gets no units at all.
  */
 export function resolveAllowedQrWorkUnits(
   actor: Pick<User, 'id' | 'role'>,
@@ -140,9 +161,8 @@ export function resolveAllowedQrWorkUnits(
   }
 
   if (boundUnitIds.size === 0) {
-    return allUnits.filter((u) => u.active);
+    return [];
   }
 
-  const matched = allUnits.filter((u) => boundUnitIds.has(u.id));
-  return matched.length > 0 ? matched : allUnits.filter((u) => u.active);
+  return allUnits.filter((u) => boundUnitIds.has(u.id));
 }

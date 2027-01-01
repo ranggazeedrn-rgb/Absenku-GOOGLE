@@ -259,13 +259,13 @@ export const auditLogs = pgTable('audit_logs', {
 
 export const appSettings = pgTable('app_settings', {
   id: integer('id').primaryKey(),
-  allowManualAttendance: boolean('allow_manual_attendance').notNull().default(true),
+  allowManualAttendance: boolean('allow_manual_attendance').notNull().default(false),
   defaultWorkStart: text('default_work_start').notNull().default('08:00'),
   defaultWorkEnd: text('default_work_end').notNull().default('16:00'),
   defaultToleranceMinutes: integer('default_tolerance_minutes').notNull().default(15),
   maxAttachmentMb: integer('max_attachment_mb').notNull().default(2),
-  requireGeofence: boolean('require_geofence').notNull().default(false),
-  requireDynamicQr: boolean('require_dynamic_qr').notNull().default(false),
+  requireGeofence: boolean('require_geofence').notNull().default(true),
+  requireDynamicQr: boolean('require_dynamic_qr').notNull().default(true),
   geofenceRadiusMeters: integer('geofence_radius_meters').notNull().default(100),
   geofenceCenterLat: doublePrecision('geofence_center_lat').notNull().default(-7.3308),
   geofenceCenterLng: doublePrecision('geofence_center_lng').notNull().default(108.2236),
@@ -328,6 +328,7 @@ export const passwordResetRequests = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     email: text('email').notNull(),
     tokenHash: text('token_hash'),
+    attempts: integer('attempts').notNull().default(0),
     status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'completed' | 'rejected'
     expiresAt: text('expires_at'),
     createdAt: text('created_at').notNull(),

@@ -35,7 +35,8 @@ export type PermissionKey =
   | 'action.manage_users'
   | 'action.verify_submissions'
   | 'action.export_reports'
-  | 'action.manage_roles';
+  | 'action.manage_roles'
+  | 'action.manage_master_data';
 
 export type QrDurationMode = '1_hour' | 'today' | 'dynamic_45s' | 'permanent';
 

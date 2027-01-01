@@ -76,7 +76,7 @@ export function LoginPage() {
   const [resetSuccess, setResetSuccess] = useState('');
 
   const showDemoBox = shouldShowDemoAccounts();
-  const passwordHasMinLength = newResetPassword.length >= 6;
+  const passwordHasMinLength = newResetPassword.length >= 8;
   const passwordMatches =
     confirmResetPassword.length > 0 && newResetPassword === confirmResetPassword;
   const passwordHasMismatch =
@@ -241,8 +241,8 @@ export function LoginPage() {
       setResetOtpStatus('idle');
       return;
     }
-    if (newResetPassword.length < 6) {
-      setResetError('Kata sandi baru minimal 6 karakter.');
+    if (newResetPassword.length < 8) {
+      setResetError('Kata sandi baru minimal 8 karakter.');
       return;
     }
     if (newResetPassword !== confirmResetPassword) {
@@ -762,7 +762,7 @@ export function LoginPage() {
                       autoComplete="new-password"
                       value={newResetPassword}
                       onChange={(e) => setNewResetPassword(e.target.value)}
-                      placeholder="Min. 6 karakter"
+                      placeholder="Min. 8 karakter"
                       className="w-full min-h-[46px] pl-3.5 pr-12 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600"
                     />
                     <button
@@ -836,7 +836,7 @@ export function LoginPage() {
                     ) : (
                       <Circle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     )}
-                    <span>Minimal 6 karakter</span>
+                    <span>Minimal 8 karakter</span>
                   </li>
                   <li
                     className={`flex items-center gap-1.5 text-[11px] font-semibold ${

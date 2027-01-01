@@ -228,6 +228,16 @@ export function AbsenSheet({
   const parsedDynamicQr = scannedCode ? parseDynamicQrPayload(scannedCode) : null;
   const scanValidation = (() => {
     if (!scannedCode) return null;
+    // Static unit barcode codes are no longer sent to students, so the
+    // client cannot verify unit ownership locally; the server is the
+    // authority and will reject a QR from another unit.
+    if (unit && !unit.barcodeCode) {
+      return {
+        valid: true,
+        scannedCode: parsedManagedQr?.barcodeCode ?? parsedDynamicQr?.barcodeCode ?? scannedCode,
+        isDynamic: Boolean(parsedManagedQr?.isDynamicSession || parsedDynamicQr?.isDynamic),
+      };
+    }
     if (parsedManagedQr?.isManagedUnitQr) {
       if (!unit) {
         return {

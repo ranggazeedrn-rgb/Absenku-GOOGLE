@@ -409,3 +409,69 @@ export function verifySignedUnitQrTokenSignature(rawToken: string): boolean {
     return false;
   }
 }
+
+// Rotating payload for a managed dynamic_45s session token. The stored
+// session token (UMB-QRDYN|CODE|NONCE|SIG) is never itself scannable; the
+// displayed QR carries UMB-QRDYN|CODE|NONCE|WINDOW|SIG where SIG binds the
+// session nonce to one 45-second window, so a screenshot dies with its
+// window (plus the same one-window grace as the kiosk QR).
+function signManagedDynamicWindow(
+  barcodeCode: string,
+  nonce: string,
+  windowIndex: number
+): string {
+  return crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(
+      `UMB-QRDYN:${barcodeCode.trim().toUpperCase()}:${nonce.trim().toUpperCase()}:${windowIndex}`
+    )
+    .digest('hex')
+    .slice(0, 12)
+    .toUpperCase();
+}
+
+export function generateManagedDynamicQrPayload(
+  barcodeCode: string,
+  nonce: string,
+  nowMs = Date.now()
+) {
+  const cleanCode = barcodeCode.trim().toUpperCase();
+  const cleanNonce = nonce.trim().toUpperCase();
+  const windowMs = DYNAMIC_QR_WINDOW_SECONDS * 1000;
+  const windowIndex = Math.floor(nowMs / windowMs);
+  const sig = signManagedDynamicWindow(cleanCode, cleanNonce, windowIndex);
+  const expiresAtMs = (windowIndex + 1) * windowMs;
+  return {
+    payload: `UMB-QRDYN|${cleanCode}|${cleanNonce}|${windowIndex}|${sig}`,
+    windowIndex,
+    expiresAtMs,
+    remainingSeconds: Math.max(1, Math.ceil((expiresAtMs - nowMs) / 1000)),
+    windowSeconds: DYNAMIC_QR_WINDOW_SECONDS,
+  };
+}
+
+export function verifyManagedDynamicQrPayload(
+  barcodeCode: string,
+  nonce: string,
+  windowIndex: number,
+  providedSig: string,
+  nowMs = Date.now()
+): { valid: boolean; expired?: boolean } {
+  const windowMs = DYNAMIC_QR_WINDOW_SECONDS * 1000;
+  const currentWindow = Math.floor(nowMs / windowMs);
+  const diff = currentWindow - windowIndex;
+  if (diff < -1 || diff > 1) {
+    return { valid: false, expired: true };
+  }
+  const expectedSig = signManagedDynamicWindow(barcodeCode, nonce, windowIndex);
+  try {
+    const a = Buffer.from(providedSig.trim().toUpperCase(), 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return { valid: false };
+    }
+    return { valid: true };
+  } catch {
+    return { valid: false };
+  }
+}
